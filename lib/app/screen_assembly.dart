@@ -1,5 +1,6 @@
 import '../features/import/presentation/transcription_import_dependencies.dart';
 import '../features/lyrics/domain/models/lyric_review_queue.dart';
+import '../features/lyrics/presentation/controllers/lyric_export_coordinator.dart';
 import '../features/player/domain/services/playback_session_service.dart';
 import '../features/project/data/services/file_project_accompaniment_importer.dart';
 import '../features/project/domain/models/lyric_review_overview.dart';
@@ -14,6 +15,8 @@ import 'transcription_assembly.dart';
 ProjectDetailDependencies assembleProjectDetailDependencies(
   AppServices services,
 ) {
+  // One coordinator per detail page keeps the last export format handy.
+  final lyricExport = LyricExportCoordinator();
   return ProjectDetailDependencies(
     projectRepository: services.projectRepository,
     accompanimentImporter: FileProjectAccompanimentImporter(
@@ -30,6 +33,15 @@ ProjectDetailDependencies assembleProjectDetailDependencies(
     asrRuntimeSetupDependencies: assembleAsrRuntimeSetupDependencies(services),
     deletionService: assembleProjectDeletionService(services),
     reviewCounter: countProjectLyricReview,
+    exportLyrics: (context, project) async {
+      await lyricExport.export(
+        context,
+        service: services.lyricFileExportService,
+        projects: services.projectRepository,
+        project: project,
+        document: project.lyricDocument,
+      );
+    },
   );
 }
 

@@ -30,6 +30,10 @@ class ProjectDetailActionPanel extends StatelessWidget {
   final VoidCallback onConfigureTranscription;
   final VoidCallback onOpenEditor;
 
+  /// Runs 导出歌词 and records the exported stage (D-089); null hides the
+  /// button.
+  final VoidCallback? onExport;
+
   const ProjectDetailActionPanel({
     super.key,
     required this.project,
@@ -47,6 +51,7 @@ class ProjectDetailActionPanel extends StatelessWidget {
     required this.onCancelTranscription,
     required this.onConfigureTranscription,
     required this.onOpenEditor,
+    this.onExport,
   });
 
   @override
@@ -101,6 +106,15 @@ class ProjectDetailActionPanel extends StatelessWidget {
             )
           else
             const _DesktopRequiredNotice(),
+          if (project.hasLyrics && onExport != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
+              style: outlinedStyle,
+              onPressed: onExport,
+              icon: const Icon(Icons.ios_share_rounded),
+              label: const Text('导出歌词'),
+            ),
+          ],
           if (project.hasLyrics) ...[
             const SizedBox(height: AppSpacing.sm),
             OutlinedButton.icon(

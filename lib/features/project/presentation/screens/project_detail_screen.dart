@@ -133,6 +133,15 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     if (mounted) await _refreshProject();
   }
 
+  /// Runs 导出歌词 and reads the project again, so the 制作进度 card
+  /// shows the 导出 step done (D-089).
+  Future<void> _exportLyrics(ProjectManifest project) async {
+    final export = widget.dependencies.exportLyrics;
+    if (export == null) return;
+    await export(context, project);
+    if (mounted) await _refreshProject();
+  }
+
   Future<void> _refreshProject() async {
     setState(_loadProject);
   }
@@ -633,6 +642,9 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             onCancelTranscription: _cancelTranscription,
             onConfigureTranscription: _configureTranscription,
             onOpenEditor: () => _openLyricEditor(project),
+            onExport: widget.dependencies.exportLyrics == null
+                ? null
+                : () => _exportLyrics(project),
             onDelete: widget.dependencies.deletionService == null
                 ? null
                 : () => _deleteProject(project),
