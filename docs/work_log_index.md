@@ -1,6 +1,6 @@
 # Work Log Index
 
-> Navigation snapshot through 2026-12-11. Verify Git/current code before treating follow-up notes as unresolved.
+> Navigation snapshot through 2026-12-12. Verify Git/current code before treating follow-up notes as unresolved.
 
 ## Read order
 
@@ -19,6 +19,8 @@
 - `docs/handoff.md` — single-slot interruption handoff; overwrite before ending a session.
 
 ## Recent work areas
+
+- **One-click proofread P0 (2026-12-12):** every pass now previews its per-row word-level diffs before saving with one confirmation, the noMatch fallback can salvage high-confidence rows without inserting anything, and pass errors surface instead of dying silently (D-088). See the [2026-12-12 12:10 entry](log/entries/2026-12-12-1210-preview-one-click-proofread-changes-before-saving.md).
 
 - **Online-proofread decision gap (2026-12-11):** the 一键校对 domain pipeline (search → matcher → safe-batch apply, local timeline kept) is complete; the plan closes a silent-exception hole in `_runProofreadPass`, adds pre-apply word-diff previews and batch grey-zone decisions (P1), and proposes an in-app MCP server so the user's local agent makes the semantic calls over the same propose/apply primitives (P2). See the [judgment plan](lyric_proofread_judgment_plan.md) and the [2026-12-11 16:30 entry](log/entries/2026-12-11-1630-map-online-proofread-decision-gap.md).
 

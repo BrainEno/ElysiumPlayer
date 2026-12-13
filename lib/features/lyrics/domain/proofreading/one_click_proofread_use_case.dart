@@ -11,6 +11,7 @@ import '../services/lyric_timeline_repair_planner.dart';
 import '../services/reference_alignment_batch_selector.dart';
 import '../services/reference_timeline_completion_service.dart';
 import 'apply_reference_alignment_use_case.dart';
+import 'one_click_proofread_preview.dart';
 
 /// Metadata key recording which online lyric a one-click pass used.
 const String kOneClickProofreadMetadataKey = 'oneClickProofread';
@@ -64,6 +65,15 @@ class OneClickProofreadResult {
   /// Rows left alone because they were edited by hand.
   final int skippedProtectedLines;
 
+  /// Text-level differences against the draft, for the apply preview that
+  /// shows the changes before they are saved.
+  final OneClickProofreadChangeSet changes;
+
+  /// Only the confident rows of a candidate that failed the coverage gate
+  /// were applied (build's highConfidenceOnly); nothing was inserted and the
+  /// provenance records the low coverage.
+  final bool highConfidenceOnly;
+
   /// A lyric was found but applying it would have broken the timeline, so
   /// only the clean-up steps ran.
   final bool referenceRejected;
@@ -86,6 +96,8 @@ class OneClickProofreadResult {
     this.uncertainLines = 0,
     this.unmatchedDraftLines = 0,
     this.skippedProtectedLines = 0,
+    this.changes = const OneClickProofreadChangeSet([]),
+    this.highConfidenceOnly = false,
     this.referenceRejected = false,
     this.firstChangedIndex,
   });
@@ -119,6 +131,11 @@ class OneClickProofreadResult {
 /// fixes, (without a lyric) the clear repetition
 /// unifications, and the confident timeline repairs. Rows edited by hand are
 /// never changed. Anything uncertain is counted, not guessed.
+///
+/// With `highConfidenceOnly` (the noMatch fallback), a candidate that failed
+/// the coverage gate may still correct the rows it matches confidently —
+/// nothing is inserted, the offline steps still run, and the provenance
+/// records that the coverage was low.
 class OneClickProofreadUseCase {
   const OneClickProofreadUseCase();
 
@@ -134,11 +151,13 @@ class OneClickProofreadUseCase {
     Set<int> protectedIndices = const {},
     Duration? audioDuration,
     ChineseScriptPreference? scriptPreference,
+    bool highConfidenceOnly = false,
     required DateTime appliedAt,
   }) {
     // Stable ids let protection and the first changed row follow rows
     // through insertions and deletions.
     var document = _markers.assignMissingLineIds(draft);
+    final original = document;
     final protectedIds = <String>{
       for (final index in protectedIndices)
         if (index >= 0 && index < document.lines.length)
@@ -215,7 +234,7 @@ class OneClickProofreadUseCase {
       document = loops.applyTo(document, loopPositions);
     }
 
-    if (reference != null && reference.accepted) {
+    if (reference != null && (reference.accepted || highConfidenceOnly)) {
       final plan = const ApplyReferenceAlignmentUseCase().prepare(
         draft: document,
         input: reference.input,
@@ -233,7 +252,12 @@ class OneClickProofreadUseCase {
         minimumSimilarity: plan.minimumSimilarity,
         protectedLineIndices: plan.protectedLineIndices,
       );
-      var acceptedMissing = selection.safeMissingReferenceIndices;
+      // A candidate that failed the coverage gate may still correct rows it
+      // matches confidently, but it must not add rows: an insertion from an
+      // untrusted lyric is a structural guess (P0 of the judgment plan).
+      var acceptedMissing = highConfidenceOnly
+          ? const <int>{}
+          : selection.safeMissingReferenceIndices;
       var proposal = plan.apply(
         acceptedReferenceIndices: selection.safeReferenceIndices,
         acceptedMissingReferenceIndices: acceptedMissing,
@@ -312,7 +336,11 @@ class OneClickProofreadUseCase {
         document = document.copyWith(
           metadata: {
             ...document.metadata,
-            kOneClickProofreadMetadataKey: _provenance(reference, appliedAt),
+            kOneClickProofreadMetadataKey: _provenance(
+              reference,
+              appliedAt,
+              highConfidenceOnly: highConfidenceOnly,
+            ),
           },
         );
       }
@@ -368,7 +396,9 @@ class OneClickProofreadUseCase {
 
     final result = OneClickProofreadResult(
       document: document,
-      reference: reference != null && reference.accepted ? reference : null,
+      reference: reference != null && (reference.accepted || highConfidenceOnly)
+          ? reference
+          : null,
       correctedLines: corrected,
       insertedLines: inserted,
       verifiedLines: verified,
@@ -381,6 +411,11 @@ class OneClickProofreadUseCase {
       uncertainLines: uncertain,
       unmatchedDraftLines: unmatched,
       skippedProtectedLines: skippedProtected.length,
+      changes: OneClickProofreadChangeSet.diff(
+        before: original,
+        after: document,
+      ),
+      highConfidenceOnly: highConfidenceOnly,
       referenceRejected: referenceRejected,
       firstChangedIndex: firstChanged,
     );
@@ -392,6 +427,7 @@ class OneClickProofreadUseCase {
         uncertainLines: uncertain,
         unmatchedDraftLines: unmatched,
         skippedProtectedLines: skippedProtected.length,
+        highConfidenceOnly: highConfidenceOnly,
         referenceRejected: referenceRejected,
       );
     }
@@ -415,9 +451,11 @@ class OneClickProofreadUseCase {
 
   static Map<String, dynamic> _provenance(
     OnlineLyricMatch match,
-    DateTime appliedAt,
-  ) => <String, dynamic>{
+    DateTime appliedAt, {
+    required bool highConfidenceOnly,
+  }) => <String, dynamic>{
     'appliedAt': appliedAt.toIso8601String(),
+    if (highConfidenceOnly) 'highConfidenceOnly': true,
     'source': match.candidate.source.name,
     'sourceId': match.candidate.sourceId,
     'title': match.candidate.title,

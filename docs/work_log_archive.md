@@ -84,6 +84,7 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-06 18:21] Apply pinned dart format to the remaining 52 files and drop the 8-file PR cap ([entry](log/entries/2026-12-06-1821-apply-pinned-dart-format-remaining-files.md))
 - [2026-12-06 14:46] Apply pinned dart format to eight more files (batch 2 of #230) ([entry](log/entries/2026-12-06-1446-apply-pinned-dart-format-batch-2.md))
 - [2026-12-06 12:22] Apply pinned dart format to five files (batch 1 of #230) ([entry](log/entries/2026-12-06-1222-apply-pinned-dart-format-batch-1.md))
 - [2026-12-06 10:58] Reject future work-log times and resolve packages in the Flutter setup action ([entry](log/entries/2026-12-06-1058-reject-future-work-log-times-and-resolve-setup-packages.md))

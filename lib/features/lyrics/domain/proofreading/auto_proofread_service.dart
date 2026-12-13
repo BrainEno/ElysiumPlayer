@@ -169,4 +169,35 @@ class AutoProofreadService {
       failures: lyric.failures,
     );
   }
+
+  /// The fallback path of 一键校对: [best] failed the coverage gate, but the
+  /// user chose to keep whatever it proves confidently. Rows it matches
+  /// above the auto-replace threshold are corrected, nothing is inserted,
+  /// and the result keeps the noMatch status so the summaries say so.
+  AutoProofreadOutcome applyHighConfidenceOnly({
+    required LyricDocument draft,
+    required OnlineLyricQuery query,
+    required OnlineLyricMatch best,
+    Set<int> protectedIndices = const {},
+    required DateTime appliedAt,
+    Map<OnlineLyricSourceKind, String> failures = const {},
+  }) {
+    final result = useCase.build(
+      draft: draft,
+      reference: best,
+      protectedIndices: protectedIndices,
+      audioDuration: query.duration,
+      appliedAt: appliedAt,
+      highConfidenceOnly: true,
+    );
+    return AutoProofreadOutcome(
+      result: result,
+      lyricStatus: result.referenceRejected
+          ? AutoProofreadLyricStatus.rejected
+          : AutoProofreadLyricStatus.noMatch,
+      query: query,
+      bestCandidate: best,
+      failures: failures,
+    );
+  }
 }

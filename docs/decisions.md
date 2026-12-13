@@ -1512,3 +1512,28 @@
   `lyric_inspector_pane.dart` 及后续校对页改动；新增控件按本标准排版，
   审查以本标准为准。
 - 状态：已实施（本轮三处界面落地；后续界面遵循）。
+
+## D-088 一键校对先预览后落盘，noMatch 候选可降级应用高置信行
+
+- 日期：2026-12-11
+- 背景：真实使用里「一键校对」被感知为「搜完就没有后续」：变更只有一条
+  摘要、灰区行推给逐行确认、noMatch 时全有或全无。改进方案 P0
+  （`docs/lyric_proofread_judgment_plan.md`）要求变更在落盘前可见、可
+  一次决定，并给低覆盖候选留一条只走证据的退路。
+- 决定：
+  1. 一键校对任何落盘前先出「应用前预览」：逐行词级差异（原文/建议，
+     沿用 #259 复核界面的差异呈现）加分类件数（改正/补全/确认……），
+     用户一次确认才应用，取消则零改动。行时间轴保持本地识别结果
+     （D-052）不变；手动编辑行照旧不动。
+  2. noMatch 回退框提供「仅应用高置信改动」：最接近候选中行相似度达
+     自动替换阈值（`ReferenceAlignmentApplier.minimumSimilarity`，与
+     `LyricAlignmentService` 共用语义）的行才修正；不补行——低覆盖候选
+     的插入属于结构猜测；离线整理照常执行；provenance 记
+     `highConfidenceOnly` 与低覆盖率。
+  3. 校对通道任何抛错必须转成用户可见提示并落诊断日志，禁止静默失败。
+- 影响：`LyricAutoProofreadFlow`、`OneClickProofreadUseCase`
+  （`highConfidenceOnly` 参数与逐行变更集）、
+  `AutoProofreadService.applyHighConfidenceOnly`、
+  `auto_proofread_dialogs.dart`、`lyric_editor_screen.dart`；P1 灰区批次
+  决策屏与 P2 MCP 裁决移交在此预览/降级契约上继续。
+- 状态：已实施（P0；P1/P2 另立任务）。

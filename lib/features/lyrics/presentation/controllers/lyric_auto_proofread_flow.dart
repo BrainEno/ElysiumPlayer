@@ -10,8 +10,8 @@ import '../widgets/auto_proofread_dialogs.dart';
 import 'lyric_editor_proofreading_coordinator.dart';
 
 /// The interaction around [AutoProofreadService]: search, ask only when no
-/// lyric matched, apply once as one undoable change, and offer the review of
-/// what stayed uncertain.
+/// lyric matched, preview the changes once before applying them as one
+/// undoable change, and offer the review of what stayed uncertain.
 class LyricAutoProofreadFlow {
   final LyricEditorProofreadFlowHost host;
   final AutoProofreadService service;
@@ -90,12 +90,44 @@ class LyricAutoProofreadFlow {
             return;
           case AutoProofreadOfflineOnly():
             break;
+          case AutoProofreadHighConfidenceOnly():
+            await _runHighConfidenceOnly(
+              context,
+              messenger,
+              outcome,
+              document,
+              revision,
+            );
+            return;
         }
       }
       if (!context.mounted) return;
-      await _apply(context, messenger, outcome);
+      await _apply(context, messenger, outcome, revision);
       return;
     }
+  }
+
+  /// The fallback choice that keeps only what the closest candidate proves
+  /// confidently; the preview and apply steps are the normal ones.
+  Future<void> _runHighConfidenceOnly(
+    BuildContext context,
+    ScaffoldMessengerState messenger,
+    AutoProofreadOutcome outcome,
+    LyricDocument document,
+    int revision,
+  ) async {
+    final best = outcome.bestCandidate;
+    if (best == null) return;
+    final degraded = service.applyHighConfidenceOnly(
+      draft: document,
+      query: outcome.query,
+      best: best,
+      protectedIndices: host.proofreadManuallyEditedLineIndices,
+      appliedAt: clock(),
+      failures: outcome.failures,
+    );
+    if (!context.mounted || !host.proofreadIsCurrent(revision)) return;
+    await _apply(context, messenger, degraded, revision);
   }
 
   /// The project name first, then the audio tags when they differ; never
@@ -151,6 +183,7 @@ class LyricAutoProofreadFlow {
     BuildContext context,
     ScaffoldMessengerState messenger,
     AutoProofreadOutcome outcome,
+    int revision,
   ) async {
     final result = outcome.result;
     if (!result.hasChanges) {
@@ -161,6 +194,22 @@ class LyricAutoProofreadFlow {
         ),
       );
     } else {
+      // One confirmation, with the word-level differences, replaces the
+      // per-row review: the user sees exactly what changes before saving.
+      final confirmed = await showAutoProofreadPreviewDialog(
+        context,
+        outcome: outcome,
+      );
+      if (!context.mounted || !host.proofreadIsCurrent(revision)) return;
+      if (!confirmed) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(AutoProofreadStrings.cancelled),
+            duration: Duration(seconds: 5),
+          ),
+        );
+        return;
+      }
       host.applyProofreadDocument(
         document: result.document,
         label: AutoProofreadStrings.actionTitle,
@@ -177,17 +226,21 @@ class LyricAutoProofreadFlow {
         result.uncertainLines == 0) {
       return;
     }
-    final revision = host.proofreadDocumentRevision;
+    // The pass is applied by now: guard the review against edits made while
+    // its dialog is open, not against the run that is already delivered.
+    final appliedRevision = host.proofreadDocumentRevision;
     final review = await showAutoProofreadUncertainDialog(
       context,
       outcome: outcome,
     );
-    if (!review || !context.mounted || !host.proofreadIsCurrent(revision)) {
+    if (!review ||
+        !context.mounted ||
+        !host.proofreadIsCurrent(appliedRevision)) {
       return;
     }
     await reviewReference(
       document: result.document,
-      revision: revision,
+      revision: appliedRevision,
       input: reference.input,
     );
   }

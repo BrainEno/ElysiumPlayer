@@ -6,6 +6,8 @@ import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_candi
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_matcher.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_query.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/auto_proofread_service.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/one_click_proofread_preview.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/one_click_proofread_use_case.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_lyric_text_parser.dart';
 
 import '../online/online_lyric_test_support.dart';
@@ -118,5 +120,48 @@ void main() {
     );
     expect(outcome.lyricStatus, AutoProofreadLyricStatus.noTitle);
     expect(source.calls, 0);
+  });
+
+  test('降级应用只用最接近候选的高置信行，且不补行', () async {
+    final filler = [for (var i = 0; i < 24; i++) '灯塔守望第$i夜的风声'];
+    final service = serviceWith([
+      FakeLyricSource(
+        OnlineLyricSourceKind.netease,
+        results: [
+          candidate(lyricText: [...kNightFlightLyric, ...filler].join('\n')),
+        ],
+      ),
+    ]);
+    final outcome = await service.run(
+      draft: nightFlightDraft(),
+      query: query,
+      appliedAt: appliedAt,
+    );
+    expect(outcome.lyricStatus, AutoProofreadLyricStatus.noMatch);
+    final best = outcome.bestCandidate;
+    expect(best, isNotNull);
+    final degraded = service.applyHighConfidenceOnly(
+      draft: nightFlightDraft(),
+      query: query,
+      best: best!,
+      appliedAt: appliedAt,
+    );
+    expect(degraded.lyricStatus, AutoProofreadLyricStatus.noMatch);
+    expect(degraded.result.highConfidenceOnly, isTrue);
+    expect(degraded.result.usedReference, isTrue);
+    expect(degraded.result.correctedLines, 3);
+    expect(degraded.result.insertedLines, 0);
+    expect(
+      degraded.result.document.lines.map((line) => line.text),
+      contains('窗外的雨停了又下'),
+    );
+    expect(
+      degraded.result.changes.rows.map((row) => row.kind),
+      contains(OneClickProofreadChangeKind.corrected),
+    );
+    final record =
+        degraded.result.document.metadata[kOneClickProofreadMetadataKey]
+            as Map<String, dynamic>;
+    expect(record['highConfidenceOnly'], isTrue);
   });
 }

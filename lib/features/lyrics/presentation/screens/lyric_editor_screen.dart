@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/diagnostics/app_logger.dart';
 import '../../../../core/diagnostics/best_effort.dart';
 import '../../../player/domain/models/playback_state.dart';
 import '../../../player/domain/services/audio_player_service.dart';
@@ -17,6 +18,7 @@ import '../../domain/services/lyric_manual_edit_marker_service.dart';
 import '../../domain/services/lyric_review_priority_service.dart';
 import '../../domain/services/reference_alignment_restore_service.dart';
 import '../../domain/services/reference_lyric_text_parser.dart';
+import '../widgets/auto_proofread_dialogs.dart';
 import '../widgets/reference_alignment_backup_dialog.dart';
 import '../widgets/reference_alignment_result_comparison.dart';
 import '../controllers/line_audition_controller.dart';
@@ -312,6 +314,20 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     setState(() => _proofreadPassRunning = true);
     try {
       await pass(document, _editor.documentRevision);
+    } on Object catch (error, stackTrace) {
+      // A proofread pass must never die silently: the user gets a message
+      // and the details reach the diagnostics log (content-free copy).
+      appLog.warning(
+        'lyric_editor.proofread',
+        '校对通道抛错，已向用户提示并停止本轮',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AutoProofreadStrings.failed)),
+        );
+      }
     } finally {
       if (mounted) setState(() => _proofreadPassRunning = false);
     }

@@ -3,6 +3,7 @@ import 'package:lyric_forge_ktv/features/lyrics/data/services/local_lyric_file_i
 import 'package:lyric_forge_ktv/features/lyrics/domain/models/chinese_script_preference.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_matcher.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_query.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/one_click_proofread_preview.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/one_click_proofread_use_case.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/chinese_script_unification_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_lyric_text_parser.dart';
@@ -273,6 +274,99 @@ void main() {
       );
       expect(result.scriptFixes, 0);
       expect(result.document.lines[2].text, '頭髮飄在風裡');
+    });
+  });
+
+  group('高置信降级与变更集', () {
+    OnlineLyricMatch asNoMatch(OnlineLyricMatch match) => OnlineLyricMatch(
+      candidate: match.candidate,
+      input: match.input,
+      draftCoverage: 0.2,
+      referenceCoverage: 0.2,
+      score: 0,
+      accepted: false,
+      timingOffset: match.timingOffset,
+      timingDropped: match.timingDropped,
+    );
+
+    test('降级模式只改高置信的行，不补行', () {
+      final draft = nightFlightDraft();
+      final result = useCase.build(
+        draft: draft,
+        reference: asNoMatch(matchFor(draft)),
+        highConfidenceOnly: true,
+        audioDuration: const Duration(seconds: 56),
+        appliedAt: appliedAt,
+      );
+      expect(result.highConfidenceOnly, isTrue);
+      expect(result.usedReference, isTrue);
+      expect(result.correctedLines, 3);
+      expect(result.insertedLines, 0);
+      expect(
+        result.document.lines.map((line) => line.text),
+        isNot(contains('我们说好不再分离')),
+      );
+      expect(
+        result.document.lines.map((line) => line.text),
+        contains('窗外的雨停了又下'),
+      );
+      expect(result.uncertainLines, greaterThanOrEqualTo(1));
+      final corrected = result.document.lines.firstWhere(
+        (line) => line.text == '窗外的雨停了又下',
+      );
+      expect(corrected.startTime, const Duration(seconds: 10));
+    });
+
+    test('降级模式把低覆盖写入来源记录', () {
+      final draft = nightFlightDraft();
+      final result = useCase.build(
+        draft: draft,
+        reference: asNoMatch(matchFor(draft)),
+        highConfidenceOnly: true,
+        audioDuration: const Duration(seconds: 56),
+        appliedAt: appliedAt,
+      );
+      final record =
+          result.document.metadata[kOneClickProofreadMetadataKey]
+              as Map<String, dynamic>;
+      expect(record['highConfidenceOnly'], isTrue);
+      expect(record['draftCoverage'], 0.2);
+    });
+
+    test('变更集列出改正与删除的行，时间轴改动不算', () {
+      final draft = nightFlightDraft();
+      final result = useCase.build(
+        draft: draft,
+        reference: matchFor(draft),
+        audioDuration: const Duration(seconds: 56),
+        appliedAt: appliedAt,
+      );
+      final kinds = result.changes.rows.map((row) => row.kind).toList();
+      expect(kinds, contains(OneClickProofreadChangeKind.corrected));
+      expect(kinds, contains(OneClickProofreadChangeKind.removed));
+      final corrected = result.changes.rows.firstWhere(
+        (row) => row.kind == OneClickProofreadChangeKind.corrected,
+      );
+      expect(corrected.before?.text, isNot(corrected.after?.text));
+      expect(corrected.before?.startTime, corrected.after?.startTime);
+    });
+
+    test('没有可改之处时变更集为空', () {
+      final result = useCase.build(
+        draft: LyricDocument(
+          language: 'zh',
+          lines: [
+            LyricLine(
+              text: '一句干净的歌词',
+              startTime: const Duration(seconds: 1),
+              endTime: const Duration(seconds: 5),
+            ),
+          ],
+        ),
+        appliedAt: appliedAt,
+      );
+      expect(result.hasChanges, isFalse);
+      expect(result.changes.isEmpty, isTrue);
     });
   });
 }
