@@ -1,5 +1,8 @@
+import 'package:flutter/widgets.dart';
+
 import '../../player/domain/services/playback_session_service.dart';
 import '../domain/models/lyric_review_overview.dart';
+import '../domain/models/project_manifest.dart';
 import '../domain/repositories/project_repository.dart';
 import '../domain/services/project_deletion_service.dart';
 import '../domain/services/project_accompaniment_importer.dart';
@@ -8,6 +11,14 @@ import '../../transcription/domain/services/asr_runtime_manager.dart';
 import '../../transcription/domain/services/project_transcription_workflow.dart';
 import '../../transcription/domain/services/transcription_settings_store.dart';
 import '../../transcription/presentation/transcription_screen_dependencies.dart';
+
+/// Runs the lyric export flow for the detail page's 导出歌词 (D-089).
+///
+/// Assembled in the app layer with the lyric editor's export coordinator
+/// so the project feature does not import the lyrics feature (the feature
+/// dependency graph ratchet forbids a project -> lyrics edge).
+typedef ProjectLyricExporter =
+    Future<void> Function(BuildContext context, ProjectManifest project);
 
 /// Services required by the project detail and local transcription actions.
 class ProjectDetailDependencies {
@@ -25,6 +36,10 @@ class ProjectDetailDependencies {
   /// them out.
   final ProjectLyricReviewCounter? reviewCounter;
 
+  /// Runs 导出歌词 and records the exported stage (D-089); null hides the
+  /// export action.
+  final ProjectLyricExporter? exportLyrics;
+
   TranscriptionSettingsStore get transcriptionSettingsStore =>
       asrRuntimeSetupDependencies.transcriptionSettingsStore;
   AsrRuntimeManager get asrRuntimeManager =>
@@ -39,5 +54,6 @@ class ProjectDetailDependencies {
     required this.asrRuntimeSetupDependencies,
     this.deletionService,
     this.reviewCounter,
+    this.exportLyrics,
   });
 }

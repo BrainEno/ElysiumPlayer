@@ -10,6 +10,7 @@ import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_proof
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_recognition_summary_card.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_timeline_repair_dialog.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_timing_shift_dialog.dart';
+import 'package:lyric_forge_ktv/features/project/data/repositories/memory_project_repository.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/lyric_document.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/project_manifest.dart';
 
@@ -353,6 +354,7 @@ void main() {
         await coordinator.export(
           context,
           service: service,
+          projects: MemoryProjectRepository(),
           project: project,
           document: _doc([_line('第一句', 0, 2000)]),
         );

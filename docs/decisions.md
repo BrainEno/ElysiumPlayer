@@ -1537,3 +1537,32 @@
   `auto_proofread_dialogs.dart`、`lyric_editor_screen.dart`；P1 灰区批次
   决策屏与 P2 MCP 裁决移交在此预览/降级契约上继续。
 - 状态：已实施（P0；P1/P2 另立任务）。
+
+## D-089 制作进度「导出」闭环：导出落盘即记录 exported
+
+- 日期：2026-12-13
+- 背景：制作进度卡向用户承诺五步流水线（导入→音频处理→歌词识别→
+  歌词校对→导出），但 `ProcessingStage.exported` 全库没有写入点：导出
+  只是存盘对话框加 SnackBar，第五步永远停在未开始，仪表盘/列表的
+  「已导出」状态文案永远不可达（生产环审计发现的主要功能未闭环点）。
+- 决定：
+  1. 导出文件成功落盘后由 `ProjectExportMarker` 记录
+     `ProcessingStage.exported`：仅当工程已到 `lyricsEdited` 及以后——
+     步骤卡以阶段先后推断前序步骤，草稿导出不得把「歌词校对」点亮
+     为已完成；已为 exported 不重写；并发写入以
+     `ProjectUpdateConflictException` 上报，不吞。
+  2. 消息如实：文件已导出的成功行不因进度记录失败而改口，但追加
+     可见注记（冲突或错误），禁止静默失败（沿用 D-088 之规）。返回
+     更新后的 manifest，编辑器据此同步 `projectRevision`，避免下一次
+     保存误报冲突。
+  3. 保存照旧写 `lyricsEdited`（`_withDraft`）：导出后再编辑会把「导出」
+     退回「下一步」，重新导出再点亮——阶段与内容诚实对应。
+  4. 工程页「下一步」新增「导出歌词」，经
+     `ProjectDetailDependencies.exportLyrics` 由 app 层装配（特性依赖
+     图棘轮禁止 project→lyrics 边），与编辑器工具栏共用同一协调器；
+     完成后刷新工程，制作进度卡立即点亮第五步。
+- 影响：`ProjectExportMarker`、`LyricExportCoordinator`、
+  `lyric_editor_screen.dart`、`project_detail_dependencies.dart`、
+  `screen_assembly.dart`、`project_detail_action_panel.dart`、
+  `project_detail_content.dart`、`project_detail_screen.dart`。
+- 状态：已实施，待 Windows 实机验证。

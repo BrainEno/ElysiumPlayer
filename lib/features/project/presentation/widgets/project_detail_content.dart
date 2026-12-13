@@ -62,6 +62,9 @@ class ProjectDetailContent extends StatelessWidget {
   final VoidCallback onConfigureTranscription;
   final VoidCallback onOpenEditor;
 
+  /// Null hides 导出歌词 (D-089).
+  final VoidCallback? onExport;
+
   /// Null hides 删除工程.
   final VoidCallback? onDelete;
   final bool deleteEnabled;
@@ -88,6 +91,7 @@ class ProjectDetailContent extends StatelessWidget {
     required this.onCancelTranscription,
     required this.onConfigureTranscription,
     required this.onOpenEditor,
+    this.onExport,
     this.onDelete,
     this.deleteEnabled = true,
     this.review,
@@ -207,6 +211,7 @@ class ProjectDetailContent extends StatelessWidget {
                               onConfigureTranscription:
                                   onConfigureTranscription,
                               onOpenEditor: onOpenEditor,
+                              onExport: onExport,
                             ),
                             const SizedBox(height: AppSpacing.md),
                             ProjectDetailMetadataCard(project: project),

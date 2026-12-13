@@ -264,12 +264,18 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     });
   }
 
-  Future<void> _exportLyrics(ProjectManifest project) => _lyricExport.export(
-    context,
-    service: _exportService,
-    project: project,
-    document: _editingDocument,
-  );
+  Future<void> _exportLyrics(ProjectManifest project) async {
+    final updated = await _lyricExport.export(
+      context,
+      service: _exportService,
+      projects: _repository,
+      project: project,
+      document: _editingDocument,
+    );
+    // The export marker bumped the manifest revision without touching the
+    // document; track it so the next save is not a phantom conflict.
+    if (updated != null) _save.projectRevision = updated.revision;
+  }
 
   Future<void> _openReferenceAlignment(ProjectManifest project) async {
     final document = _editingDocument;
