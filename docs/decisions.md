@@ -1566,3 +1566,38 @@
   `screen_assembly.dart`、`project_detail_action_panel.dart`、
   `project_detail_content.dart`、`project_detail_screen.dart`。
 - 状态：已实施，待 Windows 实机验证。
+
+## D-090 一键校对灰区行改为批次建议，覆盖率剔除纯标记行
+
+- 日期：2026-12-13
+- 背景：P0 预览只管高置信行，相似度 0.5–0.8 灰区行与需确认补行全部
+  落进「建议复核」逐行确认，用户仍要肉眼核对、逐项点按（P1 计划
+  `docs/lyric_proofread_judgment_plan.md` §4 的断环）；同时在线匹配的
+  referenceCoverage 分母含器乐/间奏标记行（[音乐] 等），长前奏把匹配
+  好的歌打成 noMatch。前一轮 KTV 环勘察已确认录音可达工程目录，本轮
+  修此断环。
+- 决定：
+  1. 灰区行改为建议：一次 build 内产出 `ProofreadSuggestionBatch`
+     （改词=行内 diff，补词=位置+时间证据，键 `r<参考序号>`/`m<参考序号>`，
+     相似度下限 0.5、上限 0.8；结构差异行与手动改过的行不进建议，
+     留在建议复核）。批次决策屏一屏列出全部建议，默认全选，三键
+     「全部接受/逐条否决（取消勾选）/接受并保存」，另有「暂不处理」。
+  2. 接受后以同一候选二次重放 build（`acceptedSuggestionKeys` 强制并入
+     安全集），合并产出一份新文档作第二次可撤销变更，标签「应用灰区
+     建议」；补行被时间轴守卫弃掉时消息如实写明条数，不静默。重放的
+     行索引保护集在应用前快照，避免补行移位误伤手动行。
+  3. 时间轴政策不变（D-052）：改词保留本地行时间；补行沿用既有
+     `ReferenceLineCompletionInsertion` 语义（参考有时间则跟随参考，
+     否则按锚点间空隙映射）。
+  4. referenceCoverage 分子分母同剔纯标记行
+     （`LyricTextCleanupService.isAnnotationOnly`：[音乐]/[间奏]/♪ 等
+     已知标注词与音符），全标记歌词覆盖率归零拒收；偏离计划「仅分母」
+     注记，防标记行配对虚增。
+  5. 逐行建议复核保留为兜底（低于下限行、结构差异行、歧义高分行），
+     pinned 文案零改动；新屏文案独立成
+     `auto_proofread_suggestion_batch_dialog.dart`。
+- 影响：`one_click_proofread_suggestions.dart`（新）、
+  `one_click_proofread_use_case.dart`、`auto_proofread_service.dart`、
+  `lyric_auto_proofread_flow.dart`、`online_lyric_matcher.dart`、
+  `auto_proofread_suggestion_batch_dialog.dart`（新）。
+- 状态：已实施，阈值（0.5/0.8）沿用现有常量，松紧待 Windows 实机采数。

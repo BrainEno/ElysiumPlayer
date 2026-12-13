@@ -200,4 +200,28 @@ class AutoProofreadService {
       failures: failures,
     );
   }
+
+  /// The batch-decision follow-up of 一键校对 (P1 of the judgment plan): the
+  /// user accepted some grey-zone suggestions, so the pass runs again on the
+  /// same draft with those rows forced in, on top of everything the first
+  /// pass applied safely. The caller shows the suggestion diffs itself, so
+  /// this returns the merged result directly; its document replaces the
+  /// applied one as one undoable change.
+  OneClickProofreadResult applySuggestions({
+    required LyricDocument draft,
+    required OnlineLyricQuery query,
+    required OnlineLyricMatch best,
+    required Set<String> acceptedSuggestionKeys,
+    Set<int> protectedIndices = const {},
+    required DateTime appliedAt,
+  }) {
+    return useCase.build(
+      draft: draft,
+      reference: best,
+      protectedIndices: protectedIndices,
+      audioDuration: query.duration,
+      appliedAt: appliedAt,
+      acceptedSuggestionKeys: acceptedSuggestionKeys,
+    );
+  }
 }

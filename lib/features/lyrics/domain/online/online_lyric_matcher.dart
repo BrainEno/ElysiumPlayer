@@ -6,6 +6,7 @@ import '../models/reference_lyric_input.dart';
 import '../models/reference_lyric_line.dart';
 import '../services/chinese_script_unification_service.dart';
 import '../services/lyric_alignment_service.dart';
+import '../services/lyric_text_cleanup_service.dart';
 import '../services/reference_lyric_text_parser.dart';
 import '../text/chinese_script_converter.dart';
 import 'online_lyric_candidate.dart';
@@ -141,12 +142,22 @@ class OnlineLyricMatcher {
 
     final aligned = alignment.align(document: draft, referenceLines: lines);
     final draftCoverage = _draftCoverage(draft, aligned);
-    final matchedReferences = aligned.entries
+    // Instrumental and interlude marker rows carry no lyrics to match: a
+    // long intro must not drown the coverage (P1 of the judgment plan).
+    final cleanup = const LyricTextCleanupService();
+    final lyricEntries = <LyricAlignmentEntry>[];
+    for (final entry in aligned.entries) {
+      if (cleanup.isAnnotationOnly(entry.referenceText)) {
+        continue;
+      }
+      lyricEntries.add(entry);
+    }
+    final matchedReferences = lyricEntries
         .where((entry) => entry.asrLineIndex != null)
         .length;
-    final referenceCoverage = aligned.entries.isEmpty
+    final referenceCoverage = lyricEntries.isEmpty
         ? 0.0
-        : matchedReferences / aligned.entries.length;
+        : matchedReferences / lyricEntries.length;
 
     Duration? offset;
     var timingDropped = false;

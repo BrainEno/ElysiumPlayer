@@ -84,6 +84,7 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-09 23:50] Fix ASR recognition root causes with the regression harness ([entry](log/entries/2026-12-09-2350-asr-recognition-quality-root-cause-fixes.md))
 - [2026-12-06 23:56] Check formatting across all tracked Dart files ([entry](log/entries/2026-12-06-2356-check-formatting-across-all-tracked-dart-files.md))
 - [2026-12-06 18:21] Apply pinned dart format to the remaining 52 files and drop the 8-file PR cap ([entry](log/entries/2026-12-06-1821-apply-pinned-dart-format-remaining-files.md))
 - [2026-12-06 14:46] Apply pinned dart format to eight more files (batch 2 of #230) ([entry](log/entries/2026-12-06-1446-apply-pinned-dart-format-batch-2.md))

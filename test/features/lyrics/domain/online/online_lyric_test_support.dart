@@ -74,6 +74,34 @@ OnlineLyricCandidate candidate({
   lyricText: lyricText ?? nightFlightLrc(),
 );
 
+/// [nightFlightDraft] hardened for the batch-decision fixtures: one row is
+/// wrong in two characters (相似度 7/9 ≈ 0.78, the grey band below the 0.8
+/// auto-replace threshold), and a junk row sits inside the gap of the
+/// missed fifth lyric row, so that row's insertion needs confirmation.
+/// The lyric stays [nightFlightLrc]: the grey band lives on the draft side.
+LyricDocument greyNightFlightDraft({int confidence = 70}) {
+  LyricLine line(String text, int startMs, int endMs) => LyricLine(
+    text: text,
+    startTime: Duration(milliseconds: startMs),
+    endTime: Duration(milliseconds: endMs),
+    confidence: confidence,
+  );
+  return LyricDocument(
+    language: 'zh',
+    lines: [
+      line('窗外的雨停了又夏', 10000, 14000),
+      line('我还在等你的回答', 15000, 19000),
+      line('城池的灯一盏盏亮光', 20000, 24000),
+      line('照亮我回家的那条鹿', 25000, 29000),
+      line('啦啦', 29500, 30000),
+      line('你却消失在人海里', 36000, 40000),
+      line('如果还能在见到你', 41000, 45000),
+      line('我会把思念都交给你', 46000, 50000),
+      line('谢谢观看', 52000, 54000),
+    ],
+  );
+}
+
 /// A lyric source answering from memory.
 class FakeLyricSource implements OnlineLyricSource {
   FakeLyricSource(

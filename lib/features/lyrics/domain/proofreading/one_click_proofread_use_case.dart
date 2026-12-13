@@ -12,6 +12,7 @@ import '../services/reference_alignment_batch_selector.dart';
 import '../services/reference_timeline_completion_service.dart';
 import 'apply_reference_alignment_use_case.dart';
 import 'one_click_proofread_preview.dart';
+import 'one_click_proofread_suggestions.dart';
 
 /// Metadata key recording which online lyric a one-click pass used.
 const String kOneClickProofreadMetadataKey = 'oneClickProofread';
@@ -69,6 +70,10 @@ class OneClickProofreadResult {
   /// shows the changes before they are saved.
   final OneClickProofreadChangeSet changes;
 
+  /// Grey-zone suggestions for the batch decision screen (P1 of the
+  /// judgment plan); null without an applied online lyric to suggest from.
+  final ProofreadSuggestionBatch? suggestions;
+
   /// Only the confident rows of a candidate that failed the coverage gate
   /// were applied (build's highConfidenceOnly); nothing was inserted and the
   /// provenance records the low coverage.
@@ -97,6 +102,7 @@ class OneClickProofreadResult {
     this.unmatchedDraftLines = 0,
     this.skippedProtectedLines = 0,
     this.changes = const OneClickProofreadChangeSet([]),
+    this.suggestions,
     this.highConfidenceOnly = false,
     this.referenceRejected = false,
     this.firstChangedIndex,
@@ -152,6 +158,7 @@ class OneClickProofreadUseCase {
     Duration? audioDuration,
     ChineseScriptPreference? scriptPreference,
     bool highConfidenceOnly = false,
+    Set<String> acceptedSuggestionKeys = const {},
     required DateTime appliedAt,
   }) {
     // Stable ids let protection and the first changed row follow rows
@@ -181,6 +188,7 @@ class OneClickProofreadUseCase {
     var unmatched = 0;
     var referenceRejected = false;
     var referenceTimelineRepairs = 0;
+    ProofreadSuggestionBatch? suggestions;
     final skippedProtected = <String>{};
 
     // Mechanical clean-up: punctuation, full-width letters, [音乐] marks and
@@ -255,19 +263,52 @@ class OneClickProofreadUseCase {
       // A candidate that failed the coverage gate may still correct rows it
       // matches confidently, but it must not add rows: an insertion from an
       // untrusted lyric is a structural guess (P0 of the judgment plan).
-      var acceptedMissing = highConfidenceOnly
+      //
+      // Keys the batch decision accepted (P1) force their grey rows in:
+      // `r<referenceIndex>` corrects a row, `m<referenceIndex>` inserts one.
+      final acceptedKeyRefs = <int>{};
+      final acceptedKeyMissing = <int>{};
+      for (final key in acceptedSuggestionKeys) {
+        final index = key.length < 2 ? null : int.tryParse(key.substring(1));
+        if (index == null) continue;
+        if (key.startsWith('r')) acceptedKeyRefs.add(index);
+        if (key.startsWith('m')) acceptedKeyMissing.add(index);
+      }
+      final forcedGrey = acceptedKeyRefs.intersection(
+        selection.uncertainReferenceIndices,
+      );
+      final forcedInsertions = acceptedKeyMissing.intersection(
+        selection.uncertainMissingReferenceIndices,
+      );
+      final acceptedReference = {
+        ...selection.safeReferenceIndices,
+        ...forcedGrey,
+      };
+      final safeMissing = highConfidenceOnly
           ? const <int>{}
           : selection.safeMissingReferenceIndices;
+      var acceptedMissing = {...safeMissing, ...forcedInsertions};
       var proposal = plan.apply(
-        acceptedReferenceIndices: selection.safeReferenceIndices,
+        acceptedReferenceIndices: acceptedReference,
         acceptedMissingReferenceIndices: acceptedMissing,
         overriddenAsrLineIndices: const {},
         applyReferenceTiming: false,
       );
+      if (_breaksTimeline(proposal) && forcedInsertions.isNotEmpty) {
+        // The forced insertions broke the timeline: drop only those and
+        // keep the safe ones this pass already applied with.
+        acceptedMissing = safeMissing;
+        proposal = plan.apply(
+          acceptedReferenceIndices: acceptedReference,
+          acceptedMissingReferenceIndices: acceptedMissing,
+          overriddenAsrLineIndices: const {},
+          applyReferenceTiming: false,
+        );
+      }
       if (_breaksTimeline(proposal) && acceptedMissing.isNotEmpty) {
         acceptedMissing = const {};
         proposal = plan.apply(
-          acceptedReferenceIndices: selection.safeReferenceIndices,
+          acceptedReferenceIndices: acceptedReference,
           acceptedMissingReferenceIndices: acceptedMissing,
           overriddenAsrLineIndices: const {},
           applyReferenceTiming: false,
@@ -328,10 +369,23 @@ class OneClickProofreadUseCase {
         uncertain =
             selection.uncertainReferenceIndices
                 .difference(protectedReferences)
+                .difference(forcedGrey)
                 .length +
-            selection.uncertainMissingReferenceIndices.length +
-            (selection.safeMissingReferenceIndices.length -
-                acceptedMissing.length);
+            selection.uncertainMissingReferenceIndices
+                .difference(forcedInsertions)
+                .length +
+            selection.safeMissingReferenceIndices
+                .difference(acceptedMissing)
+                .length;
+        if (!highConfidenceOnly) {
+          suggestions = _suggestionsFor(
+            plan: plan,
+            selection: selection,
+            completion: completion,
+            forcedReference: acceptedKeyRefs,
+            appliedMissing: acceptedMissing,
+          );
+        }
         unmatched = plan.alignment.unmatchedAsrIndices.length;
         document = document.copyWith(
           metadata: {
@@ -415,6 +469,7 @@ class OneClickProofreadUseCase {
         before: original,
         after: document,
       ),
+      suggestions: suggestions,
       highConfidenceOnly: highConfidenceOnly,
       referenceRejected: referenceRejected,
       firstChangedIndex: firstChanged,
@@ -427,11 +482,79 @@ class OneClickProofreadUseCase {
         uncertainLines: uncertain,
         unmatchedDraftLines: unmatched,
         skippedProtectedLines: skippedProtected.length,
+        suggestions: suggestions,
         highConfidenceOnly: highConfidenceOnly,
         referenceRejected: referenceRejected,
       );
     }
     return result;
+  }
+
+  /// The grey-zone suggestions of one pass (P1 of the judgment plan):
+  /// uncertain replace rows worth showing (similarity at least
+  /// [ProofreadSuggestionBatch.suggestionFloor], no structural mismatch, not
+  /// manually edited) plus the insertions that need confirmation. Rows the
+  /// batch decision already accepted stay out.
+  static ProofreadSuggestionBatch _suggestionsFor({
+    required ReferenceAlignmentPlan plan,
+    required ReferenceAlignmentBatchSelection selection,
+    required ReferenceLineCompletionPlan completion,
+    required Set<int> forcedReference,
+    required Set<int> appliedMissing,
+  }) {
+    final uncertainRefs = selection.uncertainReferenceIndices;
+    final uncertainMissing = selection.uncertainMissingReferenceIndices;
+    final threshold = LyricAlignmentService.defaultAutoReplaceThreshold;
+    final suggestions = <ProofreadSuggestion>[];
+    for (final entry in plan.alignment.entries) {
+      final asrIndex = entry.asrLineIndex;
+      if (asrIndex == null) continue;
+      if (!uncertainRefs.contains(entry.referenceIndex)) continue;
+      if (forcedReference.contains(entry.referenceIndex)) continue;
+      if (plan.protectedLineIndices.contains(asrIndex)) continue;
+      if (entry.structuralMismatch) continue;
+      if (entry.similarity < ProofreadSuggestionBatch.suggestionFloor) {
+        continue;
+      }
+      if (entry.similarity >= threshold) continue;
+      final row = plan.draft.lines[asrIndex];
+      suggestions.add(
+        ProofreadSuggestion(
+          key: ProofreadSuggestion.keyFor(
+            ProofreadSuggestionKind.correction,
+            entry.referenceIndex,
+          ),
+          kind: ProofreadSuggestionKind.correction,
+          referenceIndex: entry.referenceIndex,
+          proposedText: entry.referenceText,
+          similarity: entry.similarity,
+          draftText: row.text,
+          rowNumber: asrIndex + 1,
+          startTime: entry.startTime ?? row.startTime,
+        ),
+      );
+    }
+    final draftLines = plan.draft.lines.length;
+    for (final insertion in completion.insertions) {
+      if (!uncertainMissing.contains(insertion.referenceIndex)) continue;
+      if (appliedMissing.contains(insertion.referenceIndex)) continue;
+      final appends = insertion.insertBeforeAsrLineIndex >= draftLines;
+      suggestions.add(
+        ProofreadSuggestion(
+          key: ProofreadSuggestion.keyFor(
+            ProofreadSuggestionKind.insertion,
+            insertion.referenceIndex,
+          ),
+          kind: ProofreadSuggestionKind.insertion,
+          referenceIndex: insertion.referenceIndex,
+          proposedText: insertion.text,
+          similarity: 0,
+          rowNumber: appends ? null : insertion.insertBeforeAsrLineIndex + 1,
+          startTime: insertion.startTime,
+        ),
+      );
+    }
+    return ProofreadSuggestionBatch(List.unmodifiable(suggestions));
   }
 
   /// The script preference recorded by the last unification (recognition

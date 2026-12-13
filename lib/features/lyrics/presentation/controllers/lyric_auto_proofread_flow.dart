@@ -6,6 +6,7 @@ import '../../domain/models/reference_lyric_input.dart';
 import '../../domain/online/online_lyric_query.dart';
 import '../../domain/online/song_tags.dart';
 import '../../domain/proofreading/auto_proofread_service.dart';
+import '../auto_proofread/auto_proofread_suggestion_batch_dialog.dart';
 import '../widgets/auto_proofread_dialogs.dart';
 import 'lyric_editor_proofreading_coordinator.dart';
 
@@ -102,7 +103,7 @@ class LyricAutoProofreadFlow {
         }
       }
       if (!context.mounted) return;
-      await _apply(context, messenger, outcome, revision);
+      await _apply(context, messenger, outcome, document, revision);
       return;
     }
   }
@@ -127,7 +128,7 @@ class LyricAutoProofreadFlow {
       failures: outcome.failures,
     );
     if (!context.mounted || !host.proofreadIsCurrent(revision)) return;
-    await _apply(context, messenger, degraded, revision);
+    await _apply(context, messenger, degraded, document, revision);
   }
 
   /// The project name first, then the audio tags when they differ; never
@@ -183,8 +184,13 @@ class LyricAutoProofreadFlow {
     BuildContext context,
     ScaffoldMessengerState messenger,
     AutoProofreadOutcome outcome,
+    LyricDocument document,
     int revision,
   ) async {
+    // The rows the user marked as edited, snapshotted before the apply
+    // below shifts line indices (the batch follow-up replays the pass on
+    // the same draft and needs the same protection).
+    final protectedIndices = host.proofreadManuallyEditedLineIndices;
     final result = outcome.result;
     if (!result.hasChanges) {
       messenger.showSnackBar(
@@ -229,6 +235,46 @@ class LyricAutoProofreadFlow {
     // The pass is applied by now: guard the review against edits made while
     // its dialog is open, not against the run that is already delivered.
     final appliedRevision = host.proofreadDocumentRevision;
+    // P1 of the judgment plan: one batch decision for the grey-zone rows
+    // replaces the per-row review treadmill.
+    final suggestions = result.suggestions;
+    if (suggestions != null && suggestions.isNotEmpty) {
+      final accepted = await showAutoProofreadSuggestionBatchDialog(
+        context,
+        suggestions: suggestions,
+        leftoverReviewCount: result.remainingReviewCount - suggestions.length,
+      );
+      if (accepted == null ||
+          accepted.isEmpty ||
+          !context.mounted ||
+          !host.proofreadIsCurrent(appliedRevision)) {
+        return;
+      }
+      final merged = service.applySuggestions(
+        draft: document,
+        query: outcome.query,
+        best: reference,
+        acceptedSuggestionKeys: accepted,
+        protectedIndices: protectedIndices,
+        appliedAt: clock(),
+      );
+      final mergedSuggestions = merged.suggestions?.suggestions ?? const [];
+      final open = {for (final row in mergedSuggestions) row.key};
+      final appliedCount = accepted.difference(open).length;
+      final droppedCount = accepted.length - appliedCount;
+      final message = droppedCount == 0
+          ? '灰区建议已应用（$appliedCount 条）。'
+          : '灰区建议已应用（$appliedCount 条）；$droppedCount 条补行与时间轴冲突。';
+      host.applyProofreadDocument(
+        document: merged.document,
+        label: '应用灰区建议',
+        selectedLineIndex:
+            merged.firstChangedIndex ?? host.proofreadSelectedLineIndex,
+        isReferenceProofread: false,
+        message: message,
+      );
+      return;
+    }
     final review = await showAutoProofreadUncertainDialog(
       context,
       outcome: outcome,
