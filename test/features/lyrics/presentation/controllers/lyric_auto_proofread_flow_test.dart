@@ -165,6 +165,55 @@ void main() {
     await run;
     await flushSnackbars(tester);
   });
+
+  testWidgets('灰区批次屏接受并保存=第二条可撤销变更', (tester) async {
+    final harness = await pumpFlow(tester, serviceWith(candidate()));
+    final run = harness.flow.run(
+      project: manifest,
+      document: greyNightFlightDraft(),
+      revision: 1,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('应用前预览'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('auto_proofread_preview_apply')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('灰区建议'), findsOneWidget);
+    expect(harness.host.applied, hasLength(1));
+    await tester.tap(find.text('接受并保存'));
+    await tester.pumpAndSettle();
+    expect(harness.host.applied, hasLength(2));
+    expect(harness.host.messages.last, contains('灰区建议已应用（2 条）'));
+    expect(harness.reviewedRevisions, isEmpty);
+    final merged = harness.host.applied.last;
+    final texts = merged.lines.map((line) => line.text).toList();
+    expect(texts, contains('城市的灯一盏盏亮起'));
+    expect(texts, contains('我们说好不再分离'));
+    await run;
+    await flushSnackbars(tester);
+  });
+
+  testWidgets('批次屏暂不处理=保持原状且不再逐行复核', (tester) async {
+    final harness = await pumpFlow(tester, serviceWith(candidate()));
+    final run = harness.flow.run(
+      project: manifest,
+      document: greyNightFlightDraft(),
+      revision: 1,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('auto_proofread_preview_apply')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('灰区建议'), findsOneWidget);
+    await tester.tap(find.text('暂不处理'));
+    await tester.pumpAndSettle();
+    expect(harness.host.applied, hasLength(1));
+    expect(harness.reviewedRevisions, isEmpty);
+    await run;
+    await flushSnackbars(tester);
+  });
 }
 
 class _Harness {
