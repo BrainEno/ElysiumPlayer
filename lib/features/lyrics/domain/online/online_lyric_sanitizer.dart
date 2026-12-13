@@ -5,9 +5,25 @@
 /// tracks with a sentence instead of lyrics. Aligning such rows would insert
 /// "作曲 : 周杰伦" into the karaoke draft as a missed line, so they are dropped
 /// before the lyric is parsed. Timestamps of the remaining rows are kept as
-/// they are.
+/// they are. Instrumental and interlude marker rows ([间奏], 间奏, (音乐), ♪)
+/// are dropped too: they carry no sung words, so leaving them in would lower
+/// the reference-coverage gate and let the alignment insert a "间奏" row as a
+/// missed line.
+import '../services/lyric_text_cleanup_service.dart';
+
 class OnlineLyricSanitizer {
   const OnlineLyricSanitizer();
+
+  static const LyricTextCleanupService _cleanup = LyricTextCleanupService();
+
+  /// LRC metadata rows ([ti:], [ar:], [offset:] …) are not lyrics and not
+  /// markers; they are kept so the parser still reads the song's metadata.
+  static final RegExp _lrcMetadata = RegExp(
+    r'^\[(?:ti|ar|al|by|offset|length|lang|language):',
+    caseSensitive: false,
+  );
+
+  static final RegExp _whitespace = RegExp(r'\s+');
 
   /// Credit labels; a row is a credit when it starts with one of them followed
   /// by a colon within a few characters ("作词 : X", "Lyrics by: X").
@@ -56,8 +72,9 @@ class OnlineLyricSanitizer {
       final tags = _leadingTags.firstMatch(line)?.group(0) ?? '';
       final text = line.substring(tags.length).trim();
       if (text.isEmpty) {
-        // Keep timed end markers and LRC metadata; drop blank plain rows.
-        if (tags.isNotEmpty) kept.add(line);
+        // Keep timed end markers and LRC metadata; drop blank plain rows and
+        // instrumental markers that are nothing but brackets ([间奏]).
+        if (tags.isNotEmpty && !_isInstrumentalMark(line)) kept.add(line);
         continue;
       }
       if (_credit.hasMatch(text)) continue;
@@ -66,6 +83,7 @@ class OnlineLyricSanitizer {
         if (_isHeader(text, title: title, artist: artist)) continue;
       }
       if (_isNotice(text)) continue;
+      if (_isInstrumentalMark(line)) continue;
       kept.add(line);
       sungRows++;
     }
@@ -90,6 +108,43 @@ class OnlineLyricSanitizer {
     if (!_instrumental.hasMatch(text)) return false;
     // A sung row may contain the word; only short notice rows are dropped.
     return text.runes.length <= 24;
+  }
+
+  /// Whether [raw] is an instrumental/interlude marker row rather than sung
+  /// words: a timestamp-only row is an end marker and stays, but a row whose
+  /// only content is bracketed marks, music symbols or bare marker words
+  /// ([间奏], 间奏, (音乐), ♪, instrumental) is dropped. Removing it keeps the
+  /// reference-coverage denominator over sung rows and stops the alignment from
+  /// inserting the marker as a missed line.
+  bool _isInstrumentalMark(String raw) {
+    if (_lrcMetadata.hasMatch(raw.trim())) return false;
+    var text = _timestamp.replaceAll(raw, ' ');
+    // A timestamp with nothing else is an end marker, not a marker row.
+    if (text.replaceAll(_whitespace, '').isEmpty) return false;
+    text = _cleanup.stripAnnotations(text);
+    for (final word in LyricTextCleanupService.annotationWords) {
+      text = text.replaceAll(word, ' ');
+    }
+    for (final rune in text.runes) {
+      if (_isNoise(rune)) continue;
+      return false;
+    }
+    return true;
+  }
+
+  /// Whitespace and punctuation: what may remain on a marker row.
+  static bool _isNoise(int rune) {
+    if (rune <= 0x20) return true;
+    if ((rune >= 0x21 && rune <= 0x2F) ||
+        (rune >= 0x3A && rune <= 0x40) ||
+        (rune >= 0x5B && rune <= 0x60) ||
+        (rune >= 0x7B && rune <= 0x7E)) {
+      return true;
+    }
+    if (rune >= 0x2000 && rune <= 0x206F) return true;
+    if (rune >= 0x3000 && rune <= 0x303F) return true;
+    if (rune >= 0xFF00 && rune <= 0xFF0F) return true;
+    return rune >= 0xFF1A && rune <= 0xFF20;
   }
 
   static String _normalize(String text) => text.toLowerCase().replaceAll(

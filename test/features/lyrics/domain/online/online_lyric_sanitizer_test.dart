@@ -58,4 +58,49 @@ void main() {
     expect(sanitizer.isTimed('[00:12.34]窗外'), isTrue);
     expect(sanitizer.isTimed('窗外的雨停了又下'), isFalse);
   });
+
+  test('剔除器乐/间奏标记行，保留演唱行与 LRC 元数据', () {
+    final cleaned = sanitizer.sanitize(
+      [
+        '[ti:夜航]',
+        '[ar:林小雨]',
+        '[00:00.00]',
+        '[间奏]',
+        '[00:10.00]窗外的雨停了又下',
+        '间奏',
+        '(音乐)',
+        '♪',
+        '[00:20.00]我还在等你的回答',
+      ].join('\n'),
+      title: '夜航',
+      artist: '林小雨',
+    );
+    final rows = cleaned.split('\n');
+    expect(rows, contains('[ti:夜航]'));
+    expect(rows, contains('[ar:林小雨]'));
+    // A timestamp-only row is an end marker, not a marker row.
+    expect(rows, contains('[00:00.00]'));
+    expect(rows, contains('[00:10.00]窗外的雨停了又下'));
+    expect(rows, contains('[00:20.00]我还在等你的回答'));
+    expect(rows.where((row) => row.contains('间奏')), isEmpty);
+    expect(rows.where((row) => row.contains('音乐')), isEmpty);
+    expect(rows.where((row) => row.contains('♪')), isEmpty);
+  });
+
+  test('带时间戳的间奏行被剔除，演唱行保留', () {
+    final cleaned = sanitizer.sanitize(
+      '[00:05.00][间奏]\n[00:10.00]窗外的雨停了又下',
+      title: '夜航',
+    );
+    expect(cleaned, '[00:10.00]窗外的雨停了又下');
+  });
+
+  test('括号里的演唱内容不被当作标记', () {
+    final cleaned = sanitizer.sanitize(
+      '(你在哪里) 窗外的雨停了又下',
+      title: '夜航',
+    );
+    expect(cleaned.contains('(你在哪里)'), isTrue);
+    expect(cleaned.contains('窗外的雨停了又下'), isTrue);
+  });
 }

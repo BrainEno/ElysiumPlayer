@@ -138,4 +138,27 @@ void main() {
     );
     expect(match?.accepted ?? false, isFalse);
   });
+
+  test('纯文本里的器乐/间奏标记行不进入参考，也不拉低覆盖率', () {
+    final withMarks = [
+      '[间奏]',
+      ...kNightFlightLyric,
+      '间奏',
+      '(音乐)',
+    ].join('\n');
+    final match = matcher.evaluate(
+      draft: nightFlightDraft(),
+      candidate: candidate(lyricText: withMarks),
+      query: query,
+    );
+    expect(match, isNotNull);
+    expect(match!.accepted, isTrue);
+    // The markers are dropped before alignment, so they neither lower the
+    // reference coverage nor become missed rows in the reference.
+    expect(
+      match.input.lines.map((line) => line.text),
+      kNightFlightLyric,
+    );
+    expect(match.referenceCoverage, greaterThanOrEqualTo(0.35));
+  });
 }
