@@ -11,6 +11,7 @@ abstract final class RemoteProjectsText {
   static const String importFailedPrefix = '导入失败：';
   static const String projectExists = '本机已有同 id 的工程，导入已取消（不覆盖本地工程）。';
   static const String lyricsCountLabel = '行歌词';
+  static const String recordingCountLabel = '个录音';
   static const String originalLabel = '原音';
   static const String normalizedLabel = '整理音轨';
   static const String instrumentalLabel = '伴奏';

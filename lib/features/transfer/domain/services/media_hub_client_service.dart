@@ -56,5 +56,19 @@ abstract class MediaHubClientService {
     TransferProgressCallback? onProgress,
   });
 
+  /// Lists the KTV recording takes of one remote project (Slice F
+  /// follow-up: recordings travel with their project).
+  Future<List<RemoteProjectTake>> fetchProjectTakes(String projectId);
+
+  /// Downloads one file of one recording take into [destinationPath].
+  /// `session.json` arrives already sanitized and path-free.
+  Future<void> downloadProjectTakeFile({
+    required String projectId,
+    required String takeName,
+    required String fileName,
+    required String destinationPath,
+    TransferProgressCallback? onProgress,
+  });
+
   Future<void> dispose();
 }

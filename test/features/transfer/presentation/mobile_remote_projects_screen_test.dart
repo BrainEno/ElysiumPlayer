@@ -77,6 +77,7 @@ void main() {
       artist: '歌手',
       updatedAt: DateTime.utc(2026, 12, 2),
       lyricLineCount: 3,
+      takeCount: 2,
       components: const {
         ProjectShareComponentKind.original: RemoteProjectComponent(
           kind: ProjectShareComponentKind.original,
@@ -107,6 +108,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('夜航'), findsOneWidget);
+    expect(
+      find.textContaining('2 ${RemoteProjectsText.recordingCountLabel}'),
+      findsOneWidget,
+    );
     expect(find.byTooltip(RemoteProjectsText.downloadTooltip), findsOneWidget);
   });
 

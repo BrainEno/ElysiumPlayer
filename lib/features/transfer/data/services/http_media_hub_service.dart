@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/models/media_hub_session.dart';
 import '../../domain/models/shared_audio_track.dart';
+import '../../domain/models/shared_project_package.dart';
 import '../../domain/models/shared_project_summary.dart';
 import '../../domain/services/media_hub_service.dart';
 import '../../domain/services/project_share_catalog.dart';
@@ -550,7 +551,7 @@ class HttpMediaHubService implements MediaHubService {
       return;
     }
 
-    if (segments.length != 4 && segments.length != 5) {
+    if (segments.length < 4 || segments.length > 6) {
       await _writeJson(request.response, HttpStatus.notFound, {
         'error': 'not_found',
       });
@@ -581,6 +582,70 @@ class HttpMediaHubService implements MediaHubService {
       await _writeJson(request.response, HttpStatus.ok, {
         'lyrics': package.lyricsJson,
       });
+      return;
+    }
+
+    if (request.method == 'GET' &&
+        segments.length == 4 &&
+        segments[3] == 'takes') {
+      await _writeJson(request.response, HttpStatus.ok, {
+        'takes': [for (final take in package.takes) take.toJson()],
+      });
+      return;
+    }
+
+    final isTakeFileRequest =
+        (request.method == 'GET' || request.method == 'HEAD') &&
+        segments.length == 6 &&
+        segments[3] == 'takes';
+
+    if (isTakeFileRequest) {
+      SharedProjectTake? take;
+      for (final candidate in package.takes) {
+        if (candidate.name == segments[4]) {
+          take = candidate;
+          break;
+        }
+      }
+      final fileName = segments[5];
+      final file = take?.files[fileName];
+      if (take == null || file == null) {
+        await _writeJson(request.response, HttpStatus.notFound, {
+          'error': 'take_file_not_found',
+        });
+        return;
+      }
+      if (fileName == 'session.json') {
+        // Served from the sanitized copy so the wire never carries the
+        // desktop's absolute paths; the bytes match the listed size.
+        final sessionJson = take.sessionJson;
+        if (sessionJson == null) {
+          await _writeJson(request.response, HttpStatus.notFound, {
+            'error': 'take_file_not_found',
+          });
+          return;
+        }
+        final bytes = utf8.encode(sessionJson);
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.contentType = ContentType.json;
+        request.response.headers.set(
+          HttpHeaders.cacheControlHeader,
+          'private, no-store',
+        );
+        request.response.contentLength = bytes.length;
+        if (request.method == 'HEAD') {
+          await request.response.close();
+          return;
+        }
+        request.response.add(bytes);
+        await request.response.close();
+        return;
+      }
+      await _mediaResponder.serveProjectFile(
+        request,
+        path: file.localPath,
+        format: file.format,
+      );
       return;
     }
 

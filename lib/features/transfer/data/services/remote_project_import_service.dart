@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
+import '../../domain/models/remote_project.dart';
 import '../../domain/models/shared_project_summary.dart';
 import '../../domain/services/media_hub_client_service.dart';
 import '../../domain/services/project_import_service.dart';
@@ -47,6 +50,9 @@ class RemoteProjectImportService implements ProjectImportService {
   }) async {
     final detail = await client.fetchProject(projectId);
     final components = detail.project.components;
+    // Fetched up front so take bytes count into the progress total; a
+    // desktop without the takes endpoints answers 404 and yields none.
+    final takes = await client.fetchProjectTakes(projectId);
 
     final root = destinationRoot ?? await _defaultRoot();
     final destination = Directory(
@@ -60,6 +66,11 @@ class RemoteProjectImportService implements ProjectImportService {
     var totalBytes = 0;
     for (final component in components.values) {
       totalBytes += component.byteLength;
+    }
+    for (final take in takes) {
+      for (final file in take.files) {
+        totalBytes += file.byteLength;
+      }
     }
 
     final writtenPaths = <String, String>{};
@@ -106,7 +117,109 @@ class RemoteProjectImportService implements ProjectImportService {
     manifestJson['projectDirectory'] = destination.path;
 
     final manifest = ProjectManifest.fromJson(manifestJson);
+
+    await _importTakes(
+      projectId: projectId,
+      takes: takes,
+      destination: destination,
+      asset: manifest.audioAsset,
+      onProgress: onProgress,
+      completedBytes: completedBytes,
+      totalBytes: totalBytes,
+    );
+
     return restorer.restoreProject(manifest);
+  }
+
+  /// Downloads every KTV recording take into
+  /// `<projectDirectory>/recordings/<take>/` and rewrites its `session.json`
+  /// onto the local files: take-local paths become `<takeDir>/<file>` and
+  /// `backingPath` is rebuilt from the imported audio asset through
+  /// `AudioAsset.getPathForSource`. This is exactly the shape
+  /// `FileKtvTakeHistoryStore` validates (voice.wav next to session.json,
+  /// optional mix.wav), so imported takes appear in the take history.
+  Future<void> _importTakes({
+    required String projectId,
+    required List<RemoteProjectTake> takes,
+    required Directory destination,
+    required AudioAsset? asset,
+    required TransferProgressCallback? onProgress,
+    required int completedBytes,
+    required int totalBytes,
+  }) async {
+    if (takes.isEmpty) return;
+
+    final recordings = Directory(
+      '${destination.path}${Platform.pathSeparator}recordings',
+    );
+    await recordings.create(recursive: true);
+
+    var doneBytes = completedBytes;
+    for (final take in takes) {
+      final takeDir = Directory(
+        '${recordings.path}${Platform.pathSeparator}${take.name}',
+      );
+      await takeDir.create(recursive: true);
+      for (final file in take.files) {
+        final path = '${takeDir.path}${Platform.pathSeparator}${file.name}';
+        final baseBytes = doneBytes;
+        await client.downloadProjectTakeFile(
+          projectId: projectId,
+          takeName: take.name,
+          fileName: file.name,
+          destinationPath: path,
+          onProgress: onProgress == null
+              ? null
+              : (bytes, total) => onProgress(baseBytes + bytes, totalBytes),
+        );
+        doneBytes += file.byteLength;
+      }
+      await _rewriteTakeSession(
+        File('${takeDir.path}${Platform.pathSeparator}session.json'),
+        takeDir,
+        asset,
+      );
+    }
+  }
+
+  Future<void> _rewriteTakeSession(
+    File sessionFile,
+    Directory takeDir,
+    AudioAsset? asset,
+  ) async {
+    if (!await sessionFile.exists()) return;
+    try {
+      final decoded = jsonDecode(await sessionFile.readAsString());
+      if (decoded is! Map<String, dynamic>) return;
+      final json = Map<String, dynamic>.of(decoded);
+      for (final key in const [
+        'micStemPath',
+        'manifestPath',
+        'mixedOutputPath',
+      ]) {
+        final value = json[key];
+        if (value is String && value.isNotEmpty) {
+          json[key] =
+              '${takeDir.path}${Platform.pathSeparator}${_baseName(value)}';
+        }
+      }
+      final sourceName = json['backingSource'];
+      final source = sourceName is String
+          ? AudioSourceType.values.asNameMap()[sourceName]
+          : null;
+      final backingPath = source == null
+          ? null
+          : asset?.getPathForSource(source);
+      json['backingPath'] = backingPath ?? '';
+      await sessionFile.writeAsString(jsonEncode(json));
+    } catch (_) {
+      // An unreadable session.json stays as downloaded (already path-free);
+      // the take history store skips what it cannot validate.
+    }
+  }
+
+  String _baseName(String path) {
+    return path.substring(path.lastIndexOf(RegExp(r'[\\/]')) + 1);
   }
 
   Future<Directory> _defaultRoot() async {

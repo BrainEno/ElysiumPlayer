@@ -186,6 +186,8 @@ class _ProjectRow extends StatelessWidget {
     final theme = Theme.of(context);
     final details = <String>[
       '${project.lyricLineCount} ${RemoteProjectsText.lyricsCountLabel}',
+      if (project.takeCount > 0)
+        '${project.takeCount} ${RemoteProjectsText.recordingCountLabel}',
       if (project.components.containsKey(ProjectShareComponentKind.original))
         RemoteProjectsText.originalLabel,
       if (project.components.containsKey(

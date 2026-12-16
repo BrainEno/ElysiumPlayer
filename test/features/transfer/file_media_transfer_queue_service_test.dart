@@ -271,6 +271,19 @@ class _FakeClient implements MediaHubClientService {
   }) => throw UnimplementedError();
 
   @override
+  Future<List<RemoteProjectTake>> fetchProjectTakes(String projectId) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> downloadProjectTakeFile({
+    required String projectId,
+    required String takeName,
+    required String fileName,
+    required String destinationPath,
+    TransferProgressCallback? onProgress,
+  }) => throw UnimplementedError();
+
+  @override
   Future<void> dispose() async {}
   @override
   Future<void> downloadTrack({

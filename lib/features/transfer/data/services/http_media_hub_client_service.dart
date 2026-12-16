@@ -523,6 +523,109 @@ class HttpMediaHubClientService implements MediaHubClientService {
   }
 
   @override
+  Future<List<RemoteProjectTake>> fetchProjectTakes(String projectId) async {
+    final connection = _requireConnection();
+    final response = await _authorizedGet(
+      connection,
+      connection.resolve('/v1/projects/$projectId/takes'),
+    );
+
+    if (response.statusCode == HttpStatus.notFound) {
+      // An older desktop without the takes endpoints (or a project that
+      // vanished between fetches) degrades to "no recordings" instead of
+      // failing the whole import.
+      await response.drain<void>();
+      return const <RemoteProjectTake>[];
+    }
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>();
+      throw MediaHubClientException('获取远程录音列表失败，HTTP ${response.statusCode}');
+    }
+
+    try {
+      final body = await utf8.decoder.bind(response).join();
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('响应不是 JSON 对象');
+      }
+
+      final takes = decoded['takes'];
+      if (takes is! List) {
+        throw const FormatException('响应缺少 takes');
+      }
+
+      return takes
+          .map((item) {
+            if (item is! Map) {
+              throw const FormatException('录音数据格式无效');
+            }
+            return RemoteProjectTake.fromJson(Map<String, dynamic>.from(item));
+          })
+          .toList(growable: false);
+    } on FormatException catch (error) {
+      throw MediaHubClientException('无法解析远程录音列表: $error');
+    }
+  }
+
+  @override
+  Future<void> downloadProjectTakeFile({
+    required String projectId,
+    required String takeName,
+    required String fileName,
+    required String destinationPath,
+    TransferProgressCallback? onProgress,
+  }) async {
+    final connection = _requireConnection();
+    final uri = connection.resolve(
+      '/v1/projects/$projectId/takes/$takeName/$fileName',
+    );
+    final response = await _authorizedGet(connection, uri);
+
+    if (response.statusCode == HttpStatus.notFound) {
+      await response.drain<void>();
+      throw MediaHubClientException('桌面端没有该录音文件: $takeName/$fileName');
+    }
+    if (response.statusCode != HttpStatus.ok &&
+        response.statusCode != HttpStatus.partialContent) {
+      await response.drain<void>();
+      throw MediaHubClientException('下载录音文件失败，HTTP ${response.statusCode}');
+    }
+
+    final destination = File(destinationPath);
+    final partial = File('$destinationPath.part');
+    await partial.parent.create(recursive: true);
+
+    if (await partial.exists()) {
+      await partial.delete();
+    }
+
+    final sink = partial.openWrite();
+    var transferred = 0;
+    final total = response.contentLength > 0 ? response.contentLength : null;
+
+    try {
+      await for (final chunk in response) {
+        sink.add(chunk);
+        transferred += chunk.length;
+        onProgress?.call(transferred, total);
+      }
+      await sink.flush();
+      await sink.close();
+
+      if (await destination.exists()) {
+        await destination.delete();
+      }
+      await partial.rename(destination.path);
+    } catch (error) {
+      await sink.close();
+      if (await partial.exists()) {
+        await partial.delete();
+      }
+      throw MediaHubClientException('下载录音文件失败: $error');
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     _connection = null;
     _httpClient.close(force: true);
