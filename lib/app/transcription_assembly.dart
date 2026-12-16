@@ -2,6 +2,7 @@ import '../core/onboarding/getting_started_store.dart';
 import '../features/player/presentation/widgets/library_lyrics_link_text.dart';
 import '../features/settings/presentation/settings_screen_dependencies.dart';
 import '../features/transcription/presentation/transcription_screen_dependencies.dart';
+import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
 
 TranscriptionConfigDialogDependencies
@@ -41,6 +42,7 @@ SettingsScreenDependencies assembleSettingsScreenDependencies(
     },
     countAutoPairedLyrics: services.libraryLyricsAutoLinker.autoPairedCount,
     appearance: services.appearance,
+    agentMcp: buildAgentMcpService(services),
     showGettingStarted: () =>
         showGettingStartedAgain(services.gettingStartedStore),
   );

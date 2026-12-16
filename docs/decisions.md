@@ -1601,3 +1601,46 @@
   `lyric_auto_proofread_flow.dart`、`online_lyric_matcher.dart`、
   `auto_proofread_suggestion_batch_dialog.dart`（新）。
 - 状态：已实施，阈值（0.5/0.8）沿用现有常量，松紧待 Windows 实机采数。
+
+## D-091 内嵌 MCP 裁决移交：agent 提案、修订守护落盘、时间轴仍归录音
+
+- 日期：2026-12-16
+- 背景：P1 批次决策（D-090）后灰区仍由人逐条裁决。计划
+  `docs/lyric_proofread_judgment_plan.md` §5 定稿的 P2 目标是把这部分
+  肉眼工作交给本机 AI 代理：应用内嵌 MCP server，代理连入读证据、出
+  裁决；§6 第 3+4 步（propose/apply 分离 + 工具面）本轮落地。
+- 决定：
+  1. 共用裁决原语 `ProofreadProposal`/`ProofreadProposalApplier`：
+     决策=replace/keep/insert/delete（按行 id、带理由），类型不含任何
+     时间字段，时间轴恒为录音本地（D-052：apply_reference_timing=false
+     由构造保证）；插行只在本地行间隙内均分补时，代理永不书写时间戳。
+  2. 手动编辑行永不接受修改：目标行命中 `manuallyEditedLineIds` 即
+     rejectedManualEdit 逐条上报，不落盘；缺失行同理拒收。
+  3. 每次 apply=一个撤销点+一条来源记录：备份写既有
+     `kReferenceAlignmentBackupKey` 形制（既有
+     `ReferenceAlignmentRestoreService` 即一键撤销），provenance 写
+     actor/evidence 与逐条理由、结果。
+  4. 应用内嵌 MCP server（`lib/core/mcp/`，dart:io 手搓 Streamable
+     HTTP + JSON-RPC 2.0，零新依赖：pub.dev 不可达且锁不可再生）：
+     仅绑 127.0.0.1，启动一次性 Bearer token，无 token 401；initialize
+     后单会话（Mcp-Session-Id，失效会话 404），GET 405、DELETE 结束
+     会话；不出网。
+  5. 七工具面（§5.1）：list_projects/get_draft/search_online_lyrics/
+     evaluate_candidate/get_row_diff/propose_corrections/apply_proposal。
+     搜索复用一键校对站点栈；evaluate 与行差复用
+     `ApplyReferenceAlignmentUseCase.prepare` +
+     `CharacterDiffService` 证据面；propose 先行校验（手动行/缺失行
+     拒收）并暂存批次；apply 带 expectedRevision 走
+     `updateProjectIfUnchanged`，冲突报 revision-conflict 不写盘。
+  6. 设置页「本地代理接入」卡（新文案独立成卡）启停服务、展示地址与
+     一次性令牌；`SettingsScreenDependencies.agentMcp` 可空即隐藏。
+     不做全自动放飞：三层置信分派（D-050）不变，代理只接管灰区批次，
+     每笔写入保留一键撤销。
+- 影响：`lib/core/mcp/mcp_server.dart`（新）、
+  `proofread_proposal.dart`（新）、`agent_adjudication_tools.dart`（新）、
+  `agent_mcp_service.dart`（新）、`agent_mcp_settings_card.dart`（新）、
+  `agent_mcp_assembly.dart`（新）、`settings_screen_dependencies.dart`、
+  `settings_screen.dart`、`transcription_assembly.dart`。
+- 状态：已实施；P1 批次屏内部暂未收编到共用原语（其 forced-keys 语义
+  自成一面，迁移牵动已验测试，留作后续小步）；MCP 客户端互通与令牌
+  留存方式待 Windows 实机验证。
