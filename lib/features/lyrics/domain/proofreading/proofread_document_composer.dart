@@ -55,12 +55,22 @@ class ProofreadDocumentComposer {
           order: order++,
           proposalIndex: item.proposalIndex,
         ));
+        if (shouldAccept) {
+          // T5 拆行随附行：紧随本项行插入，同一勾选原子应用；不带
+          // proposalIndex，避免混淆逐提案的输出索引映射。
+          for (final extra in item.extraProposedLines) {
+            candidates.add((line: extra, order: order++, proposalIndex: null));
+          }
+        }
       } else if (shouldAccept) {
         candidates.add((
           line: item.proposedLine,
           order: order++,
           proposalIndex: item.proposalIndex,
         ));
+        for (final extra in item.extraProposedLines) {
+          candidates.add((line: extra, order: order++, proposalIndex: null));
+        }
       }
     }
 

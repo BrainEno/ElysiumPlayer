@@ -138,18 +138,27 @@ class ProofreadReviewAssembler {
         for (var index = 0; index < result.lines.length; index++)
           () {
             final row = result.lines[index];
+            final split = row.splitProposal;
             return LyricProofreadReviewItem(
               proposalIndex: index,
               sourceIndex: index,
-              proposedLine: row.line,
+              // T5 拆行提案：前半行随 [LyricProofreadReviewItem] 复核，
+              // 后半行作为随附行同生共死（同一勾选原子应用）。
+              proposedLine: split?.first ?? row.line,
+              extraProposedLines: [if (split != null) split.second],
               originalLine: index < draft.lines.length
                   ? draft.lines[index]
                   : null,
-              verdict: switch (row.verdict) {
-                ProofreadVerdict.locked => LyricProofreadReviewVerdict.locked,
-                ProofreadVerdict.green => LyricProofreadReviewVerdict.green,
-                ProofreadVerdict.amber => LyricProofreadReviewVerdict.amber,
-              },
+              verdict: split != null
+                  ? LyricProofreadReviewVerdict.amber
+                  : switch (row.verdict) {
+                      ProofreadVerdict.locked =>
+                        LyricProofreadReviewVerdict.locked,
+                      ProofreadVerdict.green =>
+                        LyricProofreadReviewVerdict.green,
+                      ProofreadVerdict.amber =>
+                        LyricProofreadReviewVerdict.amber,
+                    },
               proofreadReasons: row.reasons,
               alignmentHints: {
                 if (usedForcedAlignment)

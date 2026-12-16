@@ -96,6 +96,7 @@ void main() {
       ProofreadReason.protectedLine: '手动编辑保护',
       ProofreadReason.importWarning: '导入含警告',
       ProofreadReason.noTimingEvidence: '缺乏时间证据',
+      ProofreadReason.lineBreakSplit: '本行疑似被错误合并，建议按停顿拆为两行',
     };
 
     expect(labels.keys.toSet(), ProofreadReason.values.toSet());

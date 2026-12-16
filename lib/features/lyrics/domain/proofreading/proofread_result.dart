@@ -1,4 +1,5 @@
 import '../../../project/domain/models/lyric_document.dart';
+import 'lyric_line_break_analyzer.dart';
 
 enum ProofreadVerdict { locked, green, amber }
 
@@ -20,6 +21,7 @@ enum ProofreadReason {
   protectedLine,
   importWarning,
   noTimingEvidence,
+  lineBreakSplit,
 }
 
 enum ProofreadRisk { low, medium, high }
@@ -113,6 +115,10 @@ class ProofreadLineResult {
   final ProofreadRisk risk;
   final List<TimedLyricToken> tokens;
 
+  /// 重新分行提案（T5）：行内停顿拆行的后半行随行携带；不为空时
+  /// [line] 为前半行，本行强制琥珀复核。提案绝不自动应用。
+  final LyricLineSplitProposal? splitProposal;
+
   ProofreadLineResult({
     required this.lineId,
     required this.line,
@@ -120,6 +126,7 @@ class ProofreadLineResult {
     required Set<ProofreadReason> reasons,
     required this.risk,
     List<TimedLyricToken> tokens = const [],
+    this.splitProposal,
   }) : reasons = Set.unmodifiable(reasons),
        tokens = List.unmodifiable(tokens);
 }

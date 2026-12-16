@@ -100,6 +100,16 @@ class LyricProofreadReviewItem {
   /// Separate, absolute-time reference evidence; never part of proposedLine.
   final ReferenceForcedTimingProposal? referenceTimingEvidence;
 
+  /// 重新分行提案随附的后续行（T5 拆行的后半行）。接受本项时这些行按
+  /// 列表顺序紧随 [proposedLine] 插入，与本项同生共死（同一勾选）。
+  final List<LyricLine> extraProposedLines;
+
+  /// 复核卡片展示用文本：随附行存在时以换行拼出拆行预览。
+  String get displayProposedLines => [
+    proposedLine.text,
+    for (final extra in extraProposedLines) extra.text,
+  ].join('\n');
+
   LyricProofreadReviewItem({
     required this.proposalIndex,
     required this.sourceIndex,
@@ -111,9 +121,11 @@ class LyricProofreadReviewItem {
     Set<LyricProofreadAlignmentHint> alignmentHints = const {},
     this.alignmentTokens = const [],
     this.referenceTimingEvidence,
+    List<LyricLine> extraProposedLines = const [],
   }) : referenceReasons = Set.unmodifiable(referenceReasons),
        proofreadReasons = Set.unmodifiable(proofreadReasons),
-       alignmentHints = Set.unmodifiable(alignmentHints);
+       alignmentHints = Set.unmodifiable(alignmentHints),
+       extraProposedLines = List.unmodifiable(extraProposedLines);
 
   bool get hasChange {
     final original = originalLine;

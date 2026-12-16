@@ -5,13 +5,13 @@
 - [2026-12-16 19:56] Transfer KTV recording takes with their projects `Transfer KTV recording takes with their projects` ([entry](log/entries/2026-12-16-1956-transfer-ktv-recording-takes.md))
 - [2026-12-16 17:20] Transfer KTV projects over the Media Hub session `Transfer KTV projects over the Media Hub session` ([entry](log/entries/2026-12-16-1720-transfer-ktv-projects-over-media-hub.md))
 - [2026-12-16 14:20] Add the MCP agent adjudication link and split propose from apply `Add the MCP agent adjudication link and split propose from apply` ([entry](log/entries/2026-12-16-1420-add-the-mcp-agent-adjudication-link-and-split-propose-apply.md))
+- [2026-12-16 13:07] Propose line-break splits for merged ASR lines `Propose line-break splits for merged ASR lines` ([entry](log/entries/2026-12-16-1307-propose-line-break-splits-for-merged-asr-lines.md))
 - [2026-12-13 19:30] Batch-decide grey-zone rows and drop marker rows from coverage `Batch-decide grey-zone rows and drop marker rows from coverage` ([entry](log/entries/2026-12-13-1930-batch-decide-grey-zone-rows-and-marker-coverage.md))
 - [2026-12-13 17:50] Close the production pipeline's export step `Close the production pipeline's export step` ([entry](log/entries/2026-12-13-1750-close-the-export-production-step.md))
 - [2026-12-12 12:10] Preview one-click proofread changes before saving and salvage high-confidence rows `Preview one-click proofread changes before saving and salvage high-confidence rows` ([entry](log/entries/2026-12-12-1210-preview-one-click-proofread-changes-before-saving.md))
 - [2026-12-11 16:30] Map the online-proofread decision gap and plan the agent hand-off `Map the online-proofread decision gap and plan the agent hand-off` ([entry](log/entries/2026-12-11-1630-map-online-proofread-decision-gap.md))
-- [2026-12-11 14:30] Group the editor control strip spacing and un-dead the row audition button `Group editor strip spacing and un-dead the row audition button` ([entry](log/entries/2026-12-11-1430-editor-strip-spacing-and-row-audition-fix.md))
 
-<!-- 440 entries total: 8 active, 432 archived. -->
+<!-- 441 entries total: 8 active, 433 archived. -->
 
 - Full entries: `docs/log/entries/`
 - Older entries: [archive](work_log_archive.md) | stable decisions: [decisions](decisions.md)

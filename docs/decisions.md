@@ -1725,3 +1725,49 @@
   `remote_projects_text.dart`、`mobile_remote_projects_screen.dart`。
 - 状态：已实施；中断 take（completedAt 为空）的恢复语义随件原样迁移、
   由历史店自理，未实测；跨机完整录音流待 Windows 实机验证。
+
+## D-094 asrFirst 重新分行提案（T5 尾项）
+
+- 日期：2026-12-16
+- 背景：ASR 常把两句合成一行（行内词间留大停顿）。v2 计划 T5 把
+  「重新分行」列为 asrFirst 尾项，但契约同时锁死：AsrFirstPipeline 是
+  保守层（never rewrites text or timestamps），结构性变更只能作为
+  「explicit, separately timed proposals」进入复核，且任何提案不自动
+  应用。#319 原验收窗口已于 2026-12-09 关闭（原验收完成），真实歌曲
+  基准属人机界外，本轮只补重新分行。
+- 决定：
+  1. 分析器 `LyricLineBreakAnalyzer`（纯函数）：对未锁定、词序可逐词
+     回配（游标匹配）的行，取最靠近文本中点的合格停顿（词间间隙
+     ≥600ms、两侧文本≥6 字、两侧时长≥0.30s）拆为两行；行尾符号并入
+     前半行；词级时序随行拆分；两侧不带行 id、不继承时间来源标注
+     （合成期 `assignMissingLineIds` 分配新 id，timingProvenance 自动
+     剪除孤儿）。阈值收在 `ProofreadConstants`（lineBreakMinSegmentChars/
+     lineBreakMinGapMs/lineBreakMinSegmentMs），生产读取方即分析器。
+  2. 提案携带在 `ProofreadLineResult.splitProposal`（first/second 两半），
+     AsrFirstPipeline 保守层只把它当复核数据：行文本逐字保留、
+     proposedDocument 不动，命中行强制琥珀（verdict=amber）并加
+     `ProofreadReason.lineBreakSplit`。ForcedAlignmentProofreadService
+     两支均透传 `result.lines` 原对象，载荷不丢。
+  3. 装配层把提案映射成**原子复核项**：`LyricProofreadReviewItem.
+     extraProposedLines`（后半行随附，同一勾选同生共死），复核卡
+     以 `displayProposedLines` 换行预览+逐半建议时间。这是复核项
+     模型首个 1→N 语义：composer 原有的「一草稿行只被消费一次」
+     闸继续守住 1:1 主映射，随附行以 proposalIndex=null 紧随插入，
+     不参与逐提案输出索引映射。
+  4. 合成层原子应用/拒绝：接受=前半行原位替换+随附行按序紧随插入；
+     拒绝=整行原样回退。asrFirst 不触碰全局偏移（timingChanged 分支
+     只对 referenceFirst 生效）。UI（lyric_proofread_dialog）差异区
+     显示原行 vs 拆行预览（CharacterDiffService 以换行拼接，pin 区
+     未动），理由文案挂 `LyricReviewStrings.proofreadReason`。
+- 影响：domain `lyric_line_break_analyzer.dart`（新）、
+  `proofread_constants.dart`、`proofread_result.dart`（reason 枚举+
+  splitProposal）、`proofread_review_proposal.dart`（extraProposedLines+
+  displayProposedLines）、`asr_first_pipeline.dart`、
+  `proofread_review_assembler.dart`、`proofread_document_composer.dart`；
+  presentation `lyric_review_strings.dart`、`lyric_proofread_dialog.dart`；
+  测试 `lyric_line_break_test.dart`（分析器启发/管线携带/装配映射/
+  合成原子语义，复用 T7a/T7b 共享 expectInvariants）。MCP 目录、
+  批次校对屏与 pinned 串均未触碰。
+- 状态：已实施；单行只拆一次（不递归、不做碎片合并——合并属独立提案
+  形态，留后续）；真机复核流待 Windows 实机验证；不代表准确率提升，
+  拆行点只是词间停顿启发，一律琥珀人工确认。

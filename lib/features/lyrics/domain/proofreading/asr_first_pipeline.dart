@@ -2,6 +2,7 @@ import '../../../project/domain/models/lyric_document.dart';
 import 'asr_consensus_analyzer.dart';
 import 'asr_hallucination_filter.dart';
 import 'asr_repetition_analyzer.dart';
+import 'lyric_line_break_analyzer.dart';
 import 'lyric_tokenizer.dart';
 import 'proofread_result.dart';
 
@@ -167,6 +168,16 @@ class AsrFirstPipeline {
         reasons.add(ProofreadReason.noTimingEvidence);
       }
 
+      // T5 重新分行提案：对未锁定的行寻找行内停顿拆行点；命中则携带
+      // 拆行提案并强制琥珀复核——结构性变更绝不自动应用。
+      LyricLineSplitProposal? splitProposal;
+      if (!locked) {
+        splitProposal = const LyricLineBreakAnalyzer().proposeSplit(line);
+        if (splitProposal != null) {
+          reasons.add(ProofreadReason.lineBreakSplit);
+        }
+      }
+
       final hasRisk = reasons.any(
         (reason) => {
           ProofreadReason.asrDisagreement,
@@ -180,7 +191,7 @@ class AsrFirstPipeline {
       );
       final verdict = locked
           ? ProofreadVerdict.locked
-          : hasRisk || secondary == null
+          : splitProposal != null || hasRisk || secondary == null
           ? ProofreadVerdict.amber
           : ProofreadVerdict.green;
       final risk =
@@ -201,6 +212,7 @@ class AsrFirstPipeline {
           reasons: reasons,
           risk: risk,
           tokens: alignedTokens,
+          splitProposal: splitProposal,
         ),
       );
     }
