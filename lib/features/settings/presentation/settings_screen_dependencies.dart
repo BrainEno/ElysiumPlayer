@@ -1,5 +1,6 @@
 import '../../../core/diagnostics/app_diagnostics.dart';
 import '../../../core/theme/app_appearance.dart';
+import '../../lyrics/domain/proofreading/agent_mcp_service.dart';
 import '../../player/domain/services/library_folder_settings.dart';
 import '../../transcription/domain/services/asr_end_to_end_smoke_test_service.dart';
 import '../../transcription/presentation/transcription_screen_dependencies.dart';
@@ -24,6 +25,9 @@ class SettingsScreenDependencies {
   /// The theme choice of 外观 (decision D-042); null hides the card.
   final AppAppearanceController? appearance;
 
+  /// The 本地代理接入 MCP link (judgment plan §5.2); null hides the card.
+  final AgentMcpService? agentMcp;
+
   /// Puts the dashboard's 开始使用 checklist back (D-070); null hides the
   /// card that offers it.
   final Future<void> Function()? showGettingStarted;
@@ -36,6 +40,7 @@ class SettingsScreenDependencies {
     this.findLibraryLyrics,
     this.countAutoPairedLyrics,
     this.appearance,
+    this.agentMcp,
     this.showGettingStarted,
   });
 }

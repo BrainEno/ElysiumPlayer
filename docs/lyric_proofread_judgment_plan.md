@@ -111,6 +111,10 @@ propose/apply——**先做 P1 的分离重构，MCP 就是把「决定」外包
 
 1. P0（断链 + diff 预览 + 状态落点）→ 2. P1（灰区建议 + 批次决策 + noMatch 降级）
 → 3. P1 重构出 propose/apply → 4. P2 MCP server + 工具面。
+状态（2026-12-16，D-091）：3+4 已落地——共用 propose/apply 原语
+（决策不含时间字段，手动行永不改，每 apply 一撤销点+来源记录）与
+内嵌 MCP server 七工具面（127.0.0.1 + 一次性 token）。P1 批次屏收编
+共用原语、以及真实 agent 端互通，留作后续小步与 Windows 实机验证。
 
 未验证（需 Windows 实机）：真实项目跑一键校对，记录状态落点分布
 （applied/noMatch/rejected 各占多少）；网易云/酷狗接口健康度；LRCLIB 在本机网络的

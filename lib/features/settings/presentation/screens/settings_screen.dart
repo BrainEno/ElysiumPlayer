@@ -6,6 +6,7 @@ import '../../../../core/navigation/routes.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../settings_screen_dependencies.dart';
+import '../widgets/agent_mcp_settings_card.dart';
 import '../widgets/ai_transcription_settings_section.dart';
 import '../widgets/appearance_settings_card.dart';
 import '../widgets/asr_end_to_end_smoke_test_card.dart';
@@ -120,6 +121,14 @@ class SettingsScreen extends StatelessWidget {
                             dependencies:
                                 dependencies.asrRuntimeSetupDependencies,
                           ),
+                        ],
+                        if (dependencies.agentMcp != null) ...[
+                          const SettingsGroupLabel(
+                            key: ValueKey('settings-group:agent'),
+                            label: '本地代理',
+                          ),
+                          AgentMcpSettingsCard(service: dependencies.agentMcp!),
+                          const SizedBox(height: AppSpacing.xl),
                         ],
                       ],
                     ),
