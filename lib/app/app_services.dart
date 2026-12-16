@@ -102,8 +102,10 @@ import '../features/transfer/data/services/http_media_hub_client_service.dart';
 import '../features/transfer/data/services/http_media_hub_service.dart';
 import '../features/transfer/data/services/local_library_media_share_catalog.dart';
 import '../features/transfer/data/services/local_media_transfer_service.dart';
+import '../features/transfer/data/services/local_project_share_catalog.dart';
 import '../features/transfer/data/services/media_hub_rebinding_audio_player_service.dart';
 import '../features/transfer/data/services/media_hub_remote_playback_item_resolver.dart';
+import '../features/transfer/data/services/remote_project_import_service.dart';
 import '../features/transfer/data/services/udp_media_hub_discovery_service.dart';
 import '../features/transfer/domain/services/media_hub_client_service.dart';
 import '../features/transfer/domain/services/media_hub_connection_store.dart';
@@ -156,6 +158,11 @@ class AppServices {
   late final AppDiagnostics diagnostics;
 
   late final ProjectRepository projectRepository;
+
+  /// The same file-backed store seen through the restore contract, used by
+  /// remote KTV project imports (Slice F of the Media Hub plan).
+  late final ProjectRecordRestorer projectRecordRestorer;
+  late final RemoteProjectImportService remoteProjectImportService;
   late final AudioPlayerService audioPlayerService;
 
   /// App-scoped audition channel for loose files (KTV takes, exported mixes).
@@ -325,11 +332,13 @@ class AppServices {
     );
 
     audioPathCanonicalizer = const FileAudioPathCanonicalizer();
-    projectRepository = FileProjectRepository(
+    final fileProjectRepository = FileProjectRepository(
       mediaMetadataRepository: localMediaMetadataRepository,
       playbackSession: playbackSessionService,
       pathCanonicalizer: audioPathCanonicalizer,
     );
+    projectRepository = fileProjectRepository;
+    projectRecordRestorer = fileProjectRepository;
     libraryLyricsAutoLinker = LibraryLyricsAutoLinker(
       library: localMediaLibraryRepository,
       metadata: localMediaMetadataRepository,
@@ -341,7 +350,14 @@ class AppServices {
       listFiles: listLyricFiles,
     );
 
+    remoteProjectImportService = RemoteProjectImportService(
+      client: mediaHubClientService,
+      restorer: projectRecordRestorer,
+    );
     final rawMediaHub = HttpMediaHubService(
+      projectCatalog: LocalProjectShareCatalog(
+        projectRepository: projectRepository,
+      ),
       onIncomingFile: (path) async {
         if (!_isSupportedIncomingAudio(path)) {
           throw UnsupportedError('不支持的音频格式');

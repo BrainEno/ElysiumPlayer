@@ -91,6 +91,8 @@ void main() {
         'lib/features/transfer/presentation/screens/'
             'mobile_remote_grouped_library_screen.dart',
         'lib/features/transfer/presentation/screens/'
+            'mobile_remote_projects_screen.dart',
+        'lib/features/transfer/presentation/screens/'
             'mobile_download_manager_screen.dart',
       ];
       for (final path in screens) {
@@ -100,6 +102,13 @@ void main() {
       }
 
       expect(router, contains('assembleDesktopMediaHubDependencies(services)'));
+      expect(
+        shell,
+        contains(
+          'MobileRemoteProjectsScreen(dependencies: widget.dependencies)',
+        ),
+      );
+      expect(assembly, contains('services.remoteProjectImportService'));
       expect(
         router,
         contains('assembleMobileMediaTransferDependencies(services)'),

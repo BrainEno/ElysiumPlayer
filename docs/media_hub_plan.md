@@ -231,6 +231,11 @@ MVP：
 
 不再维护另一套“一次性工程传输服务器”。
 
+> 2026-12-16 状态：已按拉取式落地（D-092）：`/v1/projects` 系列端点复用
+> Media Hub session，客户端拉取 manifest 与组件、经 `ProjectRecordRestorer`
+> 原样导入本机工程列表（同 id 不覆盖）；KTV 录音 takes 与「推送工程入
+> hub」方向留待后续切片。
+
 ---
 
 ## 当前技术决策

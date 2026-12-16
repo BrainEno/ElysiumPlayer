@@ -16,6 +16,7 @@ import 'package:lyric_forge_ktv/features/transfer/data/services/media_hub_rebind
 import 'package:lyric_forge_ktv/features/transfer/data/services/media_hub_remote_playback_item_resolver.dart';
 import 'package:lyric_forge_ktv/features/transfer/domain/models/media_hub_connection.dart';
 import 'package:lyric_forge_ktv/features/transfer/domain/models/remote_audio_track.dart';
+import 'package:lyric_forge_ktv/features/transfer/domain/models/remote_project.dart';
 import 'package:lyric_forge_ktv/features/transfer/domain/models/shared_audio_track.dart';
 import 'package:lyric_forge_ktv/features/transfer/domain/services/media_hub_client_service.dart';
 import 'package:lyric_forge_ktv/features/transfer/domain/services/media_hub_connection_store.dart';
@@ -351,6 +352,21 @@ class _FakeMediaHubClient implements MediaHubClientService {
     String? remoteFileName,
     TransferProgressCallback? onProgress,
   }) async {}
+
+  @override
+  Future<List<RemoteProject>> fetchProjects() => throw UnimplementedError();
+
+  @override
+  Future<RemoteProjectDetail> fetchProject(String projectId) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> downloadProjectComponent({
+    required String projectId,
+    required String kind,
+    required String destinationPath,
+    TransferProgressCallback? onProgress,
+  }) => throw UnimplementedError();
 
   @override
   Future<void> dispose() async {}

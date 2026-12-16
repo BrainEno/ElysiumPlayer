@@ -29,5 +29,6 @@ MobileRemoteLibraryDependencies assembleMobileRemoteLibraryDependencies(
     transferQueue: services.mediaTransferQueueService,
     localLibrary: services.localMediaLibraryRepository,
     playbackSession: services.playbackSessionService,
+    projectImport: services.remoteProjectImportService,
   );
 }
