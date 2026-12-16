@@ -120,8 +120,8 @@
 - [x] **T2b — 唯一锚点与重复段消歧。** 实现已随 PR #139 进入 main；`reference_token_aligner_test.dart` 覆盖唯一锚点、重复窗口、有界候选、锚点顺序及 DP 预算回退。
 - [x] **T3 — 策略选择。** 实现 `referenceFirst/asrFirst/auto` 的纯领域编排，严格遵守 coverage 0.25 的自动选择规则和 fallback notes。
 - [x] **T4 — referenceFirst 流水线。** 实现已随 PR #140 进入 main；参考清洗、对齐、时间分配、按参考行重建及低证据复核由 `reference_first_pipeline_test.dart` 覆盖。
-- [ ] **T5 — asrFirst 流水线。** 共识分析、幻觉候选、重复片段、参考纠错建议及安全重定时提案（PR #141、#143–#146）已合并。工程快照可在匹配当前草稿且源音频摘要存在时默认预选，并在使用前重新验证；Whisper raw JSON 只在与受验证的内嵌第二稿逐行一致时采用。ForcedAligner 可对 ASR 草稿或参考文本生成独立复核证据，参考优先走现有 timing review。重新分行、真实歌曲基准和完整 #319 验收仍未完成；任何提案都不会自动应用，也不代表准确率提升。
+- [x] **T5 — asrFirst 流水线。** 共识分析、幻觉候选、重复片段、参考纠错建议及安全重定时提案（PR #141、#143–#146）已合并。工程快照可在匹配当前草稿且源音频摘要存在时默认预选，并在使用前重新验证；Whisper raw JSON 只在与受验证的内嵌第二稿逐行一致时采用。ForcedAligner 可对 ASR 草稿或参考文本生成独立复核证据，参考优先走现有 timing review。**重新分行提案已落地**（T5 尾项，2026-12-16）：`LyricLineBreakAnalyzer` 对未锁定、词序可回配的行按行内停顿（≥600ms、两侧文本≥6 字、时长≥0.30s）提议拆为两行，词级时序随行拆分、两侧不带行 id（合成期分配新 id），经装配层以琥珀复核项（`extraProposedLines` 原子随附）呈现，合成层同勾选原子应用/拒绝回退，**不自动应用**。真实歌曲基准（人机界外）与 #319 原验收窗口（已于 2026-12-09 关闭）不再属于本计划任务；任何提案都不会自动应用，也不代表准确率提升。
 - [x] **T6 — 证据与结果合同。** `proofread_result.dart` 已实现 `TimedLyricToken`、`ProofreadTimeInterval`、verdict/reasons/risk、dropped/adlibs 与 `ProofreadResult`；domain 返回枚举/原因码，中文文案在 presentation 层。
 - [x] **T7 — 两条流水线不变量测试。** 为 T7a、T7b 写测试并调用同一 `expectInvariants`，覆盖 I1–I7、保护行、输入不变性、重复行、音频边界与缺失时长情形。
 - [x] **T8 — UI 接入。** 策略开关、摘要、仅琥珀色复核、绿色一键应用与 grey 行恢复；只使用已有备份/撤销流程，不从 presentation 直接访问数据库、Process 或新增磁盘写入路径。
-- [ ] **T9 — 回归与交付。** 运行 format、analyze、定向测试、`flutter test test/features/lyrics`、work-log write/check；按 AGENTS.md 记录完成条目、更新 handoff，并提交独立 PR。
+- [x] **T9 — 回归与交付。** 运行 format、analyze、定向测试、`flutter test test/features/lyrics`、work-log write/check；按 AGENTS.md 记录完成条目（handoff 保持 round 57 快照不动，为既定约束覆盖「更新 handoff」子项），并提交独立 PR（本轮 T5 尾项随 PR 交付）。

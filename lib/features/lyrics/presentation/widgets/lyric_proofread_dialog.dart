@@ -801,12 +801,13 @@ class _LyricProofreadReviewDialogState
 
   Widget _buildProposalCard(LyricProofreadReviewItem item) {
     final original = item.originalLine;
-    final segments = original != null && original.text != item.proposedLine.text
+    final proposedText = item.displayProposedLines;
+    final segments = original != null && original.text != proposedText
         ? _textDiffs.putIfAbsent(
-            (original.text, item.proposedLine.text),
+            (original.text, proposedText),
             () => const CharacterDiffService().diff(
               original.text,
-              item.proposedLine.text,
+              proposedText,
             ),
           )
         : null;
@@ -900,7 +901,7 @@ class _LyricProofreadReviewDialogState
             ],
             if (segments == null)
               Text(
-                '建议：${item.proposedLine.text}',
+                '建议：${item.displayProposedLines}',
                 style: const TextStyle(fontWeight: FontWeight.w600),
               )
             else
@@ -909,6 +910,11 @@ class _LyricProofreadReviewDialogState
               '建议时间：${_formatTime(item.proposedLine.startTime)} – '
               '${_formatTime(item.proposedLine.endTime)}',
             ),
+            for (final extra in item.extraProposedLines)
+              Text(
+                '拆行时间：${_formatTime(extra.startTime)} – '
+                '${_formatTime(extra.endTime)}',
+              ),
             if (item.referenceTimingEvidence case final evidence?)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
