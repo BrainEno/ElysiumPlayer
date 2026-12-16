@@ -2,7 +2,9 @@ import '../../../project/domain/models/lyric_document.dart';
 import '../online/online_lyric_candidate.dart';
 import '../online/online_lyric_matcher.dart';
 import '../online/online_lyric_query.dart';
+import 'one_click_proofread_suggestions.dart';
 import 'one_click_proofread_use_case.dart';
+import 'proofread_suggestion_batch_applier.dart';
 
 /// Why 一键校对 ran without an online lyric.
 enum AutoProofreadLyricStatus {
@@ -201,27 +203,29 @@ class AutoProofreadService {
     );
   }
 
-  /// The batch-decision follow-up of 一键校对 (P1 of the judgment plan): the
-  /// user accepted some grey-zone suggestions, so the pass runs again on the
-  /// same draft with those rows forced in, on top of everything the first
-  /// pass applied safely. The caller shows the suggestion diffs itself, so
-  /// this returns the merged result directly; its document replaces the
-  /// applied one as one undoable change.
-  OneClickProofreadResult applySuggestions({
+  /// The batch-decision follow-up of 一键校对 (P1 of the judgment plan),
+  /// batch-screen adoption of the shared propose/apply primitives (D-095):
+  /// the user accepted some grey-zone suggestions; they compile into
+  /// `ProofreadRowDecision`s and land through `ProofreadProposalApplier` —
+  /// the same apply path an MCP agent's decisions take. One undo restores
+  /// both passes ([backupBase] is the pre-proofread document).
+  ProofreadSuggestionApplyResult applySuggestionBatch({
     required LyricDocument draft,
-    required OnlineLyricQuery query,
-    required OnlineLyricMatch best,
-    required Set<String> acceptedSuggestionKeys,
-    Set<int> protectedIndices = const {},
+    required LyricDocument? backupBase,
+    required ProofreadSuggestionBatch batch,
+    required Set<String> acceptedKeys,
+    Set<String> manualLineIds = const {},
     required DateTime appliedAt,
+    String? evidence,
   }) {
-    return useCase.build(
+    return const ProofreadSuggestionBatchApplier().apply(
       draft: draft,
-      reference: best,
-      protectedIndices: protectedIndices,
-      audioDuration: query.duration,
+      backupBase: backupBase,
+      batch: batch,
+      acceptedKeys: acceptedKeys,
+      manualLineIds: manualLineIds,
       appliedAt: appliedAt,
-      acceptedSuggestionKeys: acceptedSuggestionKeys,
+      evidence: evidence,
     );
   }
 }

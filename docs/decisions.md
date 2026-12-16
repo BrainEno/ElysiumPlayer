@@ -1771,3 +1771,52 @@
 - 状态：已实施；单行只拆一次（不递归、不做碎片合并——合并属独立提案
   形态，留后续）；真机复核流待 Windows 实机验证；不代表准确率提升，
   拆行点只是词间停顿启发，一律琥珀人工确认。
+
+## D-095 批次屏收编共用 propose/apply 原语（D-091 尾项）
+
+- 日期：2026-12-16
+- 背景：D-091 落地共用裁决原语 `ProofreadProposal`/`ProofreadProposalApplier`
+  与 MCP 七工具面时，P1 灰区批次屏仍自成一面：接受的建议以 forced-keys
+  （r/m+参考行号）重放整遍校对（`OneClickProofreadUseCase.build(
+  acceptedSuggestionKeys)`），落盘走 `materialize` 自己的备份/来源形制，
+  补行时长与时间轴冲突丢弃语义（_breaksTimeline 级联）也是私有实现。
+  同一「裁决→落盘」在两处各有一套，正是 D-091 状态行点名的欠账。
+- 决定：
+  1. **词汇收编**：批次接受的建议编译成 `ProofreadRowDecision`
+     （改词=replace、补行=insert），经 `ProofreadProposalApplier` 落盘
+     ——与 MCP 代理同一条路：一个备份快照（kReferenceAlignmentBackupKey，
+     backupBase=校对前文档，一键撤销回两遍之前）+一条来源记录
+     （kProofreadProposalProvenanceKey，actor=user:batch、evidence=候选
+     来源与标题、逐条理由 batch-suggestion:<key>）。forced-keys 重放
+     语义整体退役（build(acceptedSuggestionKeys) 与
+     AutoProofreadService.applySuggestions 删除）。
+  2. **补行时长注入通道**：`ProofreadProposalApplier.apply` 新增
+     `insertionSpans`（按决策序号注入映射时长）；缺省仍走缝内均分
+     （代理永不书写时间戳，D-052 不变）。批次注入的是对齐映射时长
+     （`ReferenceLineCompletionInsertion.startTime/endTime`），由
+     `ProofreadSuggestion` 新增 apply 身份字段携带（targetLineId/
+     anchorLineId/insertionStart/insertionEnd/insertionTimingProvenance；
+     构建点在 `_suggestionsFor`，id 取自 build 起手的
+     assignMissingLineIds 宇宙，跨第一遍落定不漂移）。
+  3. **时间轴语义等价链**：注入时长先交 `LyricTimelineAutoRepairService`
+     （只重排 estimated/interpolated 补行，reference-timed 与本地行
+     不动；manual 行受保护），再用 `LyricTimelineValidator.compare`
+     验收；仍有不可自动修复的问题=本批补行整批让位、只落改词
+     （与旧级联等价：安全行已在第一遍落定，丢弃的只有本批补行），
+     计入 `rejectedTimelineConflict` 新状态。
+  4. **口径不变**：appliedCount=落定建议数、droppedCount=接受未落数，
+     提示文案（灰区建议已应用（N 条）；M 条补行与时间轴冲突）原样；
+     手动编辑行永不修改（manualLineIds 由 `OneClickProofreadResult.
+     manualLineIds` 从第一遍的 withIds 宇宙带出）。
+- 影响：domain `proofread_proposal.dart`（insertionSpans+状态枚举）、
+  `one_click_proofread_suggestions.dart`（apply 身份字段）、
+  `one_click_proofread_use_case.dart`（构建点+manualLineIds+forced 路径
+  退役）、`proofread_suggestion_batch_applier.dart`（新）、
+  `auto_proofread_service.dart`（applySuggestionBatch 换血）；presentation
+  `lyric_auto_proofread_flow.dart`（灰区分支收编）。测试：批次测试改写
+  （等价断言：文本/映射补行时长 30500-36000/双来源记录）+补编译层
+  （手动行拒收/时间轴冲突让位）+applier 注入时长用例；flow 小组件测试
+  全真链直接受检验（'灰区建议已应用（2 条）' 与两遍可撤销不变）。
+- 状态：已实施；forced-keys 重放的 merged.correctedLines 等重放口径
+  随语义退役（改为 outcomes 口径）；MCP 互通与真机复核流待 Windows
+  实机验证。

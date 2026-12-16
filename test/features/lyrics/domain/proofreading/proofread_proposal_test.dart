@@ -198,4 +198,43 @@ void main() {
     final success = restored as ReferenceAlignmentRestoreSuccess;
     expect(success.document.lines.first.text, document.lines.first.text);
   });
+
+  test('insert 带注入时长时按映射时长落行，不走缝内均分', () {
+    final (document, ids) = draftWithIds();
+    final anchor = document.lines[4];
+    final result = applier.apply(
+      draft: document,
+      backupBase: null,
+      proposal: ProofreadProposal(
+        actor: 'user:batch',
+        decisions: [
+          ProofreadRowDecision(
+            kind: ProofreadDecisionKind.insert,
+            anchorLineId: ids[4],
+            text: '我们说好不再分离',
+            reason: 'batch-suggestion:m9',
+          ),
+        ],
+      ),
+      appliedAt: appliedAt,
+      insertionSpans: {
+        0: (
+          start: const Duration(milliseconds: 30500),
+          end: const Duration(milliseconds: 36000),
+        ),
+      },
+    );
+    expect(result.changed, isTrue);
+    final inserted = result.document.lines.firstWhere(
+      (line) => line.text == '我们说好不再分离',
+    );
+    expect(inserted.startTime, const Duration(milliseconds: 30500));
+    expect(inserted.endTime, const Duration(milliseconds: 36000));
+    // 注入时长与锚行共存：锚行时间不动。
+    expect(anchor.startTime, document.lines[4].startTime);
+    expect(
+      result.document.lines.firstWhere((line) => line.id == ids[4]).startTime,
+      anchor.startTime,
+    );
+  });
 }
