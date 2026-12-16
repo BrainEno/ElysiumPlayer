@@ -5,6 +5,7 @@ import 'dart:io';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/models/media_hub_connection.dart';
 import '../../domain/models/remote_audio_track.dart';
+import '../../domain/models/remote_project.dart';
 import '../../domain/services/media_hub_client_service.dart';
 import '../../domain/services/media_hub_discovery_service.dart';
 import 'media_hub_tls_identity_store.dart';
@@ -349,6 +350,175 @@ class HttpMediaHubClientService implements MediaHubClientService {
       throw MediaHubClientException('上传连接失败: ${error.message}');
     } catch (error) {
       throw MediaHubClientException('上传音频失败: $error');
+    }
+  }
+
+  @override
+  Future<List<RemoteProject>> fetchProjects() async {
+    final connection = _requireConnection();
+    final response = await _authorizedGet(
+      connection,
+      connection.resolve('/v1/projects'),
+    );
+
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>();
+      throw MediaHubClientException('获取桌面工程列表失败，HTTP ${response.statusCode}');
+    }
+
+    try {
+      final body = await utf8.decoder.bind(response).join();
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('响应不是 JSON 对象');
+      }
+
+      final projects = decoded['projects'];
+      if (projects is! List) {
+        throw const FormatException('响应缺少 projects');
+      }
+
+      return projects
+          .map((item) {
+            if (item is! Map) {
+              throw const FormatException('工程数据格式无效');
+            }
+            return RemoteProject.fromJson(Map<String, dynamic>.from(item));
+          })
+          .toList(growable: false);
+    } on FormatException catch (error) {
+      throw MediaHubClientException('无法解析桌面工程列表: $error');
+    }
+  }
+
+  @override
+  Future<RemoteProjectDetail> fetchProject(String projectId) async {
+    final connection = _requireConnection();
+
+    final manifestResponse = await _authorizedGet(
+      connection,
+      connection.resolve('/v1/projects/$projectId/manifest'),
+    );
+    if (manifestResponse.statusCode == HttpStatus.notFound) {
+      await manifestResponse.drain<void>();
+      throw const MediaHubClientException('桌面端找不到该工程');
+    }
+    if (manifestResponse.statusCode != HttpStatus.ok) {
+      await manifestResponse.drain<void>();
+      throw MediaHubClientException(
+        '获取远程工程清单失败，HTTP ${manifestResponse.statusCode}',
+      );
+    }
+
+    final RemoteProject project;
+    final Map<String, dynamic> manifestJson;
+    try {
+      final body = await utf8.decoder.bind(manifestResponse).join();
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('清单响应不是 JSON 对象');
+      }
+      final rawProject = decoded['project'];
+      final rawManifest = decoded['manifest'];
+      if (rawProject is! Map || rawManifest is! Map) {
+        throw const FormatException('清单响应缺少 project 或 manifest');
+      }
+      project = RemoteProject.fromJson(Map<String, dynamic>.from(rawProject));
+      manifestJson = Map<String, dynamic>.from(rawManifest);
+    } on FormatException catch (error) {
+      throw MediaHubClientException('无法解析远程工程清单: $error');
+    }
+
+    final lyricsResponse = await _authorizedGet(
+      connection,
+      connection.resolve('/v1/projects/$projectId/lyrics'),
+    );
+    if (lyricsResponse.statusCode != HttpStatus.ok) {
+      await lyricsResponse.drain<void>();
+      throw MediaHubClientException(
+        '获取远程工程歌词失败，HTTP ${lyricsResponse.statusCode}',
+      );
+    }
+
+    final Map<String, dynamic> lyricsJson;
+    try {
+      final body = await utf8.decoder.bind(lyricsResponse).join();
+      if (body.trim().isEmpty) {
+        lyricsJson = <String, dynamic>{};
+      } else {
+        final decoded = jsonDecode(body);
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException('歌词响应不是 JSON 对象');
+        }
+        final lyrics = decoded['lyrics'];
+        if (lyrics is! Map) {
+          throw const FormatException('歌词响应缺少 lyrics');
+        }
+        lyricsJson = Map<String, dynamic>.from(lyrics);
+      }
+    } on FormatException catch (error) {
+      throw MediaHubClientException('无法解析远程工程歌词: $error');
+    }
+
+    return RemoteProjectDetail(
+      project: project,
+      manifestJson: manifestJson,
+      lyricsJson: lyricsJson,
+    );
+  }
+
+  @override
+  Future<void> downloadProjectComponent({
+    required String projectId,
+    required String kind,
+    required String destinationPath,
+    TransferProgressCallback? onProgress,
+  }) async {
+    final connection = _requireConnection();
+    final uri = connection.resolve('/v1/projects/$projectId/files/$kind');
+    final response = await _authorizedGet(connection, uri);
+
+    if (response.statusCode == HttpStatus.notFound) {
+      await response.drain<void>();
+      throw MediaHubClientException('桌面端没有该工程组件: $kind');
+    }
+    if (response.statusCode != HttpStatus.ok &&
+        response.statusCode != HttpStatus.partialContent) {
+      await response.drain<void>();
+      throw MediaHubClientException('下载工程组件失败，HTTP ${response.statusCode}');
+    }
+
+    final destination = File(destinationPath);
+    final partial = File('$destinationPath.part');
+    await partial.parent.create(recursive: true);
+
+    if (await partial.exists()) {
+      await partial.delete();
+    }
+
+    final sink = partial.openWrite();
+    var transferred = 0;
+    final total = response.contentLength > 0 ? response.contentLength : null;
+
+    try {
+      await for (final chunk in response) {
+        sink.add(chunk);
+        transferred += chunk.length;
+        onProgress?.call(transferred, total);
+      }
+      await sink.flush();
+      await sink.close();
+
+      if (await destination.exists()) {
+        await destination.delete();
+      }
+      await partial.rename(destination.path);
+    } catch (error) {
+      await sink.close();
+      if (await partial.exists()) {
+        await partial.delete();
+      }
+      throw MediaHubClientException('下载工程组件失败: $error');
     }
   }
 

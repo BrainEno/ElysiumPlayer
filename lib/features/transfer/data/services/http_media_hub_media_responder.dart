@@ -54,6 +54,36 @@ class HttpMediaHubMediaResponder {
       return;
     }
 
+    await _serveRanged(request, file, mimeType: _mimeTypeFor(track.format));
+  }
+
+  /// Streams one project component (Slice F of the Media Hub plan) with the
+  /// same Range semantics as [serveAudio].
+  Future<void> serveProjectFile(
+    HttpRequest request, {
+    required String path,
+    required String format,
+    bool isImage = false,
+  }) async {
+    final file = File(path);
+    if (!await file.exists()) {
+      await _writeJson(request.response, HttpStatus.gone, {
+        'error': 'source_file_missing',
+      });
+      return;
+    }
+    await _serveRanged(
+      request,
+      file,
+      mimeType: isImage ? _imageMimeTypeFor(path) : _mimeTypeFor(format),
+    );
+  }
+
+  Future<void> _serveRanged(
+    HttpRequest request,
+    File file, {
+    required String mimeType,
+  }) async {
     final length = await file.length();
     final parsed = _parseRange(
       request.headers.value(HttpHeaders.rangeHeader),
@@ -61,9 +91,7 @@ class HttpMediaHubMediaResponder {
     );
 
     request.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-    request.response.headers.contentType = ContentType.parse(
-      _mimeTypeFor(track.format),
-    );
+    request.response.headers.contentType = ContentType.parse(mimeType);
     request.response.headers.set(
       HttpHeaders.cacheControlHeader,
       'private, no-store',

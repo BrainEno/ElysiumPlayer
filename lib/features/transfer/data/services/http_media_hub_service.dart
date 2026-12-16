@@ -6,7 +6,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/models/media_hub_session.dart';
 import '../../domain/models/shared_audio_track.dart';
+import '../../domain/models/shared_project_summary.dart';
 import '../../domain/services/media_hub_service.dart';
+import '../../domain/services/project_share_catalog.dart';
 import '../../../../core/diagnostics/app_logger.dart';
 import 'http_media_hub_disk_space_probe.dart';
 import 'http_media_hub_incoming_upload_handler.dart';
@@ -45,6 +47,10 @@ class HttpMediaHubService implements MediaHubService {
   final MediaHubTlsIdentityStore _tlsIdentityStore;
   final Directory? incomingDirectory;
   final IncomingMediaCallback? onIncomingFile;
+
+  /// KTV projects the session can transfer (Slice F of the Media Hub plan).
+  /// Read live per request; null keeps the projects endpoints absent.
+  final ProjectShareCatalog? projectCatalog;
   final int maxIncomingAudioBytes;
   final Duration incomingUploadIdleTimeout;
   final Duration incomingUploadTotalTimeout;
@@ -82,6 +88,7 @@ class HttpMediaHubService implements MediaHubService {
     MediaHubTlsIdentityStore? tlsIdentityStore,
     this.incomingDirectory,
     this.onIncomingFile,
+    this.projectCatalog,
     this.maxIncomingAudioBytes = defaultMaxIncomingAudioBytes,
     this.incomingUploadIdleTimeout = defaultIncomingUploadIdleTimeout,
     this.incomingUploadTotalTimeout = defaultIncomingUploadTotalTimeout,
@@ -486,6 +493,16 @@ class HttpMediaHubService implements MediaHubService {
         return;
       }
 
+      final isProjectsRequest =
+          segments.length >= 2 &&
+          segments[0] == 'v1' &&
+          segments[1] == 'projects';
+
+      if (isProjectsRequest) {
+        await _handleProjectsRequest(request, segments);
+        return;
+      }
+
       await _writeJson(request.response, HttpStatus.notFound, {
         'error': 'not_found',
       });
@@ -506,6 +523,95 @@ class HttpMediaHubService implements MediaHubService {
         await request.response.close();
       }
     }
+  }
+
+  /// KTV project transfer endpoints (Slice F of the Media Hub plan):
+  /// `GET /v1/projects`, `GET /v1/projects/{id}/manifest`,
+  /// `GET /v1/projects/{id}/lyrics` and `GET|HEAD /v1/projects/{id}/files/{kind}`.
+  /// Reads the catalog live, so projects saved while sharing stays on are
+  /// immediately visible; the wire never carries desktop file paths.
+  Future<void> _handleProjectsRequest(
+    HttpRequest request,
+    List<String> segments,
+  ) async {
+    final catalog = projectCatalog;
+    if (catalog == null) {
+      await _writeJson(request.response, HttpStatus.notFound, {
+        'error': 'not_found',
+      });
+      return;
+    }
+
+    if (request.method == 'GET' && segments.length == 2) {
+      final projects = await catalog.listProjects();
+      await _writeJson(request.response, HttpStatus.ok, {
+        'projects': [for (final project in projects) project.toJson()],
+      });
+      return;
+    }
+
+    if (segments.length != 4 && segments.length != 5) {
+      await _writeJson(request.response, HttpStatus.notFound, {
+        'error': 'not_found',
+      });
+      return;
+    }
+
+    final package = await catalog.packageFor(segments[2]);
+    if (package == null) {
+      await _writeJson(request.response, HttpStatus.notFound, {
+        'error': 'project_not_found',
+      });
+      return;
+    }
+
+    if (request.method == 'GET' &&
+        segments.length == 4 &&
+        segments[3] == 'manifest') {
+      await _writeJson(request.response, HttpStatus.ok, {
+        'project': package.summary.toJson(),
+        'manifest': package.manifestJson,
+      });
+      return;
+    }
+
+    if (request.method == 'GET' &&
+        segments.length == 4 &&
+        segments[3] == 'lyrics') {
+      await _writeJson(request.response, HttpStatus.ok, {
+        'lyrics': package.lyricsJson,
+      });
+      return;
+    }
+
+    final isFilesRequest =
+        (request.method == 'GET' || request.method == 'HEAD') &&
+        segments.length == 5 &&
+        segments[3] == 'files';
+
+    if (isFilesRequest) {
+      final kind = segments[4];
+      final file = ProjectShareComponentKind.all.contains(kind)
+          ? package.files[kind]
+          : null;
+      if (file == null) {
+        await _writeJson(request.response, HttpStatus.notFound, {
+          'error': 'component_not_found',
+        });
+        return;
+      }
+      await _mediaResponder.serveProjectFile(
+        request,
+        path: file.localPath,
+        format: file.format,
+        isImage: kind == ProjectShareComponentKind.cover,
+      );
+      return;
+    }
+
+    await _writeJson(request.response, HttpStatus.notFound, {
+      'error': 'not_found',
+    });
   }
 
   Map<String, dynamic> _trackPublicJson(SharedAudioTrack track) {

@@ -1644,3 +1644,45 @@
 - 状态：已实施；P1 批次屏内部暂未收编到共用原语（其 forced-keys 语义
   自成一面，迁移牵动已验测试，留作后续小步）；MCP 客户端互通与令牌
   留存方式待 Windows 实机验证。
+
+## D-092 Media Hub Slice F：KTV 工程拉取式传输与本地导入
+
+- 日期：2026-12-16
+- 背景：`docs/media_hub_plan.md` 的跨端链路只剩 Slice F 未落：曲目可
+  浏览/串流/下载，KTV 工程（manifest、歌词、原音/伴奏/人声、封面）
+  却无法跨机移动，制作闭环断在单机。
+- 决定：
+  1. 传输方向=客户端拉取，复用 Media Hub session 与既有鉴权/错误模型：
+     `GET /v1/projects`、`GET /v1/projects/{id}/manifest`、
+     `GET /v1/projects/{id}/lyrics`、`GET|HEAD /v1/projects/{id}/files/{kind}`
+     （original/normalized/instrumental/vocals/cover）；文件流与曲目同
+     规约（200/206/416、HEAD Content-Length），无 catalog 时端点 404。
+     推送工程入 hub 不在本片。
+  2. 服务端工程目录实时读 ProjectRepository（曲目仍为开享快照）：
+     `HttpMediaHubService` 可选注入 `ProjectShareCatalog`，不动
+     `MediaHubService.startSharing` 签名，共享会话期间新保存的工程即刻
+     可见。
+  3. 清单净化：对外 manifest 永不携带桌面绝对路径——projectDirectory
+     整键剔除，audioAsset 五个路径键剔除，metadata 递归剔除以 path
+     结尾的键及 recording/takeDirectory；文件以 kind 组件出行。曲目
+     「不暴露本地路径」的规则延用于工程。
+  4. 导入语义：`ProjectRecordRestorer.restoreProject` 原样保留 id/日期/
+     歌词；同 id 冲突=明确报错、永不覆盖本机工程；组件落
+     `imported_projects/<id>/<kind>.<format>`，无 original 组件按歌词
+     工程导入（audioAsset 置空）。KTV 录音 takes 不在本片传输（元数据
+     take 路径已剔除），留待后续切片。
+  5. 客户端 UI=远端库壳新增「工程」tab（`MobileRemoteProjectsScreen`）：
+     列表/组件标记/行内下载带进度，导入成功与冲突提示独立成态；工程
+     直下不入持久传输队列。
+- 影响：transfer domain 新增 `shared_project_summary.dart`、
+  `shared_project_package.dart`、`remote_project.dart`、
+  `project_share_catalog.dart`、`project_import_service.dart`；transfer
+  data 新增 `local_project_share_catalog.dart`、
+  `remote_project_import_service.dart`，并改 `http_media_hub_service.dart`、
+  `http_media_hub_media_responder.dart`、`http_media_hub_client_service.dart`、
+  `media_hub_client_service.dart`；presentation 改
+  `transfer_screen_dependencies.dart`、`mobile_remote_library_shell.dart`，
+  新增 `mobile_remote_projects_screen.dart`、`remote_projects_text.dart`；
+  `lib/app/app_services.dart`、`lib/app/transfer_assembly.dart` 接线。
+- 状态：已实施；takes（KTV 录音）传输与工程推送方向留待后续切片；
+  跨机拉取/导入全流程待 Windows 实机验证。

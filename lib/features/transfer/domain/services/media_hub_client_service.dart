@@ -1,6 +1,7 @@
 import '../../../project/domain/models/lyric_document.dart';
 import '../models/media_hub_connection.dart';
 import '../models/remote_audio_track.dart';
+import '../models/remote_project.dart';
 
 typedef TransferProgressCallback =
     void Function(int bytesTransferred, int? totalBytes);
@@ -36,6 +37,22 @@ abstract class MediaHubClientService {
   Future<void> uploadFile({
     required String sourcePath,
     String? remoteFileName,
+    TransferProgressCallback? onProgress,
+  });
+
+  /// Lists the KTV projects the connected desktop offers for transfer
+  /// (Slice F of the Media Hub plan).
+  Future<List<RemoteProject>> fetchProjects();
+
+  /// Downloads one project's sanitized manifest and lyrics document.
+  Future<RemoteProjectDetail> fetchProject(String projectId);
+
+  /// Downloads one named component (see [RemoteProject.components]) of a
+  /// project into [destinationPath].
+  Future<void> downloadProjectComponent({
+    required String projectId,
+    required String kind,
+    required String destinationPath,
     TransferProgressCallback? onProgress,
   });
 

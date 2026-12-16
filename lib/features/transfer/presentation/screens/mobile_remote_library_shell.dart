@@ -6,12 +6,13 @@ import '../transfer_screen_dependencies.dart';
 import 'mobile_download_manager_screen.dart';
 import 'mobile_remote_grouped_library_screen.dart';
 import 'mobile_remote_music_library_screen.dart';
+import 'mobile_remote_projects_screen.dart';
 
 /// Bottom-navigation shell of the desktop library on the phone
 /// (`Routes.remoteBrowse`). Each tab is its own screen over the same
 /// dependencies: songs ([MobileRemoteMusicLibraryScreen]), artists and
-/// albums ([MobileRemoteGroupedLibraryScreen]), downloads
-/// ([MobileDownloadManagerScreen]).
+/// albums ([MobileRemoteGroupedLibraryScreen]), KTV projects
+/// ([MobileRemoteProjectsScreen]), downloads ([MobileDownloadManagerScreen]).
 class MobileRemoteLibraryShell extends StatefulWidget {
   final MobileRemoteLibraryDependencies dependencies;
 
@@ -36,6 +37,7 @@ class _MobileRemoteLibraryShellState extends State<MobileRemoteLibraryShell> {
         view: RemoteCatalogView.albums,
         dependencies: widget.dependencies,
       ),
+      3 => MobileRemoteProjectsScreen(dependencies: widget.dependencies),
       _ => MobileDownloadManagerScreen(dependencies: widget.dependencies),
     };
   }
@@ -65,6 +67,11 @@ class _MobileRemoteLibraryShellState extends State<MobileRemoteLibraryShell> {
             icon: Icon(Icons.album_outlined),
             selectedIcon: Icon(Icons.album_rounded),
             label: '专辑',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.folder_copy_outlined),
+            selectedIcon: Icon(Icons.folder_copy_rounded),
+            label: '工程',
           ),
           NavigationDestination(
             icon: Icon(Icons.download_outlined),
