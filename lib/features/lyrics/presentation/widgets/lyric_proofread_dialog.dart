@@ -805,10 +805,8 @@ class _LyricProofreadReviewDialogState
     final segments = original != null && original.text != proposedText
         ? _textDiffs.putIfAbsent(
             (original.text, proposedText),
-            () => const CharacterDiffService().diff(
-              original.text,
-              proposedText,
-            ),
+            () =>
+                const CharacterDiffService().diff(original.text, proposedText),
           )
         : null;
     final reasonText = [

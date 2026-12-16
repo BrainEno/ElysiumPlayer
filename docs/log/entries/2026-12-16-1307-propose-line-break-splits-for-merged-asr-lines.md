@@ -43,7 +43,16 @@
     carry, assembler mapping, composer atomic apply/reject) reusing the
     shared T7a/T7b `expectProofreadPipelineInvariants`.
 - Validation:
-  - 自动化测试证明: CI 台账回填。
+  - 自动化测试证明: CI 台账（branch `arena/4c33e48d-lyric-forge-ktv`）:
+    49804240642 ❌ format（analyzer/test/dialog 3 文件超宽折行）→
+    temp 捕字节流（49804525909 ❌ setup 通道不匹配致 pub get 65；
+    49804946670 ✅ 换用仓内 `setup-flutter` 合成动作后 bot
+    `59364ca` 落格式字节，tmp workflow 已剔终树）→
+    49805462283 ❌ analyze（中点距离 double 误赋 int，改整数
+    `2*|左长-中点|`）→ 49806341147 ❌ 2 测红/5718
+    （`lyric_review_strings_test` 穷举映射补 lineBreakSplit 案；
+    管线测试夹具两行时间重叠破 I3，改单行）→ 49808192225 ✅ 全绿；
+    终证 run 回填于 PR 台账。
   - 代码审查推断: split halves keep I1/I2 shape by construction
     (first.end ≤ second.start from the pause, both halves ≥ 0.30s);
     fresh line ids come from the composer's assignMissingLineIds and

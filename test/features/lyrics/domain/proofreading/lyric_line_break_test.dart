@@ -182,10 +182,7 @@ void main() {
         '今天天气真的很好我们出去走走吧',
         0,
         4000,
-        words: [
-          word('今天天气真的很好我们出去走走', 0, 900),
-          word('吧', 1600, 4000),
-        ],
+        words: [word('今天天气真的很好我们出去走走', 0, 900), word('吧', 1600, 4000)],
       );
       expect(analyzer.proposeSplit(shortChars), isNull);
 
@@ -193,10 +190,7 @@ void main() {
         '今天天气真的很好我们出去走走吧别待在家里',
         0,
         4000,
-        words: [
-          word('今天天气真的', 0, 200),
-          word('很好我们出去走走吧别待在家里', 900, 4000),
-        ],
+        words: [word('今天天气真的', 0, 200), word('很好我们出去走走吧别待在家里', 900, 4000)],
       );
       expect(analyzer.proposeSplit(shortDuration), isNull);
     });
@@ -206,22 +200,16 @@ void main() {
     const pipeline = AsrFirstPipeline();
 
     test('marks the row amber with the split proposal and reason', () {
-      final draft = LyricDocument(
-        language: 'zh',
-        lines: [
-          line('短句', 0, 1000, words: [word('短句', 0, 1000)]),
-          splitLine,
-        ],
-      );
+      final draft = LyricDocument(language: 'zh', lines: [splitLine]);
       final originalSnapshot = snapshotLyricDocument(draft);
       final result = pipeline.build(draft: draft);
 
-      final row = result.lines[1];
+      final row = result.lines[0];
       expect(row.splitProposal, isNotNull);
       expect(row.reasons, contains(ProofreadReason.lineBreakSplit));
       expect(row.verdict, ProofreadVerdict.amber);
       // 结构性提案不动 proposedDocument：仍逐字保留草稿行。
-      expect(result.proposedDocument.lines[1].text, splitLine.text);
+      expect(result.proposedDocument.lines[0].text, splitLine.text);
 
       expectProofreadPipelineInvariants(
         input: draft,
@@ -268,10 +256,7 @@ void main() {
       final item = assembly.items.single;
       expect(item.extraProposedLines, hasLength(1));
       expect(item.proposedLine.text, '今天天气真的');
-      expect(
-        item.extraProposedLines.single.text,
-        '很好我们出去走走吧别待在家里',
-      );
+      expect(item.extraProposedLines.single.text, '很好我们出去走走吧别待在家里');
       expect(item.verdict, LyricProofreadReviewVerdict.amber);
       expect(item.proofreadReasons, contains(ProofreadReason.lineBreakSplit));
       expect(item.originalLine!.text, splitLine.text);

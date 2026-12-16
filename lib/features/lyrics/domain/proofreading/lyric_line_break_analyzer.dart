@@ -50,13 +50,13 @@ class LyricLineBreakAnalyzer {
       cursor = found + word.text.length;
     }
 
-    // 收集合格停顿，取最靠近文本中点的一处。
+    // 收集合格停顿，取最靠近文本中点的一处（整数距离 2*|左长-中点|）。
     (int, int)? best;
     var bestDistance = 1 << 62;
-    final middle = text.length / 2;
     for (var index = 0; index + 1 < words.length; index++) {
       final gapMs =
-          words[index + 1].start.inMilliseconds - words[index].end.inMilliseconds;
+          words[index + 1].start.inMilliseconds -
+          words[index].end.inMilliseconds;
       if (gapMs < ProofreadConstants.lineBreakMinGapMs) continue;
 
       var splitOffset = spans[index].$2;
@@ -79,7 +79,7 @@ class LyricLineBreakAnalyzer {
         continue;
       }
 
-      final distance = (leftLength - middle).abs();
+      final distance = (leftLength * 2 - text.length).abs();
       if (distance < bestDistance) {
         bestDistance = distance;
         best = (index, splitOffset);
