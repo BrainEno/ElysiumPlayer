@@ -162,18 +162,21 @@ void main() {
     // 两行之间只留 2 ms 的正区间：补行按映射时长落进来必然撞后行，
     // auto-repair 没有可安置的正区间不动它，时间轴比对报倒退
     // （不可自动修复），补行让位。
-    final draft = LyricDocument(language: 'zh', lines: [
-      const LyricLine(
-        text: '甲',
-        startTime: Duration.zero,
-        endTime: Duration(milliseconds: 10000),
-      ),
-      const LyricLine(
-        text: '乙',
-        startTime: Duration(milliseconds: 10002),
-        endTime: Duration(milliseconds: 20000),
-      ),
-    ]);
+    final draft = LyricDocument(
+      language: 'zh',
+      lines: [
+        const LyricLine(
+          text: '甲',
+          startTime: Duration.zero,
+          endTime: Duration(milliseconds: 10000),
+        ),
+        const LyricLine(
+          text: '乙',
+          startTime: Duration(milliseconds: 10002),
+          endTime: Duration(milliseconds: 20000),
+        ),
+      ],
+    );
     final withIds = const LyricManualEditMarkerService().assignMissingLineIds(
       draft,
     );
