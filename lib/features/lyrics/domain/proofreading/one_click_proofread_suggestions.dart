@@ -9,6 +9,8 @@
 /// (D-052).
 library;
 
+import 'package:lyric_forge_ktv/features/lyrics/domain/models/timing_provenance.dart';
+
 /// What a suggestion proposes for its row or gap.
 enum ProofreadSuggestionKind {
   /// Replace one draft row's text with the lyric's.
@@ -29,6 +31,11 @@ class ProofreadSuggestion {
     this.draftText,
     this.rowNumber,
     this.startTime,
+    this.targetLineId,
+    this.anchorLineId,
+    this.insertionStart,
+    this.insertionEnd,
+    this.insertionTimingProvenance,
   });
 
   /// `r<referenceIndex>` for corrections, `m<referenceIndex>` for
@@ -55,6 +62,25 @@ class ProofreadSuggestion {
 
   /// The mapped recording time of the row, for display only.
   final Duration? startTime;
+
+  /// The draft row this correction targets (its line id in the id-assigned
+  /// draft the pass ran on); null for insertions. Compiled into
+  /// `ProofreadRowDecision`s so the batch screen and the MCP agent share one
+  /// propose/apply path (D-091).
+  final String? targetLineId;
+
+  /// The row this insertion goes before (its line id); null appends.
+  final String? anchorLineId;
+
+  /// The alignment's mapped recording span of an insertion, injected into
+  /// the shared apply path so the batch keeps the plan's mapped timing.
+  final Duration? insertionStart;
+  final Duration? insertionEnd;
+
+  /// Where the mapped span came from (reference timestamp, gap
+  /// interpolation, tail estimate); the timeline auto-repair only
+  /// redistributes estimated/interpolated rows, never reference-timed ones.
+  final LyricTimingProvenance? insertionTimingProvenance;
 
   static String keyFor(ProofreadSuggestionKind kind, int referenceIndex) =>
       '${kind == ProofreadSuggestionKind.correction ? 'r' : 'm'}$referenceIndex';

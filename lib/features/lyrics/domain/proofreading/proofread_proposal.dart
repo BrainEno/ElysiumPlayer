@@ -135,6 +135,11 @@ enum ProofreadDecisionStatus {
   rejectedManualEdit,
   rejectedMissingRow,
   rejectedInvalid,
+
+  /// The decision was valid but applying it would have introduced serious
+  /// timeline issues (the batch screen's forced insertions, dropped by the
+  /// compile-time timeline gate).
+  rejectedTimelineConflict,
 }
 
 /// One applied (or refused) decision with its outcome.
@@ -191,6 +196,13 @@ class ProofreadProposalApplier {
     required ProofreadProposal proposal,
     required DateTime appliedAt,
     Set<String> manualLineIds = const {},
+
+    /// Mapped recording spans for insert decisions, keyed by the decision's
+    /// index in [ProofreadProposal.decisions]. A decision with a span is
+    /// inserted exactly at that span (the batch screen injects the alignment's
+    /// mapped timing); a decision without one keeps the mid-gap rule below,
+    /// which is the agent path — agents never author timing (D-052).
+    Map<int, ({Duration start, Duration end})> insertionSpans = const {},
   }) {
     final withIds = const LyricManualEditMarkerService().assignMissingLineIds(
       draft,
@@ -202,7 +214,13 @@ class ProofreadProposalApplier {
     final rows = List<LyricLine>.of(withIds.lines);
     final outcomes = <ProofreadDecisionOutcome>[];
     final insertedAt = <int>[];
-    for (final decision in proposal.decisions) {
+    final decisions = proposal.decisions;
+    for (
+      var decisionIndex = 0;
+      decisionIndex < decisions.length;
+      decisionIndex++
+    ) {
+      final decision = decisions[decisionIndex];
       final index = _indexOf(rows, decision.lineId);
       switch (decision.kind) {
         case ProofreadDecisionKind.keep:
@@ -253,15 +271,18 @@ class ProofreadProposalApplier {
             continue;
           }
           final position = anchor ?? rows.length;
+          final span = insertionSpans[decisionIndex];
           rows.insert(
             position,
             LyricLine(
               text: decision.text!,
-              startTime: Duration.zero,
-              endTime: Duration.zero,
+              startTime: span?.start ?? Duration.zero,
+              endTime: span?.end ?? Duration.zero,
             ),
           );
-          insertedAt.add(position);
+          // Span-injected rows are timed already; only the mid-gap
+          // placeholders wait for `_interpolateInserted`.
+          if (span == null) insertedAt.add(position);
           outcomes.add(_applied(decision));
       }
     }

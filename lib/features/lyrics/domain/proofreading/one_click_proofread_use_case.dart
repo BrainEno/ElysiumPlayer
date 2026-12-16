@@ -86,6 +86,11 @@ class OneClickProofreadResult {
   /// The first row this pass changed, to select in the editor.
   final int? firstChangedIndex;
 
+  /// Line ids of the manually edited rows, resolved on the id-assigned draft
+  /// the pass ran on. The batch follow-up hands these to the shared propose/
+  /// apply path so its manual-row rejection matches this pass exactly.
+  final Set<String> manualLineIds;
+
   const OneClickProofreadResult({
     required this.document,
     required this.reference,
@@ -106,6 +111,7 @@ class OneClickProofreadResult {
     this.highConfidenceOnly = false,
     this.referenceRejected = false,
     this.firstChangedIndex,
+    this.manualLineIds = const {},
   });
 
   bool get usedReference => reference != null && !referenceRejected;
@@ -158,7 +164,6 @@ class OneClickProofreadUseCase {
     Duration? audioDuration,
     ChineseScriptPreference? scriptPreference,
     bool highConfidenceOnly = false,
-    Set<String> acceptedSuggestionKeys = const {},
     required DateTime appliedAt,
   }) {
     // Stable ids let protection and the first changed row follow rows
@@ -263,48 +268,16 @@ class OneClickProofreadUseCase {
       // A candidate that failed the coverage gate may still correct rows it
       // matches confidently, but it must not add rows: an insertion from an
       // untrusted lyric is a structural guess (P0 of the judgment plan).
-      //
-      // Keys the batch decision accepted (P1) force their grey rows in:
-      // `r<referenceIndex>` corrects a row, `m<referenceIndex>` inserts one.
-      final acceptedKeyRefs = <int>{};
-      final acceptedKeyMissing = <int>{};
-      for (final key in acceptedSuggestionKeys) {
-        final index = key.length < 2 ? null : int.tryParse(key.substring(1));
-        if (index == null) continue;
-        if (key.startsWith('r')) acceptedKeyRefs.add(index);
-        if (key.startsWith('m')) acceptedKeyMissing.add(index);
-      }
-      final forcedGrey = acceptedKeyRefs.intersection(
-        selection.uncertainReferenceIndices,
-      );
-      final forcedInsertions = acceptedKeyMissing.intersection(
-        selection.uncertainMissingReferenceIndices,
-      );
-      final acceptedReference = {
-        ...selection.safeReferenceIndices,
-        ...forcedGrey,
-      };
-      final safeMissing = highConfidenceOnly
+      final acceptedReference = selection.safeReferenceIndices;
+      var acceptedMissing = highConfidenceOnly
           ? const <int>{}
           : selection.safeMissingReferenceIndices;
-      var acceptedMissing = {...safeMissing, ...forcedInsertions};
       var proposal = plan.apply(
         acceptedReferenceIndices: acceptedReference,
         acceptedMissingReferenceIndices: acceptedMissing,
         overriddenAsrLineIndices: const {},
         applyReferenceTiming: false,
       );
-      if (_breaksTimeline(proposal) && forcedInsertions.isNotEmpty) {
-        // The forced insertions broke the timeline: drop only those and
-        // keep the safe ones this pass already applied with.
-        acceptedMissing = safeMissing;
-        proposal = plan.apply(
-          acceptedReferenceIndices: acceptedReference,
-          acceptedMissingReferenceIndices: acceptedMissing,
-          overriddenAsrLineIndices: const {},
-          applyReferenceTiming: false,
-        );
-      }
       if (_breaksTimeline(proposal) && acceptedMissing.isNotEmpty) {
         acceptedMissing = const {};
         proposal = plan.apply(
@@ -369,11 +342,8 @@ class OneClickProofreadUseCase {
         uncertain =
             selection.uncertainReferenceIndices
                 .difference(protectedReferences)
-                .difference(forcedGrey)
                 .length +
-            selection.uncertainMissingReferenceIndices
-                .difference(forcedInsertions)
-                .length +
+            selection.uncertainMissingReferenceIndices.length +
             selection.safeMissingReferenceIndices
                 .difference(acceptedMissing)
                 .length;
@@ -382,7 +352,6 @@ class OneClickProofreadUseCase {
             plan: plan,
             selection: selection,
             completion: completion,
-            forcedReference: acceptedKeyRefs,
             appliedMissing: acceptedMissing,
           );
         }
@@ -473,6 +442,7 @@ class OneClickProofreadUseCase {
       highConfidenceOnly: highConfidenceOnly,
       referenceRejected: referenceRejected,
       firstChangedIndex: firstChanged,
+      manualLineIds: Set.unmodifiable(protectedIds),
     );
     // Nothing changed: hand back the caller's own document, without ids.
     if (!result.hasChanges) {
@@ -493,13 +463,13 @@ class OneClickProofreadUseCase {
   /// The grey-zone suggestions of one pass (P1 of the judgment plan):
   /// uncertain replace rows worth showing (similarity at least
   /// [ProofreadSuggestionBatch.suggestionFloor], no structural mismatch, not
-  /// manually edited) plus the insertions that need confirmation. Rows the
-  /// batch decision already accepted stay out.
+  /// manually edited) plus the insertions that need confirmation. Each
+  /// suggestion carries the apply identity (target/anchor line id, mapped
+  /// insertion span) the shared propose/apply path compiles (D-095).
   static ProofreadSuggestionBatch _suggestionsFor({
     required ReferenceAlignmentPlan plan,
     required ReferenceAlignmentBatchSelection selection,
     required ReferenceLineCompletionPlan completion,
-    required Set<int> forcedReference,
     required Set<int> appliedMissing,
   }) {
     final uncertainRefs = selection.uncertainReferenceIndices;
@@ -510,7 +480,6 @@ class OneClickProofreadUseCase {
       final asrIndex = entry.asrLineIndex;
       if (asrIndex == null) continue;
       if (!uncertainRefs.contains(entry.referenceIndex)) continue;
-      if (forcedReference.contains(entry.referenceIndex)) continue;
       if (plan.protectedLineIndices.contains(asrIndex)) continue;
       if (entry.structuralMismatch) continue;
       if (entry.similarity < ProofreadSuggestionBatch.suggestionFloor) {
@@ -531,6 +500,7 @@ class OneClickProofreadUseCase {
           draftText: row.text,
           rowNumber: asrIndex + 1,
           startTime: entry.startTime ?? row.startTime,
+          targetLineId: row.id,
         ),
       );
     }
@@ -551,6 +521,12 @@ class OneClickProofreadUseCase {
           similarity: 0,
           rowNumber: appends ? null : insertion.insertBeforeAsrLineIndex + 1,
           startTime: insertion.startTime,
+          anchorLineId: appends
+              ? null
+              : plan.draft.lines[insertion.insertBeforeAsrLineIndex].id,
+          insertionStart: insertion.startTime,
+          insertionEnd: insertion.endTime,
+          insertionTimingProvenance: insertion.timingProvenance,
         ),
       );
     }
