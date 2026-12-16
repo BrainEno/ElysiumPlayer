@@ -84,6 +84,7 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-11 13:45] Close the local evidence flows and classify separator provider divergence ([entry](log/entries/2026-12-11-1345-close-the-local-evidence-flows-and-classify-provider-divergence.md))
 - [2026-12-11 11:50] Record real ASR engine lifecycle evidence and enforce the L4 acceptance gates ([entry](log/entries/2026-12-11-1150-record-real-engine-lifecycle-evidence-and-l4-gates.md))
 - [2026-12-10 12:30] Verify the Qwen timestamp contract and harden the L4 real-song chain ([entry](log/entries/2026-12-10-1230-verify-qwen-timestamp-contract-and-l4-real-chain.md))
 - [2026-12-09 23:50] Fix ASR recognition root causes with the regression harness ([entry](log/entries/2026-12-09-2350-asr-recognition-quality-root-cause-fixes.md))

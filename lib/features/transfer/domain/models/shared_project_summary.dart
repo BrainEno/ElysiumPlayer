@@ -12,6 +12,9 @@ class SharedProjectSummary {
   /// Transferable components keyed by kind (see [ProjectShareComponentKind]).
   final Map<String, SharedProjectComponent> components;
 
+  /// KTV recording takes under the project's `recordings/` folder.
+  final int takeCount;
+
   const SharedProjectSummary({
     required this.id,
     required this.name,
@@ -19,6 +22,7 @@ class SharedProjectSummary {
     required this.updatedAt,
     required this.lyricLineCount,
     required this.components,
+    this.takeCount = 0,
   });
 
   Map<String, dynamic> toJson() {
@@ -28,6 +32,7 @@ class SharedProjectSummary {
       if (artist != null) 'artist': artist,
       'updatedAt': updatedAt.toIso8601String(),
       'lyricLineCount': lyricLineCount,
+      'takeCount': takeCount,
       'components': {
         for (final entry in components.entries) entry.key: entry.value.toJson(),
       },
@@ -46,6 +51,7 @@ class SharedProjectSummary {
           DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
       lyricLineCount: (json['lyricLineCount'] as num?)?.toInt() ?? 0,
+      takeCount: (json['takeCount'] as num?)?.toInt() ?? 0,
       components: {
         for (final entry in rawComponents.entries)
           if (entry.value is Map)

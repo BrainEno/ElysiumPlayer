@@ -41,6 +41,7 @@ void main() {
           instrumentalPath: temp.path + Platform.pathSeparator + 'nope.mp3',
           format: 'mp3',
         ),
+        projectDirectory: temp.path,
         lyricDocument: LyricDocument(language: '', lines: []),
       ),
     );
@@ -104,5 +105,94 @@ void main() {
   test('unknown project ids resolve to no package', () async {
     expect(await catalog.packageFor('missing'), isNull);
     expect(await catalog.listProjects(), isEmpty);
+  });
+
+  test('recording travels sanitized and path-free', () async {
+    final original = await file('original.mp3', '0123456789');
+    final project = await repository.createProject(name: '夜航');
+    await repository.updateProject(
+      project.copyWith(
+        audioAsset: AudioAsset(
+          originalPath: original.path,
+          instrumentalPath: original.path,
+          format: 'mp3',
+        ),
+        projectDirectory: temp.path,
+      ),
+    );
+
+    final takeDir = Directory(
+      '${temp.path}${Platform.pathSeparator}recordings'
+      '${Platform.pathSeparator}take_2026-12-16T10-00-00-000Z',
+    );
+    await takeDir.create(recursive: true);
+    await File(
+      '${takeDir.path}${Platform.pathSeparator}voice.wav',
+    ).writeAsString('wav-bytes');
+    await File(
+      '${takeDir.path}${Platform.pathSeparator}mix.wav',
+    ).writeAsString('mix-bytes');
+    await File(
+      '${takeDir.path}${Platform.pathSeparator}session.json',
+    ).writeAsString(
+      jsonEncode(<String, dynamic>{
+        'id': 'take_2026-12-16T10-00-00-000Z',
+        'projectId': project.id,
+        'startedAt': '2026-12-16T10:00:00.000Z',
+        'completedAt': '2026-12-16T10:03:00.000Z',
+        'backingSource': 'instrumental',
+        'backingPath': original.path,
+        'startPositionMs': 0,
+        'durationMs': 180000,
+        'micStemPath': '${takeDir.path}${Platform.pathSeparator}voice.wav',
+        'manifestPath': '${takeDir.path}${Platform.pathSeparator}session.json',
+        'mixedOutputPath': '${takeDir.path}${Platform.pathSeparator}mix.wav',
+        'backingVolume': 1,
+        'monitorMicGain': 0.5,
+      }),
+    );
+
+    final package = await catalog.packageFor(project.id);
+    expect(package, isNotNull);
+    expect(package!.summary.takeCount, 1);
+
+    final take = package.takes.single;
+    expect(take.name, 'take_2026-12-16T10-00-00-000Z');
+    expect(take.files.keys, {'voice.wav', 'mix.wav', 'session.json'});
+
+    final session = take.sessionJson;
+    expect(session, isNotNull);
+    expect(session!, isNot(contains(temp.path)));
+    expect(session, isNot(contains('backingPath')));
+    final decoded = jsonDecode(session) as Map<String, dynamic>;
+    expect(decoded['micStemPath'], 'voice.wav');
+    expect(decoded['manifestPath'], 'session.json');
+    expect(decoded['mixedOutputPath'], 'mix.wav');
+    expect(decoded['backingSource'], 'instrumental');
+    expect(take.files['session.json']!.byteLength, utf8.encode(session).length);
+  });
+
+  test('an unparseable session.json is dropped, not served raw', () async {
+    final project = await repository.createProject(name: '夜航');
+    await repository.updateProject(
+      project.copyWith(projectDirectory: temp.path),
+    );
+
+    final takeDir = Directory(
+      '${temp.path}${Platform.pathSeparator}recordings'
+      '${Platform.pathSeparator}take_broken',
+    );
+    await takeDir.create(recursive: true);
+    await File(
+      '${takeDir.path}${Platform.pathSeparator}voice.wav',
+    ).writeAsString('wav');
+    await File(
+      '${takeDir.path}${Platform.pathSeparator}session.json',
+    ).writeAsString('not json ${temp.path}');
+
+    final package = await catalog.packageFor(project.id);
+    final take = package!.takes.single;
+    expect(take.sessionJson, isNull);
+    expect(take.files.keys, {'voice.wav'});
   });
 }

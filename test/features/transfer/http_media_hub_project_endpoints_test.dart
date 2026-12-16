@@ -48,6 +48,10 @@ void main() {
     temp = await Directory.systemTemp.createTemp('lyricforge-projects-');
     final original = File(temp.path + Platform.pathSeparator + 'original.mp3');
     await original.writeAsString('0123456789');
+    final takeDir = Directory('${temp.path}${Platform.pathSeparator}take_a');
+    await takeDir.create(recursive: true);
+    final voice = File('${takeDir.path}${Platform.pathSeparator}voice.wav');
+    await voice.writeAsString('wav-bytes');
     catalog = _FakeProjectCatalog(
       SharedProjectPackage(
         summary: SharedProjectSummary(
@@ -56,6 +60,7 @@ void main() {
           artist: '测试歌手',
           updatedAt: DateTime.utc(2026, 12, 1),
           lyricLineCount: 2,
+          takeCount: 1,
           components: const {
             ProjectShareComponentKind.original: SharedProjectComponent(
               kind: ProjectShareComponentKind.original,
@@ -82,6 +87,28 @@ void main() {
             byteLength: 10,
           ),
         },
+        takes: [
+          SharedProjectTake(
+            name: 'take_a',
+            sessionJson:
+                '{"micStemPath":"voice.wav","backingSource":"original"}',
+            files: {
+              'voice.wav': SharedProjectFile(
+                kind: 'voice.wav',
+                localPath: voice.path,
+                format: 'wav',
+                byteLength: 9,
+              ),
+              'session.json': SharedProjectFile(
+                kind: 'session.json',
+                localPath:
+                    '${takeDir.path}${Platform.pathSeparator}session.json',
+                format: 'json',
+                byteLength: 56,
+              ),
+            },
+          ),
+        ],
       ),
     );
     service = createService(projectCatalog: catalog);
@@ -182,6 +209,59 @@ void main() {
     expect(invalid.statusCode, HttpStatus.requestedRangeNotSatisfiable);
     await invalid.drain<void>();
   });
+
+  test(
+    'take lists and files travel; session.json is the sanitized copy',
+    () async {
+      final session = await service.startSharing(const []);
+
+      final list = await get(session, '/v1/projects/p1/takes');
+      final listBody = await utf8.decoder.bind(list).join();
+      expect(list.statusCode, HttpStatus.ok);
+      expect(listBody, contains('take_a'));
+      expect(listBody, contains('voice.wav'));
+
+      final voice = await get(
+        session,
+        '/v1/projects/p1/takes/take_a/voice.wav',
+      );
+      expect(voice.statusCode, HttpStatus.ok);
+      expect(await utf8.decoder.bind(voice).join(), 'wav-bytes');
+
+      final ranged = await get(
+        session,
+        '/v1/projects/p1/takes/take_a/voice.wav',
+        range: 'bytes=0-2',
+      );
+      expect(ranged.statusCode, HttpStatus.partialContent);
+      expect(await utf8.decoder.bind(ranged).join(), 'wav');
+
+      final sessionJson = await get(
+        session,
+        '/v1/projects/p1/takes/take_a/session.json',
+      );
+      expect(sessionJson.statusCode, HttpStatus.ok);
+      expect(
+        await utf8.decoder.bind(sessionJson).join(),
+        '{"micStemPath":"voice.wav","backingSource":"original"}',
+      );
+
+      final missingFile = await get(
+        session,
+        '/v1/projects/p1/takes/take_a/mix.wav',
+      );
+      final missingFileBody = await utf8.decoder.bind(missingFile).join();
+      expect(missingFile.statusCode, HttpStatus.notFound);
+      expect(missingFileBody, contains('take_file_not_found'));
+
+      final missingTake = await get(
+        session,
+        '/v1/projects/p1/takes/take_z/voice.wav',
+      );
+      await missingTake.drain<void>();
+      expect(missingTake.statusCode, HttpStatus.notFound);
+    },
+  );
 
   test('unknown project, component and kind return fixed 404s', () async {
     final session = await service.startSharing(const []);

@@ -1686,3 +1686,42 @@
   `lib/app/app_services.dart`、`lib/app/transfer_assembly.dart` 接线。
 - 状态：已实施；takes（KTV 录音）传输与工程推送方向留待后续切片；
   跨机拉取/导入全流程待 Windows 实机验证。
+
+## D-093 KTV 录音 takes 随工程传输（Slice F 包件补全）
+
+- 日期：2026-12-16
+- 背景：Slice F（D-092）把 manifest/歌词/音轨/封面搬过机器，但
+  `recordings/take_*`（KTV 录音，不可再生的表演数据）留在原机——
+  工程传走、录音丢失，制作环断在最后一段。take 历史店
+  （`FileKtvTakeHistoryStore`）对 session.json 有严格位置校验，重写
+  契约必须与其逐条相合。
+- 决定：
+  1. 包件补 takes：`SharedProjectTake`（目录名+文件清单+净化
+     session.json）随 `GET /v1/projects/{id}/takes` 出行，
+     `GET|HEAD /v1/projects/{id}/takes/{take}/{file}` 走同一 Range
+     流。目录定位复用 `KtvProjectStorage.resolveProjectDirectory`
+     （projectDirectory ?? `<support>/LyricForge/Projects/<id>`），
+     只收 `take_*` 平目录，与录音写方/历史店同规约。
+  2. session.json 双段净化/重写：服务端把 micStemPath/manifestPath/
+     mixedOutputPath 降为文件名、剔除 backingPath（曲目「不暴露本地
+     路径」延用；解析失败的 session.json 整件不出行）；导入端重写回
+     `<takeDir>/<文件名>` 绝对路径，并以
+     `AudioAsset.getPathForSource(backingSource)` 重建 backingPath
+     ——正是历史店验证的形制（voice.wav/session.json/mix.wav 位名钉
+     死），导入即出现在录音历史。
+  3. 兼容降级：客户端遇 takes 端点 404（旧版桌面端）按「无录音」继续
+     导入，不阻断整单；takeCount 入 summary/RemoteProject，远端工程
+     行显示「N 个录音」。
+  4. 进度总量含 take 字节（takes 先行拉取计入）。
+- 影响：transfer domain `shared_project_package.dart`
+  （SharedProjectTake/TakeFile）、`shared_project_summary.dart`
+  （takeCount）、`remote_project.dart`（takeCount+Take 模型）、
+  `media_hub_client_service.dart`；transfer data
+  `local_project_share_catalog.dart`（takes 走查+净化）、
+  `http_media_hub_service.dart`（两路由）、
+  `http_media_hub_client_service.dart`（fetchProjectTakes/
+  downloadProjectTakeFile）、`remote_project_import_service.dart`
+  （_importTakes/_rewriteTakeSession）；presentation
+  `remote_projects_text.dart`、`mobile_remote_projects_screen.dart`。
+- 状态：已实施；中断 take（completedAt 为空）的恢复语义随件原样迁移、
+  由历史店自理，未实测；跨机完整录音流待 Windows 实机验证。

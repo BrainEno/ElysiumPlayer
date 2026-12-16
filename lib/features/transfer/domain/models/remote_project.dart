@@ -7,6 +7,7 @@ class RemoteProject {
   final String? artist;
   final DateTime updatedAt;
   final int lyricLineCount;
+  final int takeCount;
   final Map<String, RemoteProjectComponent> components;
 
   const RemoteProject({
@@ -15,6 +16,7 @@ class RemoteProject {
     this.artist,
     required this.updatedAt,
     required this.lyricLineCount,
+    this.takeCount = 0,
     required this.components,
   });
 
@@ -30,6 +32,7 @@ class RemoteProject {
           DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
       lyricLineCount: (json['lyricLineCount'] as num?)?.toInt() ?? 0,
+      takeCount: (json['takeCount'] as num?)?.toInt() ?? 0,
       components: {
         for (final entry in rawComponents.entries)
           if (entry.value is Map)
@@ -73,4 +76,45 @@ class RemoteProjectDetail {
     required this.manifestJson,
     required this.lyricsJson,
   });
+}
+
+/// One remote KTV recording take: its transferable files by name.
+class RemoteProjectTake {
+  final String name;
+  final List<RemoteProjectTakeFile> files;
+
+  const RemoteProjectTake({required this.name, required this.files});
+
+  factory RemoteProjectTake.fromJson(Map<String, dynamic> json) {
+    final rawFiles = json['files'];
+    return RemoteProjectTake(
+      name: json['name'] as String? ?? '',
+      files: [
+        if (rawFiles is List)
+          for (final item in rawFiles)
+            if (item is Map)
+              RemoteProjectTakeFile.fromJson(item.cast<String, dynamic>()),
+      ],
+    );
+  }
+}
+
+class RemoteProjectTakeFile {
+  final String name;
+  final String format;
+  final int byteLength;
+
+  const RemoteProjectTakeFile({
+    required this.name,
+    required this.format,
+    required this.byteLength,
+  });
+
+  factory RemoteProjectTakeFile.fromJson(Map<String, dynamic> json) {
+    return RemoteProjectTakeFile(
+      name: json['name'] as String? ?? '',
+      format: json['format'] as String? ?? '',
+      byteLength: (json['byteLength'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
