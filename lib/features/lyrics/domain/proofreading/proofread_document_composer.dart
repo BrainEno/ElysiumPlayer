@@ -50,6 +50,27 @@ class ProofreadDocumentComposer {
             !consumedDraftIndices.add(sourceIndex)) {
           continue;
         }
+        // T6 碎片合并吸收行：无论接受与否都被本项消费，杜绝他项或
+        // 恢复段重复出行。接受=并入 [LyricProofreadReviewItem.proposedLine]
+        // 后消失；拒绝=按草稿序原样放回（前于主行的先出、后于主行的后出）。
+        final absorbedIndices = <int>[
+          for (final absorbedIndex in item.absorbedSourceIndices)
+            if (absorbedIndex >= 0 &&
+                absorbedIndex < before.lines.length &&
+                consumedDraftIndices.add(absorbedIndex))
+              absorbedIndex,
+        ]..sort();
+        if (!shouldAccept) {
+          for (final absorbedIndex in absorbedIndices) {
+            if (absorbedIndex < sourceIndex) {
+              candidates.add((
+                line: before.lines[absorbedIndex],
+                order: order++,
+                proposalIndex: null,
+              ));
+            }
+          }
+        }
         candidates.add((
           line: shouldAccept ? item.proposedLine : before.lines[sourceIndex],
           order: order++,
@@ -60,6 +81,16 @@ class ProofreadDocumentComposer {
           // proposalIndex，避免混淆逐提案的输出索引映射。
           for (final extra in item.extraProposedLines) {
             candidates.add((line: extra, order: order++, proposalIndex: null));
+          }
+        } else {
+          for (final absorbedIndex in absorbedIndices) {
+            if (absorbedIndex > sourceIndex) {
+              candidates.add((
+                line: before.lines[absorbedIndex],
+                order: order++,
+                proposalIndex: null,
+              ));
+            }
           }
         }
       } else if (shouldAccept) {

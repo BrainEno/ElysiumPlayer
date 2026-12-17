@@ -84,6 +84,7 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-12 12:10] Preview one-click proofread changes before saving and salvage high-confidence rows ([entry](log/entries/2026-12-12-1210-preview-one-click-proofread-changes-before-saving.md))
 - [2026-12-11 16:30] Map the online-proofread decision gap and plan the agent hand-off ([entry](log/entries/2026-12-11-1630-map-online-proofread-decision-gap.md))
 - [2026-12-11 14:30] Group the editor control strip spacing and un-dead the row audition button ([entry](log/entries/2026-12-11-1430-editor-strip-spacing-and-row-audition-fix.md))
 - [2026-12-11 13:45] Close the local evidence flows and classify separator provider divergence ([entry](log/entries/2026-12-11-1345-close-the-local-evidence-flows-and-classify-provider-divergence.md))

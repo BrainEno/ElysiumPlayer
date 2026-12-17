@@ -1820,3 +1820,45 @@
 - 状态：已实施；forced-keys 重放的 merged.correctedLines 等重放口径
   随语义退役（改为 outcomes 口径）；MCP 互通与真机复核流待 Windows
   实机验证。
+
+## D-096 碎片行合并提案（T6，D-094 尾项）
+
+- 日期：2026-12-17
+- 背景：D-094 的 T5 拆行提案把「一行吞两句」的错合并行带进校对复核，
+  反向形态「一句被识别停顿切出碎片」却只存在于编辑器手动工具
+  「整理断行」（`LyricStructureAdvisor` 的 mergeFragment 建议），
+  一键校对复核链看不到——碎片行仍要人工逐行处理。D-094 状态行点名
+  「单行只拆一次（不递归、不做碎片合并——合并属独立提案形态，
+  留后续）」，本轮补上这一独立提案形态（T6）。
+- 决定：
+  1. **启发与构造不另立**：碎片判定、间隔闸与排除（空行/样板/注释/
+     「建议补入」行）逐字复用「整理断行」的 `LyricStructureAdvisor`
+     （sung weight ≤ 2 或时长 < 700ms 为碎片候选，静默 ≤ 350ms，
+     合并后行宽不超上限）；合并行构造复用 `LyricLineStructureService.
+     merge`（前行 id 存续、并集时长、较弱置信、词级时序拼接、语言
+     感知连接）。手动工具与校对复核给出的建议永远一致。
+  2. **提案形态（T5 镜像）**：前行携带 `ProofreadLineResult.
+     mergeProposal`（merged 行+absorbedIndex=后行行号），后行的复核项
+     由装配层抑制；复核项新增 `absorbedSourceIndices`——接受=两行并成
+     一行（前行 id 存续，时长取并集），拒绝=两行按草稿序原样放回，
+     同一勾选同生共死。理由 `ProofreadReason.fragmentMerge`、强制
+     琥珀、proposedDocument 逐字不动、绝不自动应用。
+  3. **保守闸**：任一行带 T5 拆行提案即放弃该对（一行只被一种结构
+     提案触碰）；手动编辑行由 advisor 原样跳过；合成器的吸收行消费闸
+     无论勾选与否都消费吸收行（防恢复段/他项重复出行），拒绝时按
+     草稿序放回（前于主行的先出、后于主行的后出）。
+- 影响：domain `lyric_line_merge_analyzer.dart`（新，
+  `LyricLineMergeAnalyzer`/`LyricLineMergeProposal`）、
+  `proofread_result.dart`（ProofreadReason 枚举+mergeProposal）、
+  `asr_first_pipeline.dart`（后置映射+被并行理由并入前项）、
+  `proofread_review_proposal.dart`（absorbedSourceIndices）、
+  `proofread_review_assembler.dart`（抑制+映射）、
+  `proofread_document_composer.dart`（吸收语义）；presentation
+  `lyric_review_strings.dart`；测试 `lyric_line_merge_test.dart`（新，
+  分析器启发/管线携带/装配映射/合成原子语义，复用
+  expectProofreadPipelineInvariants）、`lyric_review_strings_test.dart`
+  （穷举表）。MCP 目录、批次校对屏、编辑器「整理断行」与 pinned 串
+  均未触碰。
+- 状态：已实施；合并方向沿用 advisor 既有「择近并入、落在前行」口径；
+  真机复核流待 Windows 实机验证；不代表准确率提升，碎片判定只是
+  字重/时长启发，一律琥珀人工确认。
