@@ -102,9 +102,9 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
   Future<void> _copy(String label, String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制$label')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('已复制$label')));
   }
 
   @override
@@ -148,7 +148,9 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                             ? Icons.check_circle_rounded
                             : Icons.radio_button_unchecked_rounded,
                         size: 18,
-                        color: running ? AppColors.accent : AppColors.textTertiary,
+                        color: running
+                            ? AppColors.accent
+                            : AppColors.textTertiary,
                       ),
                       const SizedBox(width: AppSpacing.xs),
                       Text(
@@ -164,9 +166,15 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
-                            : Icon(running ? Icons.stop_rounded : Icons.play_arrow_rounded),
+                            : Icon(
+                                running
+                                    ? Icons.stop_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
                         label: Text(running ? '停止' : '启动服务'),
                       ),
                     ],

@@ -309,11 +309,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
   static Widget _menuItem(_ProofreadMenuItem item) => MenuItemButton(
     style: _kRowButtonStyle,
     onPressed: item.onPressed,
-    child: _MenuLabel(
-      icon: item.icon,
-      title: item.title,
-      detail: item.detail,
-    ),
+    child: _MenuLabel(icon: item.icon, title: item.title, detail: item.detail),
   );
 
   /// Available entries per group; groups without any entry are left out.

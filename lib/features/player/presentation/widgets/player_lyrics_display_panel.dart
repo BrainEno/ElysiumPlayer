@@ -205,26 +205,26 @@ class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
             child: Row(
               children: [
                 const Icon(Icons.lyrics_rounded, size: 16),
-            const SizedBox(width: AppSpacing.xs),
-            Text(
-              '${PlayerLyricsDisplayStrings.panelTitle} · '
-              '${PlayerLyricsDisplayStrings.modeName(widget.mode)}',
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            if (current != null) ...[
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                '第 ${current + 1} / ${lines.length} 行',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: AppColors.textTertiary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  '${PlayerLyricsDisplayStrings.panelTitle} · '
+                  '${PlayerLyricsDisplayStrings.modeName(widget.mode)}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
-            ],
-            const Spacer(),
+                if (current != null) ...[
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    '第 ${current + 1} / ${lines.length} 行',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+                const Spacer(),
                 if (widget.mode == PlayerLyricsDisplayMode.follow)
                   Text(
                     '跟随播放',
@@ -336,9 +336,7 @@ class _LyricPanelLine extends StatelessWidget {
                 height: 22,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: isCurrent
-                        ? AppColors.accent
-                        : Colors.transparent,
+                    color: isCurrent ? AppColors.accent : Colors.transparent,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),

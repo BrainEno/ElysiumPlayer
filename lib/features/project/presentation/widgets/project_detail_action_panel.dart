@@ -178,16 +178,18 @@ class ProjectDetailActionPanel extends StatelessWidget {
             const SizedBox(height: AppSpacing.xs),
             OutlinedButton.icon(
               style: outlinedStyle,
-              onPressed:
-                  isImportingStem || generation.running ? null : onRerunQwen,
+              onPressed: isImportingStem || generation.running
+                  ? null
+                  : onRerunQwen,
               icon: const Icon(Icons.bolt_outlined),
               label: const Text('Qwen 单独识别'),
             ),
             const SizedBox(height: AppSpacing.sm),
             OutlinedButton.icon(
               style: outlinedStyle,
-              onPressed:
-                  isImportingStem || generation.running ? null : onRerunWhisper,
+              onPressed: isImportingStem || generation.running
+                  ? null
+                  : onRerunWhisper,
               icon: const Icon(Icons.speed_outlined),
               label: const Text('Whisper 单独识别'),
             ),
