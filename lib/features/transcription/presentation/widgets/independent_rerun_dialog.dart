@@ -3,10 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../lyrics/domain/proofreading/independent_snapshot_comparison.dart';
-import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../../data/services/independent_project_rerun_service.dart';
@@ -111,10 +110,9 @@ class _IndependentRerunDialogState extends State<IndependentRerunDialog> {
   Future<void> _discard(SavedRerunCandidate candidate) async {
     setState(() => _busy = true);
     try {
-      await ProjectRerunCandidateStore(widget.repository).discard(
-        project: _project,
-        candidateId: candidate.id,
-      );
+      await ProjectRerunCandidateStore(
+        widget.repository,
+      ).discard(project: _project, candidateId: candidate.id);
       if (!mounted) return;
       setState(() {
         _saved = _readSaved();
@@ -247,15 +245,13 @@ class _IndependentRerunDialogState extends State<IndependentRerunDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
-      title: Text(
-        switch (_step) {
-          _RerunStep.pick => IndependentRerunStrings.pickTitle,
-          _RerunStep.running =>
-            '${IndependentRerunStrings.engineTitle(_engine!)} · '
-                '${IndependentRerunStrings.phaseName(widget.workflow.phase)}',
-          _RerunStep.review => IndependentRerunStrings.reviewTitle,
-        },
-      ),
+      title: Text(switch (_step) {
+        _RerunStep.pick => IndependentRerunStrings.pickTitle,
+        _RerunStep.running =>
+          '${IndependentRerunStrings.engineTitle(_engine!)} · '
+              '${IndependentRerunStrings.phaseName(widget.workflow.phase)}',
+        _RerunStep.review => IndependentRerunStrings.reviewTitle,
+      }),
       content: SizedBox(
         width: 680,
         height: 480,
@@ -477,10 +473,7 @@ class _ComparisonRow extends StatelessWidget {
     final (label, color) = switch (row.kind) {
       SnapshotComparisonKind.exactText => ('原文相同', AppColors.textTertiary),
       SnapshotComparisonKind.differentText => ('原文不同', AppColors.accent),
-      SnapshotComparisonKind.primaryOnly => (
-        '仅当前歌词有',
-        AppColors.textSecondary,
-      ),
+      SnapshotComparisonKind.primaryOnly => ('仅当前歌词有', AppColors.textSecondary),
       SnapshotComparisonKind.secondaryOnly => ('仅候选有', AppColors.warning),
       SnapshotComparisonKind.ambiguousOverlap => ('关系有歧义', AppColors.warning),
     };
@@ -565,7 +558,11 @@ class _SavedCandidateRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(Icons.history_rounded, size: 16, color: AppColors.textTertiary),
+            Icon(
+              Icons.history_rounded,
+              size: 16,
+              color: AppColors.textTertiary,
+            ),
             const SizedBox(width: AppSpacing.xs),
             Expanded(
               child: Text(

@@ -229,7 +229,10 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
   /// item. Resolution also repairs the queue's `hasLyrics` cache, so the
   /// badge and the toggle button agree with reality. [force] re-resolves
   /// after the user imports lyrics for the same item.
-  Future<void> _refreshLyricsFor(PlaybackItem item, {bool force = false}) async {
+  Future<void> _refreshLyricsFor(
+    PlaybackItem item, {
+    bool force = false,
+  }) async {
     if (!force && _lyricLinesItemId == item.id) return;
     _lyricLinesItemId = item.id;
     List<LyricLine> lines = const [];

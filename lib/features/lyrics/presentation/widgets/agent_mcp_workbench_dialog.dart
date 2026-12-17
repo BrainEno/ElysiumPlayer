@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/spacing_tokens.dart';
+import '../../domain/proofreading/agent_adjudication_tools.dart';
 import '../../domain/proofreading/agent_mcp_service.dart';
 
 /// The tools the agent drives, in the order a proofreading job uses them.
@@ -101,9 +102,9 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
   Future<void> _copy(String label, String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制$label')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('已复制$label')));
   }
 
   @override
@@ -147,7 +148,9 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                             ? Icons.check_circle_rounded
                             : Icons.radio_button_unchecked_rounded,
                         size: 18,
-                        color: running ? AppColors.accent : AppColors.textTertiary,
+                        color: running
+                            ? AppColors.accent
+                            : AppColors.textTertiary,
                       ),
                       const SizedBox(width: AppSpacing.xs),
                       Text(
@@ -163,9 +166,15 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
-                            : Icon(running ? Icons.stop_rounded : Icons.play_arrow_rounded),
+                            : Icon(
+                                running
+                                    ? Icons.stop_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
                         label: Text(running ? '停止' : '启动服务'),
                       ),
                     ],
@@ -175,13 +184,20 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                     _ConnectionRow(
                       label: '连接地址',
                       value: endpoint.endpoint.toString(),
-                      onCopy: () =>
-                          _copy('连接地址', endpoint.endpoint.toString()),
+                      onCopy: () {
+                        final live = widget.service.endpoint;
+                        if (live == null) return;
+                        _copy('连接地址', live.endpoint.toString());
+                      },
                     ),
                     _ConnectionRow(
                       label: '一次性令牌',
                       value: endpoint.token,
-                      onCopy: () => _copy('令牌', endpoint.token),
+                      onCopy: () {
+                        final live = widget.service.endpoint;
+                        if (live == null) return;
+                        _copy('令牌', live.token);
+                      },
                     ),
                   ],
                   if (_error != null) ...[
@@ -224,13 +240,19 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                     child: OutlinedButton.icon(
                       onPressed: endpoint == null
                           ? null
-                          : () => _copy(
-                              '任务说明',
-                              AgentMcpToolCatalogue.brief(
-                                endpoint.endpoint.toString(),
-                                endpoint.token,
-                              ),
-                            ),
+                          : () {
+                              // Re-read the live endpoint inside the callback:
+                              // the copy must reflect what the server shows now.
+                              final live = widget.service.endpoint;
+                              if (live == null) return;
+                              _copy(
+                                '任务说明',
+                                AgentMcpToolCatalogue.brief(
+                                  live.endpoint.toString(),
+                                  live.token,
+                                ),
+                              );
+                            },
                       icon: const Icon(Icons.copy_all_outlined, size: 16),
                       label: const Text('复制任务说明'),
                     ),
