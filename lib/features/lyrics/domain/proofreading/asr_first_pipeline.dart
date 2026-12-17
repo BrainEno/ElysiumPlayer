@@ -3,6 +3,7 @@ import 'asr_consensus_analyzer.dart';
 import 'asr_hallucination_filter.dart';
 import 'asr_repetition_analyzer.dart';
 import 'lyric_line_break_analyzer.dart';
+import 'lyric_line_merge_analyzer.dart';
 import 'lyric_tokenizer.dart';
 import 'proofread_result.dart';
 
@@ -214,6 +215,34 @@ class AsrFirstPipeline {
           tokens: alignedTokens,
           splitProposal: splitProposal,
         ),
+      );
+    }
+
+    // T6 碎片合并提案：与编辑器「整理断行」同一套碎片启发，把
+    // mergeFragment 建议映射为复核提案——前行携带合并提案并强制琥珀，
+    // 被并行（后行）的复核项由装配层抑制（同生共死）。结构性变更
+    // 绝不自动应用，proposedDocument 逐字不动。
+    final mergeProposals = const LyricLineMergeAnalyzer().proposeMerges(
+      draft: draft,
+      protectedIndices: protectedDraftIndices,
+      hasSplitProposal: (index) => results[index].splitProposal != null,
+    );
+    for (final entry in mergeProposals.entries) {
+      final first = results[entry.key];
+      final second = results[entry.value.absorbedIndex];
+      results[entry.key] = ProofreadLineResult(
+        lineId: first.lineId,
+        line: first.line,
+        verdict: ProofreadVerdict.amber,
+        reasons: {
+          ...first.reasons,
+          ...second.reasons,
+          ProofreadReason.fragmentMerge,
+        },
+        risk: first.risk,
+        tokens: first.tokens,
+        splitProposal: first.splitProposal,
+        mergeProposal: entry.value,
       );
     }
 

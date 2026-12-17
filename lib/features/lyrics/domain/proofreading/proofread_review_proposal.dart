@@ -104,6 +104,10 @@ class LyricProofreadReviewItem {
   /// 列表顺序紧随 [proposedLine] 插入，与本项同生共死（同一勾选）。
   final List<LyricLine> extraProposedLines;
 
+  /// 碎片合并提案吸收的相邻行（T6）在草稿中的行号。接受本项时这些行
+  /// 并入 [proposedLine] 后消失；拒绝时按草稿序原样放回；与本项同生共死。
+  final List<int> absorbedSourceIndices;
+
   /// 复核卡片展示用文本：随附行存在时以换行拼出拆行预览。
   String get displayProposedLines => [
     proposedLine.text,
@@ -122,10 +126,12 @@ class LyricProofreadReviewItem {
     this.alignmentTokens = const [],
     this.referenceTimingEvidence,
     List<LyricLine> extraProposedLines = const [],
+    List<int> absorbedSourceIndices = const [],
   }) : referenceReasons = Set.unmodifiable(referenceReasons),
        proofreadReasons = Set.unmodifiable(proofreadReasons),
        alignmentHints = Set.unmodifiable(alignmentHints),
-       extraProposedLines = List.unmodifiable(extraProposedLines);
+       extraProposedLines = List.unmodifiable(extraProposedLines),
+       absorbedSourceIndices = List.unmodifiable(absorbedSourceIndices);
 
   bool get hasChange {
     final original = originalLine;
