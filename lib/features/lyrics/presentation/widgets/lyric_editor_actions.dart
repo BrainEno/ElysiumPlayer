@@ -53,6 +53,7 @@ class LyricProofreadActions {
     this.autoProofreadRunning = false,
     this.onReferenceAlignment,
     this.onSmartProofread,
+    this.onAgentWorkbench,
     this.onUndoReferenceAlignment,
     this.onViewAlignmentComparison,
     this.onRestoreAlignment,
@@ -76,6 +77,7 @@ class LyricProofreadActions {
     required VoidCallback referenceAlignment,
     required VoidCallback smartProofread,
     VoidCallback? autoProofread,
+    VoidCallback? agentWorkbench,
     required VoidCallback undoAlignment,
     required VoidCallback viewComparison,
     required VoidCallback restoreAlignment,
@@ -92,6 +94,7 @@ class LyricProofreadActions {
       onSmartProofread: hasLines && !smartProofreadRunning
           ? smartProofread
           : null,
+      onAgentWorkbench: agentWorkbench,
       onUndoReferenceAlignment: alignment == null ? null : undoAlignment,
       onViewAlignmentComparison: comparable ? viewComparison : null,
       onRestoreAlignment: canRestore ? restoreAlignment : null,
@@ -108,6 +111,10 @@ class LyricProofreadActions {
   final bool autoProofreadRunning;
 
   final VoidCallback? onReferenceAlignment;
+
+  /// 本地代理校对工作台 (MCP): opens the workbench where the user supervises
+  /// the agent's proofreading (round 68).
+  final VoidCallback? onAgentWorkbench;
   final VoidCallback? onSmartProofread;
   final VoidCallback? onUndoReferenceAlignment;
   final VoidCallback? onViewAlignmentComparison;

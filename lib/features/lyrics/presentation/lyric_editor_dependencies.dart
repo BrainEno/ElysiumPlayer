@@ -3,6 +3,7 @@ import '../../player/domain/services/playback_session_service.dart';
 import '../../project/domain/repositories/project_repository.dart';
 import '../domain/online/online_lyric_candidate.dart';
 import '../domain/online/song_tags.dart';
+import '../domain/proofreading/agent_mcp_service.dart';
 import '../domain/proofreading/forced_alignment_proofread_service.dart';
 import '../domain/proofreading/reference_alignment_audio_guard.dart';
 import '../domain/proofreading/project_proofread_evidence.dart';
@@ -55,6 +56,10 @@ class LyricEditorDependencies {
   /// project is named after a recording (D-055); null skips the tags.
   final SongTagReader? songTagReader;
 
+  /// The 本地代理校对 (MCP) service for the workbench entry in the proofread
+  /// menu (round 68); null hides the entry.
+  final AgentMcpService? agentMcp;
+
   const LyricEditorDependencies({
     required this.projectRepository,
     required this.playbackSession,
@@ -68,5 +73,6 @@ class LyricEditorDependencies {
     this.spanRecognizer,
     this.onlineLyricSearch,
     this.songTagReader,
+    this.agentMcp,
   });
 }

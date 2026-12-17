@@ -240,9 +240,11 @@ class LyricReviewRow extends StatelessWidget {
             : null,
       ),
       child: Row(
-        crossAxisAlignment: expanded
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center,
+        // The number / now-playing icon / audition button stay on the vertical
+        // centre line of the row. An expanded (tall) row used to pin the whole
+        // leading column to the top, so the playing icon floated above the
+        // text (round 68, 图2): every piece centres now.
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           SizedBox(
             width: spec.isCompact ? 28 : 34,

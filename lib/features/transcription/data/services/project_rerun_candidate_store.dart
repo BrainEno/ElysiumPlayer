@@ -228,6 +228,43 @@ class ProjectRerunCandidateStore {
     }
     return record;
   }
+
+  /// Removes one saved candidate (round 68): the store caps at five, so a
+  /// reviewable candidate must be discardable or later reruns get stuck at
+  /// the limit. Revision-guarded like every other write.
+  Future<void> discard({
+    required ProjectManifest project,
+    required String candidateId,
+  }) async {
+    final raw = project.metadata[metadataKey];
+    if (raw is! Map || raw['schemaVersion'] != schemaVersion) {
+      throw const FormatException(
+        'Invalid or unsupported rerun candidate store',
+      );
+    }
+    final items = List<dynamic>.of(raw['items'] as List);
+    final kept = [
+      for (final item in items)
+        if (item is Map && item['id'] != candidateId) item,
+    ];
+    if (kept.length == items.length) {
+      throw const TranscriptionException.input('候选版本不存在，未删除');
+    }
+    final container = <String, dynamic>{
+      'schemaVersion': schemaVersion,
+      'items': kept,
+    };
+    final metadata = Map<String, dynamic>.from(project.metadata)
+      ..[metadataKey] = container;
+    try {
+      await _projects.updateProjectIfUnchanged(
+        project.copyWith(metadata: metadata),
+        expectedRevision: project.revision,
+      );
+    } on ProjectUpdateConflictException {
+      throw const TranscriptionException.input('删除期间工程已变化，候选未删除');
+    }
+  }
 }
 
 bool _sameJson(Object? a, Object? b) {

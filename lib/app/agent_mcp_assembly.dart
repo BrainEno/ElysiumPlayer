@@ -11,9 +11,16 @@ import '../features/lyrics/domain/services/reference_lyric_text_parser.dart';
 import 'app_services.dart';
 import 'lyric_editor_assembly.dart';
 
-/// Builds the MCP adjudication service for the settings card.
+/// Builds the MCP adjudication service for the settings card and the
+/// editor's 本地代理校对工作台.
+///
+/// Both surfaces must share one service instance — and therefore one server
+/// and one journal — so the workbench shows what the settings card started
+/// (round 68). The first call builds it; later calls return the same one.
+AgentMcpService? _shared;
+
 AgentMcpService buildAgentMcpService(AppServices services) {
-  return AgentMcpService(
+  return _shared ??= AgentMcpService(
     repository: services.projectRepository,
     search: buildOnlineLyricSearch(),
     matcher: OnlineLyricMatcher(

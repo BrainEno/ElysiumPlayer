@@ -20,6 +20,8 @@
 
 ## Recent work areas
 
+- **Player UI sharpening and agent proofreading (2026-12-17):** seven screenshot-driven fixes land in one round — one-typeface leak fixes, centred transport controls, a lyric display button (默认显示 ⇄ 滚动歌词), a centred now-playing row icon, an aligned and pruned proofread menu, 重跑识别 engine buttons with a reviewable candidate flow, and the MCP workbench that shows what the local agent does (D-097). See the [2026-12-17 17:30 entry](log/entries/2026-12-17-1730-sharpen-player-ui-and-hand-proofread-to-agent.md).
+
 - **One-click proofread P0 (2026-12-12):** every pass now previews its per-row word-level diffs before saving with one confirmation, the noMatch fallback can salvage high-confidence rows without inserting anything, and pass errors surface instead of dying silently (D-088). See the [2026-12-12 12:10 entry](log/entries/2026-12-12-1210-preview-one-click-proofread-changes-before-saving.md).
 
 - **Online-proofread decision gap (2026-12-11):** the 一键校对 domain pipeline (search → matcher → safe-batch apply, local timeline kept) is complete; the plan closes a silent-exception hole in `_runProofreadPass`, adds pre-apply word-diff previews and batch grey-zone decisions (P1), and proposes an in-app MCP server so the user's local agent makes the semantic calls over the same propose/apply primitives (P2). See the [judgment plan](lyric_proofread_judgment_plan.md) and the [2026-12-11 16:30 entry](log/entries/2026-12-11-1630-map-online-proofread-decision-gap.md).

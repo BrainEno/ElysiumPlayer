@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/layout/app_responsive.dart';
 import '../../../../core/navigation/routes.dart';
 import '../transcription_import_dependencies.dart';
+import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_button_spinner.dart';
@@ -490,10 +491,15 @@ class _ReadinessRow extends StatelessWidget {
               value,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontFamily: monospace ? 'monospace' : null,
-                color: AppColors.textPrimary,
-              ),
+              style: monospace
+                  ? AppTypography.applyMonospace(
+                      Theme.of(context).textTheme.bodySmall!.copyWith(
+                        color: AppColors.textPrimary,
+                      ),
+                    )
+                  : Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: AppColors.textPrimary,
+                    ),
             ),
           ),
         ],

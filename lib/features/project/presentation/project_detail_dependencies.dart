@@ -7,6 +7,7 @@ import '../domain/repositories/project_repository.dart';
 import '../domain/services/project_deletion_service.dart';
 import '../domain/services/project_accompaniment_importer.dart';
 import '../domain/services/project_vocal_importer.dart';
+import '../../transcription/data/services/independent_project_rerun_workflow.dart';
 import '../../transcription/domain/services/asr_runtime_manager.dart';
 import '../../transcription/domain/services/project_transcription_workflow.dart';
 import '../../transcription/domain/services/transcription_settings_store.dart';
@@ -40,6 +41,10 @@ class ProjectDetailDependencies {
   /// export action.
   final ProjectLyricExporter? exportLyrics;
 
+  /// 重跑识别: runs one chosen engine and leaves a reviewable candidate
+  /// (round 68); null hides the engine buttons.
+  final IndependentProjectRerunWorkflow? independentRerun;
+
   TranscriptionSettingsStore get transcriptionSettingsStore =>
       asrRuntimeSetupDependencies.transcriptionSettingsStore;
   AsrRuntimeManager get asrRuntimeManager =>
@@ -55,5 +60,6 @@ class ProjectDetailDependencies {
     this.deletionService,
     this.reviewCounter,
     this.exportLyrics,
+    this.independentRerun,
   });
 }

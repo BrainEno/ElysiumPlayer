@@ -30,6 +30,7 @@ import '../controllers/lyric_editor_save_flow.dart';
 import '../controllers/lyric_export_coordinator.dart';
 import '../lyric_editor_dependencies.dart';
 import '../lyric_review_strings.dart';
+import '../widgets/agent_mcp_workbench_dialog.dart';
 import '../widgets/lyric_editor_actions.dart';
 import '../widgets/lyric_editor_atoms.dart';
 import '../widgets/lyric_editor_content.dart';
@@ -711,6 +712,12 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                               _openReferenceAlignment(project),
                           smartProofread: () => _openSmartProofread(project),
                           autoProofread: () => _runAutoProofread(project),
+                          agentWorkbench: widget.dependencies.agentMcp == null
+                              ? null
+                              : () => AgentMcpWorkbenchDialog.show(
+                                  context,
+                                  service: widget.dependencies.agentMcp!,
+                                ),
                           undoAlignment: _undoAlignmentApply,
                           viewComparison: () =>
                               _showAlignmentComparison(project),

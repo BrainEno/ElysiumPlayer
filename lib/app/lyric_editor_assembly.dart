@@ -13,6 +13,7 @@ import '../features/transcription/data/services/project_span_recognition_service
 import '../features/transcription/data/services/reference_alignment_audio_guard.dart';
 import '../features/transcription/domain/services/asr_resource_coordinator.dart';
 import '../features/transcription/domain/services/asr_runtime_manager.dart';
+import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
 
 /// Builds what the lyric editor needs, including the forced-alignment runner.
@@ -56,6 +57,7 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     ),
     onlineLyricSearch: buildOnlineLyricSearch(),
     songTagReader: readAudioFileSongTags,
+    agentMcp: buildAgentMcpService(services),
   );
 }
 

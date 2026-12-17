@@ -12,6 +12,7 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_artwork.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../../project/domain/models/audio_asset.dart';
+import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/models/play_history.dart';
 import '../../domain/models/playback_state.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
@@ -23,6 +24,7 @@ import '../widgets/local_media_metadata_dialog.dart';
 import '../widgets/local_song_lyrics_import_action.dart';
 import '../widgets/playback_facts.dart';
 import '../widgets/playback_queue_panel.dart';
+import '../widgets/player_lyrics_display_panel.dart';
 import '../widgets/seekable_progress_bar.dart';
 import '../widgets/session_transport_bar.dart';
 
@@ -57,6 +59,13 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
   bool _isLoading = false;
   String? _error;
 
+  /// The main screen's lyric display (round 68): one button cycles
+  /// hidden → 默认显示 → 滚动歌词, and the panel below the player shows the
+  /// paired lyric project's lines.
+  PlayerLyricsDisplayMode _lyricsMode = PlayerLyricsDisplayMode.hidden;
+  List<LyricLine> _lyricLines = const [];
+  String? _lyricLinesItemId;
+
   @override
   void initState() {
     super.initState();
@@ -70,6 +79,9 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
       _selectedFile = File(current.audioAsset.originalPath);
     }
     _sessionSubscription = _session.stateStream.listen(_syncSessionState);
+    if (current != null && current.projectId == null) {
+      unawaited(_refreshLyricsFor(current));
+    }
 
     if (widget.initialHistory != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -209,6 +221,49 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
     setState(() {
       _selectedFile = File(current.audioAsset.originalPath);
       _error = null;
+    });
+    unawaited(_refreshLyricsFor(current));
+  }
+
+  /// Loads the paired lyric project's lines for the playing song, once per
+  /// item. Resolution also repairs the queue's `hasLyrics` cache, so the
+  /// badge and the toggle button agree with reality. [force] re-resolves
+  /// after the user imports lyrics for the same item.
+  Future<void> _refreshLyricsFor(PlaybackItem item, {bool force = false}) async {
+    if (!force && _lyricLinesItemId == item.id) return;
+    _lyricLinesItemId = item.id;
+    List<LyricLine> lines = const [];
+    try {
+      final resolver = widget.dependencies.lyricsImport.lyricsResolver;
+      final resolution = await resolver.resolveAndSync(item);
+      final projectId = resolution.projectId;
+      if (projectId != null) {
+        final project = await resolver.projectRepository.getProjectById(
+          projectId,
+        );
+        lines = project?.lyricDocument?.lines ?? const [];
+      }
+    } catch (error, stackTrace) {
+      appLog.warning(
+        'player',
+        'Lyric display resolution failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      lines = const [];
+    }
+    if (!mounted || _lyricLinesItemId != item.id) return;
+    setState(() => _lyricLines = lines);
+  }
+
+  /// The one icon button (图1): 关闭 → 默认显示 → 滚动歌词 → 关闭.
+  void _cycleLyricsMode() {
+    setState(() {
+      _lyricsMode = switch (_lyricsMode) {
+        PlayerLyricsDisplayMode.hidden => PlayerLyricsDisplayMode.display,
+        PlayerLyricsDisplayMode.display => PlayerLyricsDisplayMode.follow,
+        PlayerLyricsDisplayMode.follow => PlayerLyricsDisplayMode.hidden,
+      };
     });
   }
 
@@ -351,6 +406,9 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
                 error: _error,
                 onSkipBack: () => _seekRelative(const Duration(seconds: -10)),
                 onSkipForward: () => _seekRelative(const Duration(seconds: 10)),
+                lyricsMode: _lyricsMode,
+                lyricLines: _lyricLines,
+                onCycleLyricsMode: _cycleLyricsMode,
                 onEditMetadata: () => showLocalMediaMetadataDialog(
                   context,
                   localItem,
@@ -362,11 +420,16 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
                       .lyricsResolver
                       .projectRepository,
                 ),
-                onLyrics: () => importLyricsForLocalPlaybackItem(
-                  context,
-                  localItem,
-                  widget.dependencies.lyricsImport,
-                ),
+                onLyrics: () async {
+                  await importLyricsForLocalPlaybackItem(
+                    context,
+                    localItem,
+                    widget.dependencies.lyricsImport,
+                  );
+                  // The import may have paired lyrics; the panel and the
+                  // toggle button should reflect them at once (round 68).
+                  await _refreshLyricsFor(localItem, force: true);
+                },
               ),
       ),
     );
@@ -464,6 +527,9 @@ class _PlayerWorkspace extends StatelessWidget {
   final VoidCallback onSkipForward;
   final VoidCallback onEditMetadata;
   final VoidCallback onLyrics;
+  final PlayerLyricsDisplayMode lyricsMode;
+  final List<LyricLine> lyricLines;
+  final VoidCallback onCycleLyricsMode;
 
   const _PlayerWorkspace({
     required this.audio,
@@ -477,6 +543,9 @@ class _PlayerWorkspace extends StatelessWidget {
     required this.onSkipForward,
     required this.onEditMetadata,
     required this.onLyrics,
+    required this.lyricsMode,
+    required this.lyricLines,
+    required this.onCycleLyricsMode,
   });
 
   @override
@@ -502,7 +571,20 @@ class _PlayerWorkspace extends StatelessWidget {
               onSkipForward: onSkipForward,
               onEditMetadata: onEditMetadata,
               onLyrics: onLyrics,
+              lyricsMode: lyricsMode,
+              hasLyrics: item.hasLyrics || lyricLines.isNotEmpty,
+              onCycleLyricsMode: onCycleLyricsMode,
             );
+            // The lyric display (round 68, 图1): 默认显示 or 滚动歌词 under
+            // the player card, in step with the playback position.
+            final lyricsPanel = PlayerLyricsDisplayPanel(
+              lines: lyricLines,
+              mode: lyricsMode,
+              position: state.position,
+              onSeek: session.seek,
+              height: layout.isShort ? 200 : 280,
+            );
+            final showLyrics = lyricsMode != PlayerLyricsDisplayMode.hidden;
             final queueHeight = layout.isShort
                 ? 220.0
                 : layout.isCompact
@@ -515,12 +597,20 @@ class _PlayerWorkspace extends StatelessWidget {
                   .toDouble();
               return Padding(
                 padding: EdgeInsets.all(layout.pageGutter),
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topCenter,
-                    child: SizedBox(width: playerWidth, child: player),
-                  ),
+                child: Column(
+                  children: [
+                    Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(width: playerWidth, child: player),
+                      ),
+                    ),
+                    if (showLyrics) ...[
+                      SizedBox(height: layout.sectionGap),
+                      lyricsPanel,
+                    ],
+                  ],
                 ),
               );
             }
@@ -537,6 +627,10 @@ class _PlayerWorkspace extends StatelessWidget {
                     child: Column(
                       children: [
                         player,
+                        if (showLyrics) ...[
+                          SizedBox(height: layout.sectionGap),
+                          lyricsPanel,
+                        ],
                         SizedBox(height: layout.sectionGap),
                         PlaybackQueuePanel(
                           session: session,
@@ -567,7 +661,19 @@ class _PlayerWorkspace extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: SingleChildScrollView(child: player)),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            children: [
+                              player,
+                              if (showLyrics) ...[
+                                SizedBox(height: layout.sectionGap),
+                                lyricsPanel,
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
                       SizedBox(width: layout.sectionGap),
                       SizedBox(
                         width: layout.sidePanelWidth,
@@ -603,6 +709,9 @@ class _PlayerCard extends StatelessWidget {
   final VoidCallback onSkipForward;
   final VoidCallback onEditMetadata;
   final VoidCallback onLyrics;
+  final PlayerLyricsDisplayMode lyricsMode;
+  final bool hasLyrics;
+  final VoidCallback onCycleLyricsMode;
 
   const _PlayerCard({
     required this.layout,
@@ -617,6 +726,9 @@ class _PlayerCard extends StatelessWidget {
     required this.onSkipForward,
     required this.onEditMetadata,
     required this.onLyrics,
+    required this.lyricsMode,
+    required this.hasLyrics,
+    required this.onCycleLyricsMode,
   });
 
   @override
@@ -656,6 +768,9 @@ class _PlayerCard extends StatelessWidget {
       onSkipForward: onSkipForward,
       onEditMetadata: onEditMetadata,
       onLyrics: onLyrics,
+      lyricsMode: lyricsMode,
+      hasLyrics: hasLyrics,
+      onCycleLyricsMode: onCycleLyricsMode,
     );
 
     return Center(
@@ -703,6 +818,9 @@ class _PlayerDetails extends StatelessWidget {
   final VoidCallback onSkipForward;
   final VoidCallback onEditMetadata;
   final VoidCallback onLyrics;
+  final PlayerLyricsDisplayMode lyricsMode;
+  final bool hasLyrics;
+  final VoidCallback onCycleLyricsMode;
 
   const _PlayerDetails({
     required this.layout,
@@ -716,6 +834,9 @@ class _PlayerDetails extends StatelessWidget {
     required this.onSkipForward,
     required this.onEditMetadata,
     required this.onLyrics,
+    required this.lyricsMode,
+    required this.hasLyrics,
+    required this.onCycleLyricsMode,
   });
 
   @override
@@ -760,7 +881,18 @@ class _PlayerDetails extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
-        PlaybackFactBadges(item: item),
+        // The fact badges on the left; on the right, the one icon button that
+        // turns the lyric display on and switches 默认显示 ⇄ 滚动歌词 (图1).
+        Row(
+          children: [
+            Expanded(child: PlaybackFactBadges(item: item)),
+            PlayerLyricsModeButton(
+              mode: lyricsMode,
+              hasLyrics: hasLyrics,
+              onCycle: onCycleLyricsMode,
+            ),
+          ],
+        ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           fileName,
@@ -790,13 +922,18 @@ class _PlayerDetails extends StatelessWidget {
           thumbColor: AppColors.textPrimary,
         ),
         const SizedBox(height: AppSpacing.md),
-        SessionTransportBar(
-          layout: layout,
-          wrap: true,
-          session: session,
-          playback: state,
-          onSeekBack: onSkipBack,
-          onSeekForward: onSkipForward,
+        // The transport shrinks to its buttons (Wrap/Row min width), so a bare
+        // bar in this left-aligned Column hugs the left edge. Center gives the
+        // five-button group the middle of the card (round 68, 图1).
+        Center(
+          child: SessionTransportBar(
+            layout: layout,
+            wrap: true,
+            session: session,
+            playback: state,
+            onSeekBack: onSkipBack,
+            onSeekForward: onSkipForward,
+          ),
         ),
         const SizedBox(height: AppSpacing.md),
         Row(
