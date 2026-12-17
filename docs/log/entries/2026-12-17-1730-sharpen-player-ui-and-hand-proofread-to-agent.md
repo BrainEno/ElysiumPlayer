@@ -86,7 +86,24 @@
   `lyric_proofread_menu_button_test.dart` (pruned order), architecture
   `feature_dependency_baseline.dart` (two presentation edges).
 - Validation:
-  - 自动化测试证明: CI 台账见 PR（首跑后回填）。
+  - 自动化测试证明: CI 台账（首轮即回填）：
+    1. `50031146859` Flutter Quality Gate ❌ dart format 欠账 7 档
+       （independent_rerun_dialog / project_detail_action_panel /
+       player_lyrics_display_panel / quick_play_screen /
+       lyric_proofread_menu_button / agent_mcp_workbench_dialog /
+       app_typography）；`50031146871` KTV history ❌ analyze 硬错误
+       （`AgentActivityRecord` 未引库、`AppColors` 引错 theme 库）。
+    2. `50117661538` Flutter Quality Gate ❌ 7 个测试：presentation→data
+       分层 ratchet、圆角字面量卫生线各 1，菜单旧断言 5（进阶工具已按
+       需求收进「更多工具」）。
+    3. `50122129770` Flutter Quality Gate ✅（format+analyze+全量测试+
+       work_log check）；`50122129735` KTV history ✅；
+       `50122129817` Transcription queue protective pause ✅。
+      格式欠账按仓约走 temp 捕流字节级回灌（`arena/temp-68f` 自建格式
+      流，resolve 后 dart format，与 CI 同风味），未动其他 254 档旧格式
+      债；分层修复把重跑评审收进域契约 `IndependentRerunReview` +
+      纯模型 `independent_rerun_models.dart`，presentation 只见 domain
+      （#232 ratchet 只紧不松，未加基线）。
   - 代码审查推断: the lyric panel only reads a paired project and never
     writes; tapping seeks through the session service like every other
     surface (D-052 keeps playback local). The rerun candidate is stored
@@ -96,7 +113,10 @@
     calls, never user text; applies already carry backup and provenance
     keys from the adjudication tools. The menu prune hides entries but
     destroys no flow: the 更多工具 submenu keeps the expert tools
-    reachable.
+    reachable. The rerun review reaches the data layer only through the
+    domain contract `IndependentRerunReview`, so the #232 layering
+    ratchet stays at zero violations and the candidate store keeps its
+    fail-closed metadata handling behind that one seam.
 - Notes: the menu's alignment fix is one fixed grid; screenshots were
   taken on a build predating the one-typeface baseline, so (1)'s leak
   fixes are the remainder, not the whole cure. 重跑识别 candidates are
