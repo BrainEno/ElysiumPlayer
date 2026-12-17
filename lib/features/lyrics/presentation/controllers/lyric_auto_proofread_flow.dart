@@ -187,10 +187,6 @@ class LyricAutoProofreadFlow {
     LyricDocument document,
     int revision,
   ) async {
-    // The rows the user marked as edited, snapshotted before the apply
-    // below shifts line indices (the batch follow-up replays the pass on
-    // the same draft and needs the same protection).
-    final protectedIndices = host.proofreadManuallyEditedLineIndices;
     final result = outcome.result;
     if (!result.hasChanges) {
       messenger.showSnackBar(
@@ -250,18 +246,22 @@ class LyricAutoProofreadFlow {
           !host.proofreadIsCurrent(appliedRevision)) {
         return;
       }
-      final merged = service.applySuggestions(
-        draft: document,
-        query: outcome.query,
-        best: reference,
-        acceptedSuggestionKeys: accepted,
-        protectedIndices: protectedIndices,
+      // 批次屏收编（D-095）：接受的建议编译进共用 propose/apply 词汇，
+      // 与 MCP 代理同一套落盘原语（一备份快照+来源记录，手动行永不改，
+      // 补行带对齐映射时长，时间轴冲突的补行整批让位）。
+      final sourceName = reference.candidate.source.name;
+      final evidence = '$sourceName:${reference.candidate.title}';
+      final merged = service.applySuggestionBatch(
+        draft: result.document,
+        backupBase: document,
+        batch: suggestions,
+        acceptedKeys: accepted,
+        manualLineIds: result.manualLineIds,
         appliedAt: clock(),
+        evidence: evidence,
       );
-      final mergedSuggestions = merged.suggestions?.suggestions ?? const [];
-      final open = {for (final row in mergedSuggestions) row.key};
-      final appliedCount = accepted.difference(open).length;
-      final droppedCount = accepted.length - appliedCount;
+      final appliedCount = merged.appliedCount;
+      final droppedCount = merged.droppedCount;
       final message = droppedCount == 0
           ? '灰区建议已应用（$appliedCount 条）。'
           : '灰区建议已应用（$appliedCount 条）；$droppedCount 条补行与时间轴冲突。';
