@@ -335,6 +335,9 @@ void main() {
     );
     await tester.tap(find.text(LyricProofreadMenuButton.label));
     await tester.pumpAndSettle();
+    // 仅识别这一段 lives in the 更多工具 submenu after the round 68 prune.
+    await tester.tap(find.text(LyricProofreadGroup.more.label));
+    await tester.pumpAndSettle();
     expect(find.text(LyricSpanRecognitionStrings.actionDetail), findsOneWidget);
     await tester.tap(find.text(LyricSpanRecognitionStrings.actionTitle));
     await tester.pumpAndSettle();

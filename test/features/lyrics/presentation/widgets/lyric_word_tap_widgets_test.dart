@@ -212,6 +212,11 @@ void main() {
     );
     await tester.tap(find.text(LyricProofreadMenuButton.label));
     await tester.pumpAndSettle();
+    // 逐字打谱 lives in the 更多工具 submenu after the round 68 prune.
+    if (find.text(LyricWordTapStrings.actionTitle).evaluate().isEmpty) {
+      await tester.tap(find.text(LyricProofreadGroup.more.label));
+      await tester.pumpAndSettle();
+    }
     await tester.ensureVisible(find.text(LyricWordTapStrings.actionTitle));
     await tester.pumpAndSettle();
     await tester.tap(find.text(LyricWordTapStrings.actionTitle));

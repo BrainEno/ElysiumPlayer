@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../../../../core/navigation/routes.dart';
 import '../project_detail_dependencies.dart';
 import '../../../../core/theme/color_tokens.dart';
-import '../../../transcription/data/services/project_rerun_candidate_store.dart';
 import '../../../transcription/domain/models/spoken_language.dart';
 import '../../../transcription/domain/models/transcription_models.dart';
 import '../../../transcription/domain/models/transcription_run_progress.dart';
@@ -611,10 +610,10 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   int _rerunCandidatesOf(ProjectManifest project) {
     if (identical(project, _rerunCountSource)) return _rerunCount;
     _rerunCountSource = project;
+    final review = widget.dependencies.independentRerun;
+    if (review == null) return _rerunCount = 0;
     try {
-      return _rerunCount = ProjectRerunCandidateStore(
-        widget.dependencies.projectRepository,
-      ).read(project).length;
+      return _rerunCount = review.readSavedRerunCandidates(project).length;
     } on Object {
       return _rerunCount = 0;
     }

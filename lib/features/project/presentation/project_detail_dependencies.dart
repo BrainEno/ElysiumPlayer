@@ -7,8 +7,8 @@ import '../domain/repositories/project_repository.dart';
 import '../domain/services/project_deletion_service.dart';
 import '../domain/services/project_accompaniment_importer.dart';
 import '../domain/services/project_vocal_importer.dart';
-import '../../transcription/data/services/independent_project_rerun_workflow.dart';
 import '../../transcription/domain/services/asr_runtime_manager.dart';
+import '../../transcription/domain/services/independent_rerun_review.dart';
 import '../../transcription/domain/services/project_transcription_workflow.dart';
 import '../../transcription/domain/services/transcription_settings_store.dart';
 import '../../transcription/presentation/transcription_screen_dependencies.dart';
@@ -43,7 +43,7 @@ class ProjectDetailDependencies {
 
   /// 重跑识别: runs one chosen engine and leaves a reviewable candidate
   /// (round 68); null hides the engine buttons.
-  final IndependentProjectRerunWorkflow? independentRerun;
+  final IndependentRerunReview? independentRerun;
 
   TranscriptionSettingsStore get transcriptionSettingsStore =>
       asrRuntimeSetupDependencies.transcriptionSettingsStore;

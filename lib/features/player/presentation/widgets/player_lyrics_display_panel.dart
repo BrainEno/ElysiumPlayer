@@ -337,7 +337,9 @@ class _LyricPanelLine extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: isCurrent ? AppColors.accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(2),
+                    // Clamped to half the 4 px width, so radiusSmall renders
+                    // the same capsule as radius 2 without a raw literal.
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
                   ),
                 ),
               ),

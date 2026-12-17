@@ -1,7 +1,10 @@
+import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
+import '../../domain/models/independent_rerun_models.dart';
 import '../../domain/models/transcription_models.dart';
 import '../../domain/services/asr_resource_coordinator.dart';
 import '../../domain/services/asr_runtime_manager.dart';
+import '../../domain/services/independent_rerun_review.dart';
 import '../../domain/services/transcription_profile_resolver.dart';
 import '../../domain/services/transcription_service.dart';
 import '../../domain/services/transcription_settings_store.dart';
@@ -10,7 +13,7 @@ import 'project_rerun_candidate_store.dart';
 import 'qwen3_asr_native_transcription_service.dart';
 import 'whisper_cpp_transcription_service.dart';
 
-enum IndependentRerunPhase { idle, preparing, recognizing, saving }
+export '../../domain/models/independent_rerun_models.dart';
 
 /// Selects exactly one real engine and saves its result as a separate pair.
 ///
@@ -18,7 +21,7 @@ enum IndependentRerunPhase { idle, preparing, recognizing, saving }
 /// transcription, alignment and runtime installation must also use that same
 /// coordinator before this workflow can safely be wired into the app. An idle
 /// native server may still retain resources even when no lease is held.
-class IndependentProjectRerunWorkflow {
+class IndependentProjectRerunWorkflow implements IndependentRerunReview {
   final ProjectRepository _projects;
   final TranscriptionSettingsStore _settings;
   final TranscriptionProfileResolver _profiles;
@@ -50,9 +53,27 @@ class IndependentProjectRerunWorkflow {
        ),
        _store = ProjectRerunCandidateStore(projects);
 
+  @override
   IndependentRerunPhase get phase => _phase;
   bool get isRunning => _phase != IndependentRerunPhase.idle;
 
+  /// Review surface (domain contract `IndependentRerunReview`): the saved
+  /// candidates live in the bounded metadata store behind this workflow, so
+  /// presentation reads and discards through here, never the store itself.
+  @override
+  List<SavedRerunCandidate> readSavedRerunCandidates(ProjectManifest project) {
+    return _store.read(project);
+  }
+
+  @override
+  Future<void> discardRerunCandidate({
+    required ProjectManifest project,
+    required String candidateId,
+  }) {
+    return _store.discard(project: project, candidateId: candidateId);
+  }
+
+  @override
   Future<SavedRerunCandidate> run({
     required String projectId,
     required IndependentRerunEngine engine,
@@ -144,6 +165,7 @@ class IndependentProjectRerunWorkflow {
   /// Returns false if idle or persistence has started and cannot be aborted.
   /// Preflight operations finish cooperatively; shared runtime setup is never
   /// cancelled by this workflow. Inference cancellation targets only its runner.
+  @override
   Future<bool> cancel() async {
     if (_phase == IndependentRerunPhase.idle ||
         _phase == IndependentRerunPhase.saving)

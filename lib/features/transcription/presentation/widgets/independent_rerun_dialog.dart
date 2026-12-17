@@ -8,9 +8,8 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../lyrics/domain/proofreading/independent_snapshot_comparison.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
-import '../../data/services/independent_project_rerun_service.dart';
-import '../../data/services/independent_project_rerun_workflow.dart';
-import '../../data/services/project_rerun_candidate_store.dart';
+import '../../domain/models/independent_rerun_models.dart';
+import '../../domain/services/independent_rerun_review.dart';
 import '../../domain/models/transcription_models.dart';
 
 /// Engine copy for the pick step.
@@ -53,14 +52,14 @@ class IndependentRerunDialog extends StatefulWidget {
   });
 
   final ProjectRepository repository;
-  final IndependentProjectRerunWorkflow workflow;
+  final IndependentRerunReview workflow;
   final ProjectManifest project;
 
   /// Opens the dialog. Returns true when a candidate was adopted.
   static Future<bool> show(
     BuildContext context, {
     required ProjectRepository repository,
-    required IndependentProjectRerunWorkflow workflow,
+    required IndependentRerunReview workflow,
     required ProjectManifest project,
   }) async {
     final adopted = await showDialog<bool>(
@@ -101,7 +100,7 @@ class _IndependentRerunDialogState extends State<IndependentRerunDialog> {
   /// corrupt metadata; show none rather than blocking the dialog.
   List<SavedRerunCandidate> _readSaved() {
     try {
-      return ProjectRerunCandidateStore(widget.repository).read(_project);
+      return widget.workflow.readSavedRerunCandidates(_project);
     } on Object {
       return const [];
     }
@@ -110,9 +109,10 @@ class _IndependentRerunDialogState extends State<IndependentRerunDialog> {
   Future<void> _discard(SavedRerunCandidate candidate) async {
     setState(() => _busy = true);
     try {
-      await ProjectRerunCandidateStore(
-        widget.repository,
-      ).discard(project: _project, candidateId: candidate.id);
+      await widget.workflow.discardRerunCandidate(
+        project: _project,
+        candidateId: candidate.id,
+      );
       if (!mounted) return;
       setState(() {
         _saved = _readSaved();
