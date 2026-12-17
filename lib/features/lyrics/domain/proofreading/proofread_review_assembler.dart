@@ -143,44 +143,42 @@ class ProofreadReviewAssembler {
         for (var index = 0; index < result.lines.length; index++)
           if (!absorbedIndices.contains(index))
             () {
-            final row = result.lines[index];
-            final split = row.splitProposal;
-            final merge = row.mergeProposal;
-            return LyricProofreadReviewItem(
-              proposalIndex: index,
-              sourceIndex: index,
-              // T5 拆行提案：前半行随 [LyricProofreadReviewItem] 复核，
-              // 后半行作为随附行同生共死（同一勾选原子应用）。
-              // T6 碎片合并提案：前行携带合并行，被并行的复核项在下方
-              // 抑制，与本项同生共死（同一勾选原子应用/回退）。
-              proposedLine: merge?.merged ?? split?.first ?? row.line,
-              extraProposedLines: [if (split != null) split.second],
-              absorbedSourceIndices: [
-                if (merge != null) merge.absorbedIndex,
-              ],
-              originalLine: index < draft.lines.length
-                  ? draft.lines[index]
-                  : null,
-              verdict: split != null || merge != null
-                  ? LyricProofreadReviewVerdict.amber
-                  : switch (row.verdict) {
-                      ProofreadVerdict.locked =>
-                        LyricProofreadReviewVerdict.locked,
-                      ProofreadVerdict.green =>
-                        LyricProofreadReviewVerdict.green,
-                      ProofreadVerdict.amber =>
-                        LyricProofreadReviewVerdict.amber,
-                    },
-              proofreadReasons: row.reasons,
-              alignmentHints: {
-                if (usedForcedAlignment)
-                  row.tokens.isEmpty
-                      ? LyricProofreadAlignmentHint.wordTimingMissing
-                      : LyricProofreadAlignmentHint.wordTimingAvailable,
-              },
-              alignmentTokens: row.tokens,
-            );
-          }(),
+              final row = result.lines[index];
+              final split = row.splitProposal;
+              final merge = row.mergeProposal;
+              return LyricProofreadReviewItem(
+                proposalIndex: index,
+                sourceIndex: index,
+                // T5 拆行提案：前半行随 [LyricProofreadReviewItem] 复核，
+                // 后半行作为随附行同生共死（同一勾选原子应用）。
+                // T6 碎片合并提案：前行携带合并行，被并行的复核项在下方
+                // 抑制，与本项同生共死（同一勾选原子应用/回退）。
+                proposedLine: merge?.merged ?? split?.first ?? row.line,
+                extraProposedLines: [if (split != null) split.second],
+                absorbedSourceIndices: [if (merge != null) merge.absorbedIndex],
+                originalLine: index < draft.lines.length
+                    ? draft.lines[index]
+                    : null,
+                verdict: split != null || merge != null
+                    ? LyricProofreadReviewVerdict.amber
+                    : switch (row.verdict) {
+                        ProofreadVerdict.locked =>
+                          LyricProofreadReviewVerdict.locked,
+                        ProofreadVerdict.green =>
+                          LyricProofreadReviewVerdict.green,
+                        ProofreadVerdict.amber =>
+                          LyricProofreadReviewVerdict.amber,
+                      },
+                proofreadReasons: row.reasons,
+                alignmentHints: {
+                  if (usedForcedAlignment)
+                    row.tokens.isEmpty
+                        ? LyricProofreadAlignmentHint.wordTimingMissing
+                        : LyricProofreadAlignmentHint.wordTimingAvailable,
+                },
+                alignmentTokens: row.tokens,
+              );
+            }(),
       ],
       droppedItems: [
         for (final row in result.droppedLines)

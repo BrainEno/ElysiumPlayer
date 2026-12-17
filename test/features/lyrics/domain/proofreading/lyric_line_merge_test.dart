@@ -35,42 +35,35 @@ void main() {
 
   // 前行整句 + 2 字碎片（2 字 sung weight ≤ 2 → 碎片候选），间隔 300ms
   // ≤ mergeMaximumGap(350ms)，后行整体在 700ms 时长闸内。
-  final mainLine = line(
-    '城池的灯一盏盏亮起',
-    1000,
-    4000,
-    id: 'main',
-  );
-  final fragmentLine = line(
-    '啦啦',
-    4300,
-    5000,
-    id: 'frag',
-    isChorus: true,
-  );
+  final mainLine = line('城池的灯一盏盏亮起', 1000, 4000, id: 'main');
+  final fragmentLine = line('啦啦', 4300, 5000, id: 'frag', isChorus: true);
 
-  LyricDocument pair() => LyricDocument(
-    language: 'zh',
-    lines: [mainLine, fragmentLine],
-  );
+  LyricDocument pair() =>
+      LyricDocument(language: 'zh', lines: [mainLine, fragmentLine]);
 
   group('LyricLineMergeAnalyzer', () {
-    test('merges the fragment into one line keeping the earlier row identity', () {
-      final proposals = analyzer.proposeMerges(draft: pair());
-      expect(proposals.keys, [0]);
-      final proposal = proposals[0]!;
-      expect(proposal.absorbedIndex, 1);
-      expect(proposal.merged.id, 'main');
-      expect(proposal.merged.text, '城池的灯一盏盏亮起啦啦');
-      expect(proposal.merged.startTime, const Duration(milliseconds: 1000));
-      expect(proposal.merged.endTime, const Duration(milliseconds: 5000));
-    });
+    test(
+      'merges the fragment into one line keeping the earlier row identity',
+      () {
+        final proposals = analyzer.proposeMerges(draft: pair());
+        expect(proposals.keys, [0]);
+        final proposal = proposals[0]!;
+        expect(proposal.absorbedIndex, 1);
+        expect(proposal.merged.id, 'main');
+        expect(proposal.merged.text, '城池的灯一盏盏亮起啦啦');
+        expect(proposal.merged.startTime, const Duration(milliseconds: 1000));
+        expect(proposal.merged.endTime, const Duration(milliseconds: 5000));
+      },
+    );
 
     test('skips pairs whose silence exceeds the merge gap', () {
-      final draft = LyricDocument(language: 'zh', lines: [
-        mainLine,
-        line('啦啦', 4700, 5400, id: 'frag'),
-      ]);
+      final draft = LyricDocument(
+        language: 'zh',
+        lines: [
+          mainLine,
+          line('啦啦', 4700, 5400, id: 'frag'),
+        ],
+      );
       expect(analyzer.proposeMerges(draft: draft), isEmpty);
     });
 
@@ -138,16 +131,22 @@ void main() {
       const pipeline = AsrFirstPipeline();
       final result = pipeline.build(draft: pair(), protectedDraftIndices: {1});
       expect(result.lines[0].mergeProposal, isNull);
-      expect(result.lines[0].reasons, isNot(contains(ProofreadReason.fragmentMerge)));
+      expect(
+        result.lines[0].reasons,
+        isNot(contains(ProofreadReason.fragmentMerge)),
+      );
       expect(result.lines[1].verdict, ProofreadVerdict.locked);
     });
 
     test('folds the absorbed row reasons into the merge item', () {
       // 被并行带时间轴冲突（倒挂区间）时，其理由并入前项，信号不丢。
-      final draft = LyricDocument(language: 'zh', lines: [
-        mainLine,
-        line('啦啦', 4300, 4300, id: 'frag'),
-      ]);
+      final draft = LyricDocument(
+        language: 'zh',
+        lines: [
+          mainLine,
+          line('啦啦', 4300, 4300, id: 'frag'),
+        ],
+      );
       final result = const AsrFirstPipeline().build(draft: draft);
       final row = result.lines[0];
       expect(row.mergeProposal, isNotNull);
@@ -224,10 +223,7 @@ void main() {
         effectiveStrategy: LyricSourceStrategy.asrFirst,
       );
 
-      expect(composed.lines.map((line) => line.text), [
-        '城池的灯一盏盏亮起啦啦',
-        '后一行',
-      ]);
+      expect(composed.lines.map((line) => line.text), ['城池的灯一盏盏亮起啦啦', '后一行']);
       expect(composed.lines[0].id, 'main');
       expect(composed.lines[0].startTime, const Duration(milliseconds: 1000));
       expect(composed.lines[0].endTime, const Duration(milliseconds: 5000));
@@ -249,32 +245,30 @@ void main() {
       );
 
       expect(composed.lines.map((line) => line.id), ['main', 'frag']);
-      expect(composed.lines.map((line) => line.text), [
-        '城池的灯一盏盏亮起',
-        '啦啦',
-      ]);
+      expect(composed.lines.map((line) => line.text), ['城池的灯一盏盏亮起', '啦啦']);
       expect(composed.lines[0].endTime, const Duration(milliseconds: 4000));
       expect(composed.lines[1].startTime, const Duration(milliseconds: 4300));
     });
 
-    test('an accepted merge does not leak the absorbed row through restore', () {
-      final before = pair();
-      final items = [mergeItem(proposalIndex: 0, draft: before)];
-      final composed = composer.compose(
-        before: before,
-        proposalDocument: before,
-        items: items,
-        droppedItems: const [],
-        selection: LyricProofreadSelection(
-          acceptedProposalIndices: {0},
-          restoredDraftIndices: {1},
-        ),
-        effectiveStrategy: LyricSourceStrategy.asrFirst,
-      );
+    test(
+      'an accepted merge does not leak the absorbed row through restore',
+      () {
+        final before = pair();
+        final items = [mergeItem(proposalIndex: 0, draft: before)];
+        final composed = composer.compose(
+          before: before,
+          proposalDocument: before,
+          items: items,
+          droppedItems: const [],
+          selection: LyricProofreadSelection(
+            acceptedProposalIndices: {0},
+            restoredDraftIndices: {1},
+          ),
+          effectiveStrategy: LyricSourceStrategy.asrFirst,
+        );
 
-      expect(composed.lines.map((line) => line.text), [
-        '城池的灯一盏盏亮起啦啦',
-      ]);
-    });
+        expect(composed.lines.map((line) => line.text), ['城池的灯一盏盏亮起啦啦']);
+      },
+    );
   });
 }
