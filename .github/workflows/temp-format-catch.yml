@@ -13,6 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-flutter
+        with:
+          resolve-packages: "true"
       - name: Apply dart format
         run: dart format lib test tool
       - name: Commit formatted output
