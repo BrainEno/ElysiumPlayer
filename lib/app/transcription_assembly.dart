@@ -1,9 +1,12 @@
 import '../core/onboarding/getting_started_store.dart';
+import '../features/lyrics/domain/online/source_health.dart';
+import '../features/lyrics/presentation/widgets/online_lyric_diagnostics_dialog.dart';
 import '../features/player/presentation/widgets/library_lyrics_link_text.dart';
 import '../features/settings/presentation/settings_screen_dependencies.dart';
 import '../features/transcription/presentation/transcription_screen_dependencies.dart';
 import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
+import 'online_lyric_diagnostics_assembly.dart';
 
 TranscriptionConfigDialogDependencies
 assembleTranscriptionConfigDialogDependencies(AppServices services) {
@@ -45,5 +48,11 @@ SettingsScreenDependencies assembleSettingsScreenDependencies(
     agentMcp: buildAgentMcpService(services),
     showGettingStarted: () =>
         showGettingStartedAgain(services.gettingStartedStore),
+    openOnlineLyricDiagnostics: (context) => showOnlineLyricDiagnosticsDialog(
+      context,
+      diagnostics: buildOnlineLyricDiagnostics(),
+    ),
+    onlineLyricDiagnosticsSummary: () =>
+        buildOnlineLyricDiagnostics().quickSummary(),
   );
 }

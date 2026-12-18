@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 import '../../../core/diagnostics/app_diagnostics.dart';
 import '../../../core/theme/app_appearance.dart';
 import '../../lyrics/domain/proofreading/agent_mcp_service.dart';
@@ -32,6 +34,13 @@ class SettingsScreenDependencies {
   /// card that offers it.
   final Future<void> Function()? showGettingStarted;
 
+  /// Opens the 联网歌词源自检与校对落点 dialog (round 69); null hides the
+  /// entry on the diagnostics card.
+  final Future<void> Function(BuildContext context)? openOnlineLyricDiagnostics;
+
+  /// The one-line teaser under that entry; null hides the line.
+  final Future<String> Function()? onlineLyricDiagnosticsSummary;
+
   const SettingsScreenDependencies({
     required this.asrRuntimeSetupDependencies,
     required this.smokeTestService,
@@ -42,5 +51,7 @@ class SettingsScreenDependencies {
     this.appearance,
     this.agentMcp,
     this.showGettingStarted,
+    this.openOnlineLyricDiagnostics,
+    this.onlineLyricDiagnosticsSummary,
   });
 }

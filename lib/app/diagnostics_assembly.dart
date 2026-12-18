@@ -7,6 +7,10 @@ import '../core/diagnostics/diagnostics_report.dart';
 import '../features/player/domain/repositories/local_media_library_repository.dart';
 import '../features/player/domain/services/ktv_microphone_service.dart';
 import '../features/project/domain/repositories/project_repository.dart';
+import '../features/lyrics/domain/online/online_lyric_candidate.dart';
+import '../features/lyrics/domain/online/source_health.dart';
+import '../features/lyrics/domain/proofreading/auto_proofread_service.dart';
+import '../features/lyrics/domain/proofreading/proofread_outcome_journal.dart';
 import '../features/transcription/domain/models/transcription_models.dart';
 import '../features/transcription/domain/services/asr_runtime_manager.dart';
 import '../features/transcription/domain/services/transcription_settings_store.dart';
@@ -32,6 +36,7 @@ void registerAppDiagnosticsSections(
   required KtvMicrophoneService microphoneService,
   required ProjectRepository projectRepository,
   required LocalMediaLibraryRepository libraryRepository,
+  OnlineLyricDiagnostics? onlineLyricDiagnostics,
 }) {
   diagnostics
     ..registerSection(
@@ -63,6 +68,24 @@ void registerAppDiagnosticsSections(
         ),
       ),
     );
+  final online = onlineLyricDiagnostics;
+  if (online != null) {
+    diagnostics
+      ..registerSection(
+        DiagnosticsSection(
+          id: 'online_lyrics',
+          title: '联网歌词源自检',
+          collect: () => collectOnlineSourceDiagnostics(online),
+        ),
+      )
+      ..registerSection(
+        DiagnosticsSection(
+          id: 'proofread_outcomes',
+          title: '一键校对落点',
+          collect: () => collectProofreadOutcomeDiagnostics(online),
+        ),
+      );
+  }
 }
 
 Future<Map<String, Object?>> collectAsrDiagnostics({
@@ -142,5 +165,72 @@ Future<Map<String, Object?>> collectLibraryDiagnostics({
     'projects': projects.length,
     'libraryEntries': entries.length,
     'libraryRoots': roots.length,
+  };
+}
+
+/// Source self-check evidence (round 69): the last probe per source plus
+/// availability over the saved history. Counts, latency and short failure
+/// reasons only — the probe query is fixed public metadata.
+Future<Map<String, Object?>> collectOnlineSourceDiagnostics(
+  OnlineLyricDiagnostics diagnostics,
+) async {
+  final snapshots = await diagnostics.loadSnapshots();
+  final latest = snapshots.isEmpty ? null : snapshots.first;
+  return {
+    'probeRuns': snapshots.length,
+    if (latest != null) 'lastProbeAtUtc': latest.checkedAtUtc.toIso8601String(),
+    'sources': [
+      for (final kind in OnlineLyricSourceKind.values)
+        _sourceHealthRow(kind, latest, snapshots),
+    ],
+  };
+}
+
+Map<String, Object?> _sourceHealthRow(
+  OnlineLyricSourceKind kind,
+  SourceHealthSnapshot? latest,
+  List<SourceHealthSnapshot> snapshots,
+) {
+  final trend = SourceHealthTrend.fromSnapshots(kind, snapshots);
+  final result = latest?.resultOf(kind);
+  return {
+    'kind': kind.name,
+    if (result != null) 'ok': result.ok,
+    if (result != null) 'latencyMs': result.latency.inMilliseconds,
+    if (result != null) 'candidateCount': result.candidateCount,
+    if (result != null && result.failure != null) 'failure': result.failure,
+    if (trend.availability != null)
+      'availability': double.parse(trend.availability!.toStringAsFixed(3)),
+  };
+}
+
+/// 一键校对 landing evidence (round 69): the distribution the judgment
+/// plan asks for before tuning its thresholds. Numbers and state names
+/// only, never song metadata.
+Future<Map<String, Object?>> collectProofreadOutcomeDiagnostics(
+  OnlineLyricDiagnostics diagnostics,
+) async {
+  final records = await diagnostics.loadOutcomes();
+  final stats = ProofreadOutcomeStats.fromRecords(records);
+  return {
+    'totalRuns': stats.totalRuns,
+    'landings': {
+      for (final landing in ProofreadRunLanding.values)
+        if ((stats.landings[landing] ?? 0) > 0)
+          landing.name: stats.landings[landing],
+    },
+    'statuses': {
+      for (final status in AutoProofreadLyricStatus.values)
+        if ((stats.statuses[status] ?? 0) > 0)
+          status.name: stats.statuses[status],
+    },
+    'correctedLines': stats.correctedLines,
+    'insertedLines': stats.insertedLines,
+    'verifiedLines': stats.verifiedLines,
+    'cleanedLines': stats.cleanedLines,
+    'uncertainLines': stats.uncertainLines,
+    'greyAccepted': stats.greyAccepted,
+    'greyDropped': stats.greyDropped,
+    'runsWithSourceFailures': stats.runsWithSourceFailures,
   };
 }

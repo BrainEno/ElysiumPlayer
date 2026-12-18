@@ -45,10 +45,20 @@ class DiagnosticsSettingsCard extends StatefulWidget {
   final AppDiagnostics diagnostics;
   final DiagnosticsFileSaver saveFile;
 
+  /// Opens the 联网歌词源自检与校对落点 dialog (round 69); null hides the
+  /// entry. Wired at the app layer so this card never imports the lyrics
+  /// feature (feature dependency ratchet).
+  final Future<void> Function(BuildContext context)? openOnlineLyricDiagnostics;
+
+  /// The one-line 联网歌词源自检 teaser (round 69); null hides the line.
+  final Future<String> Function()? onlineLyricDiagnosticsSummary;
+
   const DiagnosticsSettingsCard({
     super.key,
     required this.diagnostics,
     this.saveFile = _saveWithFilePicker,
+    this.openOnlineLyricDiagnostics,
+    this.onlineLyricDiagnosticsSummary,
   });
 
   @override
@@ -63,6 +73,7 @@ class _DiagnosticsSettingsCardState extends State<DiagnosticsSettingsCard> {
   _Busy _busy = _Busy.none;
   String? _message;
   bool _messageIsError = false;
+  String? _onlineSummary;
 
   AppDiagnostics get _diagnostics => widget.diagnostics;
 
@@ -70,6 +81,27 @@ class _DiagnosticsSettingsCardState extends State<DiagnosticsSettingsCard> {
   void initState() {
     super.initState();
     unawaited(_refresh());
+    unawaited(_loadOnlineSummary());
+  }
+
+  Future<void> _loadOnlineSummary() async {
+    final load = widget.onlineLyricDiagnosticsSummary;
+    if (load == null) return;
+    try {
+      final summary = await load();
+      if (!mounted || summary.isEmpty) return;
+      setState(() => _onlineSummary = summary);
+    } catch (_) {
+      // The teaser is optional; the card works without it.
+    }
+  }
+
+  Future<void> _openOnlineLyricDiagnostics(BuildContext context) async {
+    final open = widget.openOnlineLyricDiagnostics;
+    if (open == null) return;
+    await open(context);
+    // The dialog may have probed sources or recorded runs; refresh the line.
+    await _loadOnlineSummary();
   }
 
   Future<void> _refresh() async {
@@ -260,6 +292,15 @@ class _DiagnosticsSettingsCardState extends State<DiagnosticsSettingsCard> {
                   icon: _busyIcon(_Busy.copy, Icons.copy_all_outlined),
                   label: const Text('复制诊断信息'),
                 ),
+                if (widget.openOnlineLyricDiagnostics != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('diagnostics-online-lyrics'),
+                    onPressed: busy
+                        ? null
+                        : () => _openOnlineLyricDiagnostics(context),
+                    icon: const Icon(Icons.wifi_tethering_rounded),
+                    label: const Text('联网歌词源自检'),
+                  ),
                 TextButton.icon(
                   key: const ValueKey('diagnostics-clear'),
                   onPressed: busy ? null : _clear,
@@ -268,6 +309,16 @@ class _DiagnosticsSettingsCardState extends State<DiagnosticsSettingsCard> {
                 ),
               ],
             ),
+            if (_onlineSummary != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                _onlineSummary!,
+                key: const ValueKey('diagnostics-online-lyrics-summary'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.textTertiary,
+                ),
+              ),
+            ],
             if (_message != null) ...[
               const SizedBox(height: AppSpacing.sm),
               Text(

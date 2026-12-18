@@ -5,6 +5,7 @@ import '../domain/online/online_lyric_candidate.dart';
 import '../domain/online/song_tags.dart';
 import '../domain/proofreading/agent_mcp_service.dart';
 import '../domain/proofreading/forced_alignment_proofread_service.dart';
+import '../domain/proofreading/proofread_outcome_journal.dart';
 import '../domain/proofreading/reference_alignment_audio_guard.dart';
 import '../domain/proofreading/project_proofread_evidence.dart';
 import '../domain/services/lyric_file_export_service.dart';
@@ -56,6 +57,10 @@ class LyricEditorDependencies {
   /// project is named after a recording (D-055); null skips the tags.
   final SongTagReader? songTagReader;
 
+  /// Where finished 一键校对 runs leave their landing record (round 69);
+  /// null records nothing (tests, stripped builds).
+  final ProofreadOutcomeJournal? outcomeJournal;
+
   /// The 本地代理校对 (MCP) service for the workbench entry in the proofread
   /// menu (round 68); null hides the entry.
   final AgentMcpService? agentMcp;
@@ -73,6 +78,7 @@ class LyricEditorDependencies {
     this.spanRecognizer,
     this.onlineLyricSearch,
     this.songTagReader,
+    this.outcomeJournal,
     this.agentMcp,
   });
 }

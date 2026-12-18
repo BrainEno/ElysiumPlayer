@@ -7,6 +7,7 @@ import '../features/lyrics/domain/online/online_lyric_candidate.dart';
 import '../features/lyrics/domain/online/song_lyrics_lookup.dart';
 import '../features/lyrics/domain/proofreading/forced_alignment_proofread_service.dart';
 import '../features/lyrics/presentation/lyric_editor_dependencies.dart';
+import 'online_lyric_diagnostics_assembly.dart';
 import '../features/transcription/data/services/asr_download_http_client_factory.dart';
 import '../features/transcription/data/services/project_proofread_evidence_loader.dart';
 import '../features/transcription/data/services/project_span_recognition_service.dart';
@@ -57,6 +58,7 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     ),
     onlineLyricSearch: buildOnlineLyricSearch(),
     songTagReader: readAudioFileSongTags,
+    outcomeJournal: buildOnlineLyricDiagnostics().outcomeJournal,
     agentMcp: buildAgentMcpService(services),
   );
 }
