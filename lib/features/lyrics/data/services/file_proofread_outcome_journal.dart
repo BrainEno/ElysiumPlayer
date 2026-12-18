@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../../../core/persistence/serial_write_queue.dart';
-import '../domain/proofreading/proofread_outcome_journal.dart';
+import '../../../../core/persistence/serial_write_queue.dart';
+import '../../domain/proofreading/proofread_outcome_journal.dart';
 
 /// File-backed [ProofreadOutcomeJournal]: a bounded, content-free log of
 /// finished 一键校对 runs, kept beside the app's support data.

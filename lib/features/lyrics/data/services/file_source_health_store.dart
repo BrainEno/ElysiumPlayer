@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../../../core/persistence/serial_write_queue.dart';
-import '../domain/online/source_health.dart';
+import '../../../../core/persistence/serial_write_queue.dart';
+import '../../domain/online/source_health.dart';
 
 /// File-backed history of [SourceHealthSnapshot]s: the last N self-check
 /// runs of the online lyric sources, newest first.

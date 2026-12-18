@@ -1,4 +1,5 @@
 import '../core/onboarding/getting_started_store.dart';
+import '../features/lyrics/domain/online/source_health.dart';
 import '../features/lyrics/presentation/widgets/online_lyric_diagnostics_dialog.dart';
 import '../features/player/presentation/widgets/library_lyrics_link_text.dart';
 import '../features/settings/presentation/settings_screen_dependencies.dart';

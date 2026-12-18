@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import '../domain/online/source_health.dart';
-import '../domain/proofreading/proofread_outcome_journal.dart';
+import '../../domain/online/source_health.dart';
+import '../../domain/proofreading/proofread_outcome_journal.dart';
 import 'file_proofread_outcome_journal.dart';
 import 'file_source_health_store.dart';
 
