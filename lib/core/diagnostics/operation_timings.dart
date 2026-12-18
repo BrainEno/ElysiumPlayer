@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'app_logger.dart';
+import 'trace_context.dart';
 
 /// How a timed operation ended.
-enum OperationOutcome { success, failure, cancelled }
+enum OperationOutcome { success, failure, cancelled, skipped, notStarted }
 
 /// One completed measurement.
 class OperationSample {
@@ -21,6 +22,9 @@ class OperationSample {
   /// scalars and never contain lyric text or paths.
   final Map<String, Object?> attributes;
 
+  /// Correlation identity. Null for legacy/non-traced operations.
+  final TraceContext? trace;
+
   const OperationSample({
     required this.operation,
     required this.finishedAt,
@@ -28,6 +32,7 @@ class OperationSample {
     required this.outcome,
     this.mediaDuration,
     this.attributes = const {},
+    this.trace,
   });
 
   /// Processing time divided by media time; below 1.0 is faster than
@@ -46,6 +51,7 @@ class OperationSample {
     if (realTimeFactor != null)
       'realTimeFactor': double.parse(realTimeFactor!.toStringAsFixed(3)),
     if (attributes.isNotEmpty) 'attributes': attributes,
+    if (trace != null) ...trace!.toJson(),
   };
 }
 
@@ -84,11 +90,12 @@ class OperationSummary {
 
 /// A running measurement started by [OperationTimings.start].
 class OperationSpan {
-  OperationSpan._(this._timings, this.operation, this._stopwatch);
+  OperationSpan._(this._timings, this.operation, this._stopwatch, this.trace);
 
   final OperationTimings _timings;
   final String operation;
   final Stopwatch _stopwatch;
+  final TraceContext? trace;
   bool _finished = false;
 
   Duration get elapsed => _stopwatch.elapsed;
@@ -109,6 +116,7 @@ class OperationSpan {
       outcome: outcome,
       mediaDuration: mediaDuration,
       attributes: attributes,
+      trace: trace,
     );
   }
 }
@@ -139,8 +147,8 @@ class OperationTimings {
 
   static const String logTag = 'timing';
 
-  OperationSpan start(String operation) =>
-      OperationSpan._(this, operation, _stopwatchFactory()..start());
+  OperationSpan start(String operation, {TraceContext? trace}) =>
+      OperationSpan._(this, operation, _stopwatchFactory()..start(), trace);
 
   /// Times [action]; a thrown error records a failure and is rethrown.
   /// [classify] can turn a specific error into [OperationOutcome.cancelled].
@@ -176,6 +184,7 @@ class OperationTimings {
     OperationOutcome outcome = OperationOutcome.success,
     Duration? mediaDuration,
     Map<String, Object?> attributes = const {},
+    TraceContext? trace,
   }) {
     final sample = OperationSample(
       operation: operation,
@@ -184,6 +193,7 @@ class OperationTimings {
       outcome: outcome,
       mediaDuration: mediaDuration,
       attributes: Map.unmodifiable(attributes),
+      trace: trace,
     );
     final queue = _samples.putIfAbsent(operation, Queue<OperationSample>.new);
     queue.addLast(sample);

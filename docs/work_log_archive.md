@@ -84,6 +84,7 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-13 19:30] Batch-decide grey-zone rows and drop marker rows from coverage ([entry](log/entries/2026-12-13-1930-batch-decide-grey-zone-rows-and-marker-coverage.md))
 - [2026-12-13 17:50] Close the production pipeline's export step ([entry](log/entries/2026-12-13-1750-close-the-export-production-step.md))
 - [2026-12-12 12:10] Preview one-click proofread changes before saving and salvage high-confidence rows ([entry](log/entries/2026-12-12-1210-preview-one-click-proofread-changes-before-saving.md))
 - [2026-12-11 16:30] Map the online-proofread decision gap and plan the agent hand-off ([entry](log/entries/2026-12-11-1630-map-online-proofread-decision-gap.md))
