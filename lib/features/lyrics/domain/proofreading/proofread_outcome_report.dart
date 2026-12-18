@@ -1,3 +1,4 @@
+import '../online/online_lyric_candidate.dart';
 import '../online/source_health.dart';
 import 'auto_proofread_service.dart';
 import 'proofread_outcome_journal.dart';

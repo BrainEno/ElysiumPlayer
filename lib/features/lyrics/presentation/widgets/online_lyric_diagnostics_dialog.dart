@@ -342,10 +342,7 @@ class _ErrorBanner extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(color: AppColors.warning),
-            ),
+            child: Text(message, style: TextStyle(color: AppColors.warning)),
           ),
           TextButton(onPressed: onRetry, child: const Text('重试')),
         ],
@@ -367,7 +364,7 @@ class _SectionHeader extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               color: AppColors.textPrimary,
               fontWeight: FontWeight.w600,
             ),
@@ -388,7 +385,7 @@ class _EmptyLine extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      child: Text(text, style: const TextStyle(color: AppColors.textTertiary)),
+      child: Text(text, style: TextStyle(color: AppColors.textTertiary)),
     );
   }
 }
@@ -432,7 +429,7 @@ class _ProbeRow extends StatelessWidget {
             width: 96,
             child: Text(
               result.kind.label,
-              style: const TextStyle(color: AppColors.textPrimary),
+              style: TextStyle(color: AppColors.textPrimary),
             ),
           ),
           Expanded(
@@ -504,7 +501,7 @@ class _CountBar extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: const TextStyle(color: AppColors.textSecondary),
+              style: TextStyle(color: AppColors.textSecondary),
             ),
           ),
           Expanded(
@@ -524,7 +521,7 @@ class _CountBar extends StatelessWidget {
             child: Text(
               '$count',
               textAlign: TextAlign.right,
-              style: const TextStyle(color: AppColors.textPrimary),
+              style: TextStyle(color: AppColors.textPrimary),
             ),
           ),
         ],

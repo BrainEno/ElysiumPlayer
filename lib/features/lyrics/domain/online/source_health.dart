@@ -288,6 +288,9 @@ abstract interface class OnlineLyricDiagnostics {
 
   /// Saved 一键校对 run records, newest first.
   Future<List<ProofreadRunRecord>> loadOutcomes();
+
+  /// Forgets the saved probe history and outcome records.
+  Future<void> clearHistory();
 }
 
 /// Auto-probe policy for the diagnostics surface (round 69): opening the

@@ -122,7 +122,8 @@ class LyricAutoProofreadFlow {
       bestDraftCoverage: best?.draftCoverage,
       bestReferenceCoverage: best?.referenceCoverage,
       failedSources: [
-        for (final kind in outcome?.failures.keys ?? const []) kind.name,
+        if (outcome != null)
+          for (final kind in outcome.failures.keys) kind.name,
       ],
     );
   }
