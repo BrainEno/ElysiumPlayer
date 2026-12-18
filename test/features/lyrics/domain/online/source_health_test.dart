@@ -120,7 +120,10 @@ void main() {
           _FakeSource(OnlineLyricSourceKind.lrclib, (query) async {
             throw StateError('boom');
           }),
-          _FakeSource(OnlineLyricSourceKind.kugou, () async => [candidate(4)]),
+          _FakeSource(
+            OnlineLyricSourceKind.kugou,
+            (query) async => [candidate(4)],
+          ),
         ],
       );
       final results = (await probe.probeAll()).results;

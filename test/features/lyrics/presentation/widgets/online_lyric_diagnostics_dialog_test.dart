@@ -46,6 +46,7 @@ void main() {
         kind: OnlineLyricSourceKind.netease,
         ok: false,
         latency: Duration(milliseconds: 8000),
+        candidateCount: 0,
         failure: 'timeout',
       ),
       SourceProbeResult(

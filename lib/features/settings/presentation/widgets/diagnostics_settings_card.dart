@@ -297,7 +297,7 @@ class _DiagnosticsSettingsCardState extends State<DiagnosticsSettingsCard> {
                     key: const ValueKey('diagnostics-online-lyrics'),
                     onPressed: busy
                         ? null
-                        : () => widget.openOnlineLyricDiagnostics!(context),
+                        : () => _openOnlineLyricDiagnostics(context),
                     icon: const Icon(Icons.wifi_tethering_rounded),
                     label: const Text('联网歌词源自检'),
                   ),
@@ -309,6 +309,16 @@ class _DiagnosticsSettingsCardState extends State<DiagnosticsSettingsCard> {
                 ),
               ],
             ),
+            if (_onlineSummary != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                _onlineSummary!,
+                key: const ValueKey('diagnostics-online-lyrics-summary'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.textTertiary,
+                ),
+              ),
+            ],
             if (_message != null) ...[
               const SizedBox(height: AppSpacing.sm),
               Text(
