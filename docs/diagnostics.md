@@ -11,7 +11,8 @@
 | `MemoryLogSink` | `app_logger.dart` | 最近 500 条，文件不可写时作为诊断包的后备。 |
 | `FileLogSink` | `file_log_sink.dart` | JSON Lines 写入 `app.log`，超过 512 KB 轮转为 `app.1.log`（最多约 1 MB）。批量写、串行化，磁盘错误不外抛。 |
 | `CrashRecordStore` / `installCrashCapture` | `crash_capture.dart` | 接管 `FlutterError.onError` 与 `PlatformDispatcher.onError`，记录日志并保存最近 10 条崩溃摘要。 |
-| `OperationTimings` | `operation_timings.dart` | 本次运行内每种操作最近 20 个样本：耗时、结果、媒体时长、实时倍率、少量结构化属性。 |
+| `OperationTimings` | `operation_timings.dart` | 本次运行内每种操作最近 20 个样本：耗时、结果、媒体时长、实时倍率、少量结构化属性；支持 `TraceContext` 的 trace/span/parent 关联。 |
+| ASR trace | `trace_context.dart` + `timed_transcription_service.dart` | 每次识别生成随机 trace ID；真实 ASR 引擎账本映射为子 span，关联引擎状态、耗时、加载/释放时间与融合参与情况。 |
 | `DiagnosticsReportBuilder` | `diagnostics_report.dart` | 汇总版本/平台、功能分区、耗时、崩溃、最近 400 条日志，输出文本 + JSON。 |
 | `AppDiagnostics` | `app_diagnostics.dart` | 以上部分的门面：启动、偏好、摘要、导出、清除。 |
 | 设置卡片「诊断与日志」 | `features/settings/presentation/widgets/diagnostics_settings_card.dart` | 导出诊断包、复制诊断信息、清除记录、详细日志开关、崩溃记录开关、耗时列表。 |
@@ -66,7 +67,11 @@ appLog.warning('transfer', 'Upload failed', error: error, stackTrace: stackTrace
 - 不使用 `runZonedGuarded`：Flutter 3.3 起推荐 `PlatformDispatcher.onError`，再套一层 zone 会让绑定初始化与 `runApp` 处于不同 zone。
 - 设置里关闭「保存崩溃记录」后，错误仍写入日志，但不再保存摘要。崩溃记录从不上传。
 
-## 操作耗时
+## 操作耗时与 Trace
+
+每次完整识别会生成一个随机 `traceId`，`transcription.transcribe` 是根 span。若结果携带真实 `asrEngineRuns` 账本，每个引擎会生成一个子 span，并通过 `parentSpanId` 关联到根 span。引擎 span 保留状态、实际耗时、模型加载/释放耗时、退出码和是否参与融合；不会复制引擎自由文本错误详情。
+
+目前 Trace 覆盖完整识别操作及 ASR 引擎生命周期，不代表音频导入、分离、语言检测、人声检查、补漏和工程保存等阶段都已接入。后续应按阶段逐步扩展，不得用估算值补齐缺失 Span。Trace ID 不包含项目 ID、歌名、歌词、音频路径或用户身份；样本沿用 `OperationTimings` 的每操作最近 20 条内存保留策略，随用户主动导出的诊断包导出，不会上传。
 
 | 操作 | 测的是什么 | 媒体时长 | 附加属性 |
 | --- | --- | --- | --- |

@@ -8,6 +8,7 @@ import 'package:lyric_forge_ktv/core/diagnostics/log_record.dart';
 import 'package:lyric_forge_ktv/core/diagnostics/operation_timings.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/lyric_document.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/timed_transcription_service.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/models/asr_engine_run_record.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/transcription_degradation.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/transcription_models.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/services/transcription_service.dart';
@@ -155,6 +156,43 @@ void main() {
     );
     expect(sample.attributes, containsPair('peakRssMb', 2100));
   });
+
+  test(
+    'correlates engine lifecycle spans under one recognition trace',
+    () async {
+      final recorder = AsrEngineRunRecorder(
+        now: () => DateTime.fromMillisecondsSinceEpoch(1000),
+      )..markStarted('whisper');
+      recorder.markSkipped('qwen3-asr', reason: 'not configured');
+      recorder.markCompleted(
+        'whisper',
+        producedValidResult: true,
+        participatedInFusion: true,
+        exitCode: 0,
+      );
+      delegate.onRun = (_) async => _result(
+        metadata: {AsrEngineRunRecord.metadataKey: recorder.toJson()},
+      );
+
+      await service().transcribe(_request);
+
+      final root = timings
+          .samplesFor(TimedTranscriptionService.operation)
+          .single;
+      final engine = timings.samplesFor('transcription.engine.whisper').single;
+      expect(root.trace, isNotNull);
+      expect(engine.trace?.traceId, root.trace?.traceId);
+      expect(engine.trace?.parentSpanId, root.trace?.spanId);
+      expect(engine.outcome, OperationOutcome.success);
+      expect(engine.attributes, containsPair('participatedInFusion', true));
+      expect(engine.attributes, containsPair('engineStatus', 'COMPLETED'));
+      final skipped = timings
+          .samplesFor('transcription.engine.qwen3-asr')
+          .single;
+      expect(skipped.outcome, OperationOutcome.skipped);
+      expect(skipped.trace?.traceId, root.trace?.traceId);
+    },
+  );
 
   test('never logs lyric text or the input path', () async {
     delegate.onRun = (_) async => _result();

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/core/diagnostics/app_logger.dart';
 import 'package:lyric_forge_ktv/core/diagnostics/operation_timings.dart';
+import 'package:lyric_forge_ktv/core/diagnostics/trace_context.dart';
 
 void main() {
   test('summarizes median, max, last, failures and real-time factor', () {
@@ -60,6 +61,28 @@ void main() {
       timings.samplesFor('ktv.exportMix').single.outcome,
       OperationOutcome.failure,
     );
+  });
+
+  test('serializes trace and parent-span correlation identifiers', () {
+    final timings = OperationTimings();
+    final root = TraceContext.root();
+    final child = root.child();
+    timings
+      ..start('root', trace: root).finish()
+      ..record('child', const Duration(milliseconds: 12), trace: child);
+
+    final rootJson = timings.toJson()['root'] as Map<String, Object?>;
+    final rootSample = (rootJson['recent'] as List).single as Map;
+    final childJson = timings.toJson()['child'] as Map<String, Object?>;
+    final childSample = (childJson['recent'] as List).single as Map;
+    expect(root.traceId, hasLength(32));
+    expect(root.spanId, hasLength(16));
+    expect(child.spanId, hasLength(16));
+    expect(rootSample['traceId'], root.traceId);
+    expect(rootSample['spanId'], root.spanId);
+    expect(childSample['traceId'], root.traceId);
+    expect(childSample['parentSpanId'], root.spanId);
+    expect(childSample['spanId'], child.spanId);
   });
 
   test('measure records success with media duration and attributes', () async {

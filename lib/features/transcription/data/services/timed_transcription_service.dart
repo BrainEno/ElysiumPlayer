@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import '../../../../core/diagnostics/app_logger.dart';
 import '../../../../core/diagnostics/operation_timings.dart';
 import '../../../../core/diagnostics/process_memory.dart';
+import '../../../../core/diagnostics/trace_context.dart';
+import '../../domain/models/asr_engine_run_record.dart';
 import '../../domain/models/transcription_degradation.dart';
 import '../../domain/models/transcription_models.dart';
 import '../../domain/services/transcription_service.dart';
@@ -51,12 +53,13 @@ class TimedTranscriptionService implements TranscriptionService {
       'language': config.language,
       'decodingProfile': config.whisperDecodingProfile.id,
     };
+    final trace = TraceContext.root();
     _logger.info(
       logTag,
       'Recognition started (mode ${config.mode.name}, '
-      'language ${config.language})',
+      'language ${config.language}, trace ${trace.traceId})',
     );
-    final span = _timings.start(operation);
+    final span = _timings.start(operation, trace: trace);
     final TranscriptionResult result;
     try {
       result = await _delegate.transcribe(request);
@@ -100,6 +103,7 @@ class TimedTranscriptionService implements TranscriptionService {
       media = null;
     }
     final metadata = result.lyrics.metadata;
+    _recordEngineSpans(metadata, trace);
     final sample = span.finish(
       mediaDuration: media,
       attributes: {
@@ -116,10 +120,47 @@ class TimedTranscriptionService implements TranscriptionService {
     );
     _logger.info(
       logTag,
-      'Recognition finished: ${result.lyrics.lines.length} lines'
+      'Recognition finished: ${result.lyrics.lines.length} lines '
+      '(trace ${trace.traceId})'
       '${sample?.realTimeFactor == null ? '' : ', RTF ${sample!.realTimeFactor!.toStringAsFixed(2)}'}',
     );
     return result;
+  }
+
+  /// Projects the engine lifecycle ledger into child spans under the user-
+  /// visible recognition trace. Only bounded scalar metadata is copied;
+  /// engine detail strings may contain paths or user content and are omitted.
+  void _recordEngineSpans(Map<String, dynamic> metadata, TraceContext parent) {
+    final runs = AsrEngineRunRecorder.parseAll(
+      metadata[AsrEngineRunRecord.metadataKey],
+    );
+    for (final run in runs) {
+      final outcome = switch (run.status) {
+        AsrEngineRunStatus.completed => OperationOutcome.success,
+        AsrEngineRunStatus.failed => OperationOutcome.failure,
+        AsrEngineRunStatus.skipped => OperationOutcome.skipped,
+        AsrEngineRunStatus.notStarted => OperationOutcome.notStarted,
+        AsrEngineRunStatus.started => OperationOutcome.failure,
+      };
+      _timings.record(
+        'transcription.engine.${run.engine}',
+        Duration(milliseconds: run.elapsedMs ?? 0),
+        outcome: outcome,
+        trace: parent.child(),
+        attributes: {
+          'engineStatus': run.status.wireName,
+          'producedValidResult': run.producedValidResult,
+          'participatedInFusion': run.participatedInFusion,
+          'triggeredFallback': run.triggeredFallback,
+          if (run.loadMs != null) 'loadMs': run.loadMs,
+          if (run.releaseMs != null) 'releaseMs': run.releaseMs,
+          if (run.exitCode != null) 'exitCode': run.exitCode,
+          if (run.startedAtEpochMs != null)
+            'startedAtEpochMs': run.startedAtEpochMs,
+          if (run.endedAtEpochMs != null) 'endedAtEpochMs': run.endedAtEpochMs,
+        },
+      );
+    }
   }
 
   @override
