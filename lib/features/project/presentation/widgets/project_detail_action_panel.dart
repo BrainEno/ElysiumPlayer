@@ -34,6 +34,14 @@ class ProjectDetailActionPanel extends StatelessWidget {
   /// button.
   final VoidCallback? onExport;
 
+  /// 重跑识别 engine buttons (round 68): run one engine, review a candidate.
+  /// Null hides both.
+  final VoidCallback? onRerunQwen;
+  final VoidCallback? onRerunWhisper;
+
+  /// Saved rerun candidates waiting for review; shown in the hint line.
+  final int rerunCandidateCount;
+
   const ProjectDetailActionPanel({
     super.key,
     required this.project,
@@ -52,6 +60,9 @@ class ProjectDetailActionPanel extends StatelessWidget {
     required this.onConfigureTranscription,
     required this.onOpenEditor,
     this.onExport,
+    this.onRerunQwen,
+    this.onRerunWhisper,
+    this.rerunCandidateCount = 0,
   });
 
   @override
@@ -137,6 +148,50 @@ class ProjectDetailActionPanel extends StatelessWidget {
                   : onTranscribe,
               icon: const Icon(Icons.replay_rounded),
               label: const Text('重新识别歌词'),
+            ),
+          ],
+          // 重跑识别 (round 68): one engine at a time, candidate reviewed
+          // before anything is replaced.
+          if (isDesktop &&
+              project.hasLyrics &&
+              !isTranscribing &&
+              onRerunQwen != null &&
+              onRerunWhisper != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              '重跑识别（单引擎）',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              rerunCandidateCount > 0
+                  ? '只运行一个引擎，先出候选版本对比，确认后才替换。'
+                        '当前有 $rerunCandidateCount 个候选版本待处理。'
+                  : '只运行一个引擎，先出候选版本对比，确认后才替换。',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: AppColors.textTertiary),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            OutlinedButton.icon(
+              style: outlinedStyle,
+              onPressed: isImportingStem || generation.running
+                  ? null
+                  : onRerunQwen,
+              icon: const Icon(Icons.bolt_outlined),
+              label: const Text('Qwen 单独识别'),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
+              style: outlinedStyle,
+              onPressed: isImportingStem || generation.running
+                  ? null
+                  : onRerunWhisper,
+              icon: const Icon(Icons.speed_outlined),
+              label: const Text('Whisper 单独识别'),
             ),
           ],
           if (isTranscribing) ...[

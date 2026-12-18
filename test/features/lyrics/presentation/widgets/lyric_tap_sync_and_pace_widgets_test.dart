@@ -368,6 +368,11 @@ void main() {
         await tester.tap(find.text(LyricProofreadGroup.checks.label));
         await tester.pumpAndSettle();
       }
+      // 打轴 lives in the 更多工具 submenu after the round 68 prune.
+      if (find.text(entry.key).evaluate().isEmpty) {
+        await tester.tap(find.text(LyricProofreadGroup.more.label));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.text(entry.key));
       await tester.pumpAndSettle();
       expect(fired.last, entry.value);

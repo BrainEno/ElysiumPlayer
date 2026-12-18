@@ -3,121 +3,14 @@ import 'dart:io';
 
 import 'package:uuid/uuid.dart';
 
-import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
+import '../../domain/models/independent_rerun_models.dart';
 import '../../domain/models/transcription_models.dart';
 import 'asr_evidence_audio_verifier.dart';
-import 'independent_project_rerun_service.dart';
 import 'project_transcription_input.dart';
 
-/// A saved pair is a review artifact, not permission to replace project lyrics.
-class SavedRerunCandidate {
-  final String id;
-  final DateTime savedAtUtc;
-  final IndependentRerunCandidate pair;
-
-  const SavedRerunCandidate({
-    required this.id,
-    required this.savedAtUtc,
-    required this.pair,
-  });
-
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'savedAtUtc': savedAtUtc.toIso8601String(),
-    'projectId': pair.projectId,
-    'projectRevision': pair.projectRevision,
-    'engine': pair.engine.name,
-    'inputAudioPath': pair.inputAudioPath,
-    'inputAudioSha256': pair.inputAudioSha256,
-    'modelReference': pair.modelReference,
-    'alignerReference': pair.alignerReference,
-    'requestedLanguage': pair.requestedLanguage,
-    'detectedLanguage': pair.detectedLanguage,
-    'original': pair.original.toJson(),
-    'candidate': pair.candidate.toJson(),
-  };
-
-  static SavedRerunCandidate? tryParse(Object? raw) {
-    if (raw is! Map ||
-        raw['id'] is! String ||
-        (raw['id'] as String).trim().isEmpty ||
-        raw['savedAtUtc'] is! String ||
-        raw['projectId'] is! String ||
-        (raw['projectId'] as String).trim().isEmpty ||
-        raw['projectRevision'] is! int ||
-        (raw['projectRevision'] as int) < 0 ||
-        raw['engine'] is! String ||
-        !IndependentRerunEngine.values.asNameMap().containsKey(raw['engine']) ||
-        raw['inputAudioPath'] is! String ||
-        (raw['inputAudioPath'] as String).trim().isEmpty ||
-        raw['inputAudioSha256'] is! String ||
-        !RegExp(
-          r'^[0-9a-f]{64}$',
-        ).hasMatch(raw['inputAudioSha256'] as String) ||
-        raw['modelReference'] is! String ||
-        (raw['modelReference'] as String).trim().isEmpty ||
-        (raw['alignerReference'] != null &&
-            raw['alignerReference'] is! String) ||
-        raw['requestedLanguage'] is! String ||
-        raw['detectedLanguage'] is! String)
-      return null;
-    final savedAt = DateTime.tryParse(raw['savedAtUtc'] as String);
-    if (savedAt == null || !savedAt.isUtc) return null;
-    try {
-      final original = _parseDocument(raw['original']);
-      final candidate = _parseDocument(raw['candidate']);
-      if (original == null || candidate == null || candidate.lines.isEmpty)
-        return null;
-      return SavedRerunCandidate(
-        id: raw['id'] as String,
-        savedAtUtc: savedAt,
-        pair: IndependentRerunCandidate(
-          projectId: raw['projectId'] as String,
-          projectRevision: raw['projectRevision'] as int,
-          engine: IndependentRerunEngine.values.asNameMap()[raw['engine']]!,
-          inputAudioPath: raw['inputAudioPath'] as String,
-          inputAudioSha256: raw['inputAudioSha256'] as String,
-          modelReference: raw['modelReference'] as String,
-          alignerReference: raw['alignerReference'] as String?,
-          requestedLanguage: raw['requestedLanguage'] as String,
-          detectedLanguage: raw['detectedLanguage'] as String,
-          original: original,
-          candidate: candidate,
-        ),
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static LyricDocument? _parseDocument(Object? value) {
-    if (value is! Map ||
-        value['language'] is! String ||
-        value['lines'] is! List ||
-        (value['globalOffset'] != null && value['globalOffset'] is! int) ||
-        value['metadata'] is! Map)
-      return null;
-    for (final line in value['lines'] as List) {
-      if (line is! Map ||
-          line['text'] is! String ||
-          line['startTime'] is! int ||
-          line['endTime'] is! int ||
-          line['isChorus'] is! bool ||
-          line['confidence'] is! int ||
-          line['confidenceSource'] is! String ||
-          !LyricConfidenceSource.values.asNameMap().containsKey(
-            line['confidenceSource'],
-          ) ||
-          (line['id'] != null && line['id'] is! String))
-        return null;
-    }
-    // Round-trip validates JSON-compatible metadata and all lyric line fields.
-    final json = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
-    return LyricDocument.fromJson(json);
-  }
-}
+export '../../domain/models/independent_rerun_models.dart';
 
 /// Stores a bounded list in the existing project manifest. Invalid or unknown
 /// metadata fails closed; no item is ever silently replaced or evicted.
@@ -227,6 +120,43 @@ class ProjectRerunCandidateStore {
       throw const TranscriptionException.input('保存期间工程已变化，候选未保存');
     }
     return record;
+  }
+
+  /// Removes one saved candidate (round 68): the store caps at five, so a
+  /// reviewable candidate must be discardable or later reruns get stuck at
+  /// the limit. Revision-guarded like every other write.
+  Future<void> discard({
+    required ProjectManifest project,
+    required String candidateId,
+  }) async {
+    final raw = project.metadata[metadataKey];
+    if (raw is! Map || raw['schemaVersion'] != schemaVersion) {
+      throw const FormatException(
+        'Invalid or unsupported rerun candidate store',
+      );
+    }
+    final items = List<dynamic>.of(raw['items'] as List);
+    final kept = [
+      for (final item in items)
+        if (item is Map && item['id'] != candidateId) item,
+    ];
+    if (kept.length == items.length) {
+      throw const TranscriptionException.input('候选版本不存在，未删除');
+    }
+    final container = <String, dynamic>{
+      'schemaVersion': schemaVersion,
+      'items': kept,
+    };
+    final metadata = Map<String, dynamic>.from(project.metadata)
+      ..[metadataKey] = container;
+    try {
+      await _projects.updateProjectIfUnchanged(
+        project.copyWith(metadata: metadata),
+        expectedRevision: project.revision,
+      );
+    } on ProjectUpdateConflictException {
+      throw const TranscriptionException.input('删除期间工程已变化，候选未删除');
+    }
   }
 }
 

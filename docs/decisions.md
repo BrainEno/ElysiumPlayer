@@ -1820,3 +1820,86 @@
 - 状态：已实施；forced-keys 重放的 merged.correctedLines 等重放口径
   随语义退役（改为 outcomes 口径）；MCP 互通与真机复核流待 Windows
   实机验证。
+
+## D-096 碎片行合并提案（T6，D-094 尾项）
+
+- 日期：2026-12-17
+- 背景：D-094 的 T5 拆行提案把「一行吞两句」的错合并行带进校对复核，
+  反向形态「一句被识别停顿切出碎片」却只存在于编辑器手动工具
+  「整理断行」（`LyricStructureAdvisor` 的 mergeFragment 建议），
+  一键校对复核链看不到——碎片行仍要人工逐行处理。D-094 状态行点名
+  「单行只拆一次（不递归、不做碎片合并——合并属独立提案形态，
+  留后续）」，本轮补上这一独立提案形态（T6）。
+- 决定：
+  1. **启发与构造不另立**：碎片判定、间隔闸与排除（空行/样板/注释/
+     「建议补入」行）逐字复用「整理断行」的 `LyricStructureAdvisor`
+     （sung weight ≤ 2 或时长 < 700ms 为碎片候选，静默 ≤ 350ms，
+     合并后行宽不超上限）；合并行构造复用 `LyricLineStructureService.
+     merge`（前行 id 存续、并集时长、较弱置信、词级时序拼接、语言
+     感知连接）。手动工具与校对复核给出的建议永远一致。
+  2. **提案形态（T5 镜像）**：前行携带 `ProofreadLineResult.
+     mergeProposal`（merged 行+absorbedIndex=后行行号），后行的复核项
+     由装配层抑制；复核项新增 `absorbedSourceIndices`——接受=两行并成
+     一行（前行 id 存续，时长取并集），拒绝=两行按草稿序原样放回，
+     同一勾选同生共死。理由 `ProofreadReason.fragmentMerge`、强制
+     琥珀、proposedDocument 逐字不动、绝不自动应用。
+  3. **保守闸**：任一行带 T5 拆行提案即放弃该对（一行只被一种结构
+     提案触碰）；手动编辑行由 advisor 原样跳过；合成器的吸收行消费闸
+     无论勾选与否都消费吸收行（防恢复段/他项重复出行），拒绝时按
+     草稿序放回（前于主行的先出、后于主行的后出）。
+- 影响：domain `lyric_line_merge_analyzer.dart`（新，
+  `LyricLineMergeAnalyzer`/`LyricLineMergeProposal`）、
+  `proofread_result.dart`（ProofreadReason 枚举+mergeProposal）、
+  `asr_first_pipeline.dart`（后置映射+被并行理由并入前项）、
+  `proofread_review_proposal.dart`（absorbedSourceIndices）、
+  `proofread_review_assembler.dart`（抑制+映射）、
+  `proofread_document_composer.dart`（吸收语义）；presentation
+  `lyric_review_strings.dart`；测试 `lyric_line_merge_test.dart`（新，
+  分析器启发/管线携带/装配映射/合成原子语义，复用
+  expectProofreadPipelineInvariants）、`lyric_review_strings_test.dart`
+  （穷举表）。MCP 目录、批次校对屏、编辑器「整理断行」与 pinned 串
+  均未触碰。
+- 状态：已实施；合并方向沿用 advisor 既有「择近并入、落在前行」口径；
+  真机复核流待 Windows 实机验证；不代表准确率提升，碎片判定只是
+  字重/时长启发，一律琥珀人工确认。
+
+## D-097 界面七项修正与本地代理工作台（重跑候选流、校对菜单瘦身）
+
+- 日期：2026-12-17
+- 背景：用户三张截图点名七个界面问题（字形混排、播放控制左对齐、主屏无
+  歌词开启钮、行首播放指示器上浮、校对下拉排版对齐差且项多、识别工程无
+  重跑引擎入口、MCP 是摆设），要求一轮全改：先计划、有效码不掺测试、
+  用大白话总结。其中 MCP 与重跑两条尤其指出「服务在、入口无」的摆设病。
+- 决定：
+  1. **字体**：`AppTypography.applyMonospace` 把中文字族 fallback 带进
+     等宽样式；所有 `fontFamily: 'monospace'` 直写点（识别就绪页元数据、
+     导出预览、代理工作台令牌行）一律改走它。单字同字族基线不破。
+  2. **歌词显示按钮**：主屏徽标行一枚图标钮循环「关→默认显示（静态
+     列表，只标当前行）→滚动歌词（跟随播放）→关」，面板挂在播放卡下，
+     文本来自配对歌词工程（resolver→ProjectManifest.lyricDocument），
+     点行走 seek，与其余播放面一致（D-052 时间轴恒录音本地）。
+  3. **校对菜单**：先对齐（22px 图标列+单行标题/单行说明+固定 372 宽
+     +分区表头同网格），再砍项——只留校对真用的（一键/智能/参考对齐/
+     有人声没歌词/恢复删除行/查找替换/整理断行/单项检查/对比回滚）；
+     打谱打轴与段落重识别收进一个「更多工具」折叠子菜单（砍出视线、
+     不砍掉功能）；设置入口删除（设置页独有）。
+  4. **重跑识别**：引擎按钮（Qwen 单独识别/Whisper 单独识别）挂在工程
+     动作面板「重新识别歌词」下，走既有 `IndependentProjectRerunWorkflow`；
+     结果一律先存候选（ProjectRerunCandidateStore 上限内）、逐行对比
+     （IndependentSnapshotComparison）后才可「采用候选歌词」——采用以
+     候选记录的基准行做 revision-guarded 写入，来源记入
+     `independentRerunApply`，原稿存于候选记录可回退（一撤销点）。
+     「保留当前歌词」零改动。
+  5. **MCP 用户可见**：`AgentActivityRecord` 事件流水（propose/apply
+     每次写侧调用一行）挂进 `AgentMcpService.activityLog`；工作台对话框
+     显示服务状态、连接地址/一次性令牌（可复制）与操作记录；`buildAgentMcpService`
+     记忆化为单实例，设置卡与工作台同服务同账本。入口：校对菜单
+     「本地代理校对（MCP）」+设置卡「打开工作台」。
+  6. **指示器与控制组**：编辑器行首列（行号/正在播放图标/试听钮）一律
+     垂直居中；播放控制组在详情列内 `Center` 居中。
+- 影响：player/lyrics/project/settings/transcription/app 六域 UI 与装配
+  （详见 entry Files）；`feature_dependency_baseline.dart` 增两条
+  presentation 边（工程详情→重跑对话框、设置卡→工作台）；菜单测试按
+  瘦身后顺序改写。既有识别管线、校对提案语义、MCP 工具契约均不动。
+- 状态：已实施；菜单瘦身后专家工具仍可达（更多工具子菜单）；重跑候选
+  采用流与代理工作台待 Windows 实机复核；不代表识别准确率提升。

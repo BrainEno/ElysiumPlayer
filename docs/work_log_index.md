@@ -1,6 +1,6 @@
 # Work Log Index
 
-> Navigation snapshot through 2026-12-16. Verify Git/current code before treating follow-up notes as unresolved.
+> Navigation snapshot through 2026-12-17. Verify Git/current code before treating follow-up notes as unresolved.
 
 ## Read order
 
@@ -19,6 +19,8 @@
 - `docs/handoff.md` — single-slot interruption handoff; overwrite before ending a session.
 
 ## Recent work areas
+
+- **Player UI sharpening and agent proofreading (2026-12-17):** seven screenshot-driven fixes land in one round — one-typeface leak fixes, centred transport controls, a lyric display button (默认显示 ⇄ 滚动歌词), a centred now-playing row icon, an aligned and pruned proofread menu, 重跑识别 engine buttons with a reviewable candidate flow, and the MCP workbench that shows what the local agent does (D-097). See the [2026-12-17 17:30 entry](log/entries/2026-12-17-1730-sharpen-player-ui-and-hand-proofread-to-agent.md).
 
 - **One-click proofread P0 (2026-12-12):** every pass now previews its per-row word-level diffs before saving with one confirmation, the noMatch fallback can salvage high-confidence rows without inserting anything, and pass errors surface instead of dying silently (D-088). See the [2026-12-12 12:10 entry](log/entries/2026-12-12-1210-preview-one-click-proofread-changes-before-saving.md).
 

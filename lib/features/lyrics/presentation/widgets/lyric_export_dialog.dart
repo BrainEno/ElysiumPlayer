@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../project/domain/models/lyric_document.dart';
@@ -218,9 +219,10 @@ class _LyricExportDialogState extends State<LyricExportDialog> {
           ),
           child: SelectableText(
             _preview(),
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
-              color: AppColors.textSecondary,
+            style: AppTypography.applyMonospace(
+              theme.textTheme.bodySmall!.copyWith(
+                color: AppColors.textSecondary,
+              ),
             ),
           ),
         ),

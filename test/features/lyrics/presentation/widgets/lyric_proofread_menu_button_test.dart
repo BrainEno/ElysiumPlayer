@@ -119,11 +119,10 @@ void main() {
       LyricProofreadMenuButton.smartProofreadTitle,
       LyricProofreadGroup.text.label,
       LyricFindReplaceStrings.actionTitle,
-      LyricProofreadGroup.timing.label,
-      '打轴（边听边标时间）',
       LyricProofreadGroup.checks.label,
       LyricProofreadGroup.review.label,
       '恢复对齐前版本',
+      LyricProofreadGroup.more.label,
     ];
     final tops = [
       for (final text in expectedOrder) tester.getTopLeft(find.text(text)).dy,
@@ -135,11 +134,13 @@ void main() {
         reason: '${expectedOrder[index]} after ${expectedOrder[index - 1]}',
       );
     }
-    // Section titles are labels, not extra actions; the checks are one
-    // collapsed submenu until it is opened.
-    expect(find.byType(MenuItemButton), findsNWidgets(4));
-    expect(find.byType(SubmenuButton), findsOneWidget);
+    // Section titles are labels, not extra actions; the checks and the
+    // expert tools each sit in one collapsed submenu until opened. The
+    // pruned menu keeps the timing tools off the top level (round 68).
+    expect(find.byType(MenuItemButton), findsNWidgets(3));
+    expect(find.byType(SubmenuButton), findsNWidgets(2));
     expect(find.text('清理识别文本'), findsNothing);
+    expect(find.text('打轴（边听边标时间）'), findsNothing);
     expect(find.byType(Divider), findsNWidgets(4));
 
     await tester.tap(find.text(LyricProofreadGroup.checks.label));

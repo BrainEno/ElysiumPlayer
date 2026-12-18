@@ -23,6 +23,22 @@ import '../services/reference_alignment_restore_service.dart';
 import 'apply_reference_alignment_use_case.dart';
 import 'proofread_proposal.dart';
 
+/// One line in the workbench's agent journal (round 68): what tool ran,
+/// what it did in plain words, and to which project.
+class AgentActivityRecord {
+  const AgentActivityRecord({
+    required this.occurredAt,
+    required this.tool,
+    required this.summary,
+    this.projectId,
+  });
+
+  final DateTime occurredAt;
+  final String tool;
+  final String summary;
+  final String? projectId;
+}
+
 /// Tool implementations; [tools] hands the registry to [McpServer].
 class AgentAdjudicationTools {
   AgentAdjudicationTools({
@@ -30,6 +46,7 @@ class AgentAdjudicationTools {
     required this.search,
     required this.matcher,
     required this.proofreadApplier,
+    this.onActivity,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -37,6 +54,11 @@ class AgentAdjudicationTools {
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
   final ProofreadProposalApplier proofreadApplier;
+
+  /// Records what the agent did so the workbench can show it to the user
+  /// (round 68): every write-side tool call becomes one journal line.
+  final void Function(AgentActivityRecord record)? onActivity;
+
   final DateTime Function() _clock;
 
   final Map<String, _SearchCache> _searches = {};
@@ -468,6 +490,14 @@ class AgentAdjudicationTools {
           : null,
       decisions: List.unmodifiable(decisions),
     );
+    onActivity?.call(
+      AgentActivityRecord(
+        occurredAt: _clock(),
+        tool: 'propose_corrections',
+        summary: '提交修改建议：${decisions.length} 条决策，等待 apply',
+        projectId: project.id,
+      ),
+    );
     return <String, dynamic>{
       'proposalId': proposalId,
       'projectId': project.id,
@@ -512,6 +542,14 @@ class AgentAdjudicationTools {
       manualLineIds: _manualIds(document),
     );
     if (!result.changed) {
+      onActivity?.call(
+        AgentActivityRecord(
+          occurredAt: _clock(),
+          tool: 'apply_proposal',
+          summary: '检查建议 $proposalId：无需改动，歌词未变化',
+          projectId: project.id,
+        ),
+      );
       return <String, dynamic>{
         'changed': false,
         'projectId': project.id,
@@ -529,6 +567,14 @@ class AgentAdjudicationTools {
         expectedRevision: expected,
       );
       _proposals.remove(proposalId);
+      onActivity?.call(
+        AgentActivityRecord(
+          occurredAt: _clock(),
+          tool: 'apply_proposal',
+          summary: '已应用建议 $proposalId：改动 ${result.appliedCount} 行（撤销点已留）',
+          projectId: saved.id,
+        ),
+      );
       return <String, dynamic>{
         'changed': true,
         'projectId': saved.id,

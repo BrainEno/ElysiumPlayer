@@ -8,6 +8,7 @@ import '../features/project/domain/models/project_manifest.dart';
 import '../features/project/domain/services/project_deletion_service.dart';
 import '../features/project/presentation/project_detail_dependencies.dart';
 import '../features/project/presentation/project_list_dependencies.dart';
+import '../features/transcription/data/services/independent_project_rerun_workflow.dart';
 import 'app_services.dart';
 import 'transcription_assembly.dart';
 
@@ -33,6 +34,13 @@ ProjectDetailDependencies assembleProjectDetailDependencies(
     asrRuntimeSetupDependencies: assembleAsrRuntimeSetupDependencies(services),
     deletionService: assembleProjectDeletionService(services),
     reviewCounter: countProjectLyricReview,
+    independentRerun: IndependentProjectRerunWorkflow(
+      projects: services.projectRepository,
+      settings: services.transcriptionSettingsStore,
+      profiles: services.transcriptionProfileResolver,
+      runtime: services.asrRuntimeManager,
+      resources: services.asrResourceCoordinator,
+    ),
     exportLyrics: (context, project) async {
       await lyricExport.export(
         context,

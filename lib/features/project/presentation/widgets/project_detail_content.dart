@@ -65,6 +65,13 @@ class ProjectDetailContent extends StatelessWidget {
   /// Null hides 导出歌词 (D-089).
   final VoidCallback? onExport;
 
+  /// 重跑识别 engine buttons (round 68); null hides them.
+  final VoidCallback? onRerunQwen;
+  final VoidCallback? onRerunWhisper;
+
+  /// Saved rerun candidates waiting for review.
+  final int rerunCandidateCount;
+
   /// Null hides 删除工程.
   final VoidCallback? onDelete;
   final bool deleteEnabled;
@@ -92,6 +99,9 @@ class ProjectDetailContent extends StatelessWidget {
     required this.onConfigureTranscription,
     required this.onOpenEditor,
     this.onExport,
+    this.onRerunQwen,
+    this.onRerunWhisper,
+    this.rerunCandidateCount = 0,
     this.onDelete,
     this.deleteEnabled = true,
     this.review,
@@ -212,6 +222,9 @@ class ProjectDetailContent extends StatelessWidget {
                                   onConfigureTranscription,
                               onOpenEditor: onOpenEditor,
                               onExport: onExport,
+                              onRerunQwen: onRerunQwen,
+                              onRerunWhisper: onRerunWhisper,
+                              rerunCandidateCount: rerunCandidateCount,
                             ),
                             const SizedBox(height: AppSpacing.md),
                             ProjectDetailMetadataCard(project: project),

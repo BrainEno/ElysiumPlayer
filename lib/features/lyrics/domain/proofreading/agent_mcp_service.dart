@@ -35,6 +35,11 @@ class AgentMcpService {
 
   McpServerHandle? _handle;
 
+  /// The workbench journal (round 68): every write-side tool call the agent
+  /// makes, newest first. The workbench dialog reads this to show the user
+  /// what the agent has been doing instead of leaving MCP a black box.
+  final List<AgentActivityRecord> activityLog = [];
+
   bool get isRunning => _handle != null;
 
   AgentMcpEndpoint? get endpoint {
@@ -52,6 +57,7 @@ class AgentMcpService {
       search: search,
       matcher: matcher,
       proofreadApplier: const ProofreadProposalApplier(),
+      onActivity: _record,
       clock: _clock,
     );
     final handle = await McpServer.start(
@@ -59,6 +65,13 @@ class AgentMcpService {
       serverName: 'LyricForgeKTV',
     );
     _handle = handle;
+    _record(
+      AgentActivityRecord(
+        occurredAt: _clock(),
+        tool: 'mcp_server',
+        summary: 'MCP 服务已启动，等待本地代理连接',
+      ),
+    );
     return AgentMcpEndpoint(endpoint: handle.endpoint, token: handle.token);
   }
 
@@ -66,5 +79,20 @@ class AgentMcpService {
     final handle = _handle;
     _handle = null;
     await handle?.close();
+    _record(
+      AgentActivityRecord(
+        occurredAt: _clock(),
+        tool: 'mcp_server',
+        summary: 'MCP 服务已停止',
+      ),
+    );
+  }
+
+  /// Appends one journal line, newest first, capped at 200.
+  void _record(AgentActivityRecord record) {
+    activityLog.insert(0, record);
+    if (activityLog.length > 200) {
+      activityLog.removeRange(200, activityLog.length);
+    }
   }
 }

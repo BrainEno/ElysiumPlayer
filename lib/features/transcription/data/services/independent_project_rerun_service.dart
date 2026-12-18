@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/repositories/project_repository.dart';
+import '../../domain/models/independent_rerun_models.dart';
 import '../../domain/models/spoken_language.dart';
 import '../../domain/models/transcription_models.dart';
 import '../../domain/services/transcription_service.dart';
@@ -10,46 +11,7 @@ import 'asr_evidence_audio_verifier.dart';
 import 'project_recognition_hints.dart';
 import 'project_transcription_input.dart';
 
-enum IndependentRerunEngine { qwen, whisper }
-
-/// An ephemeral pair for review, not a saved project version or an apply token.
-/// Documents are decoded afresh so mutations by a caller do not alter snapshots.
-class IndependentRerunCandidate {
-  final String projectId;
-  final int projectRevision;
-  final IndependentRerunEngine engine;
-  final String inputAudioPath;
-  final String inputAudioSha256;
-
-  /// Configuration identifiers only; they do not prove model file contents.
-  final String modelReference;
-  final String? alignerReference;
-  final String requestedLanguage;
-  final String detectedLanguage;
-  final String _originalJson;
-  final String _candidateJson;
-
-  IndependentRerunCandidate({
-    required this.projectId,
-    required this.projectRevision,
-    required this.engine,
-    required this.inputAudioPath,
-    required this.inputAudioSha256,
-    required this.modelReference,
-    required this.alignerReference,
-    required this.requestedLanguage,
-    required this.detectedLanguage,
-    required LyricDocument original,
-    required LyricDocument candidate,
-  }) : _originalJson = jsonEncode(original.toJson()),
-       _candidateJson = jsonEncode(candidate.toJson());
-
-  LyricDocument get original =>
-      LyricDocument.fromJson(jsonDecode(_originalJson) as Map<String, dynamic>);
-  LyricDocument get candidate => LyricDocument.fromJson(
-    jsonDecode(_candidateJson) as Map<String, dynamic>,
-  );
-}
+export '../../domain/models/independent_rerun_models.dart';
 
 /// Runs exactly one chosen engine, without writing the project or its lyrics.
 /// Each factory must return a new exclusively owned adapter, never a shared one.

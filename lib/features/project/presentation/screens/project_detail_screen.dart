@@ -14,6 +14,7 @@ import '../../../transcription/domain/services/project_accompaniment_generator.d
 import '../../../transcription/domain/services/project_transcription_workflow.dart';
 import '../../../transcription/domain/services/transcription_settings_store.dart';
 import '../../../transcription/presentation/widgets/asr_runtime_setup_dialog.dart';
+import '../../../transcription/presentation/widgets/independent_rerun_dialog.dart';
 import '../../domain/models/lyric_review_overview.dart';
 import '../../domain/models/project_manifest.dart';
 import '../../domain/repositories/project_repository.dart';
@@ -65,6 +66,10 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   /// several times a second, and counting walks every lyric line.
   ProjectManifest? _reviewSource;
   ProjectLyricReviewOverview? _review;
+
+  /// The saved rerun-candidate count of [_rerunCountSource] (round 68).
+  ProjectManifest? _rerunCountSource;
+  int _rerunCount = 0;
 
   /// The workflow's 自动生成伴奏, when this device can separate.
   ProjectAccompanimentGenerator? get _accompanimentGenerator {
@@ -583,6 +588,37 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     await _transcriptionWorkflow.cancel();
   }
 
+  /// 重跑识别 (round 68): run one engine and review the candidate before
+  /// anything replaces the current lyrics. Both engine buttons share the
+  /// dialog; it opens on the pick step where the engine is chosen. The page
+  /// refreshes on close either way — a discard or an adopt both change the
+  /// saved-candidate count shown in the action panel.
+  Future<void> _openIndependentRerun(ProjectManifest project) async {
+    final workflow = widget.dependencies.independentRerun;
+    if (workflow == null) return;
+    await IndependentRerunDialog.show(
+      context,
+      repository: widget.dependencies.projectRepository,
+      workflow: workflow,
+      project: project,
+    );
+    if (mounted) await _refreshProject();
+  }
+
+  /// Saved rerun candidates of [project], memoised per loaded copy like
+  /// [_reviewOf]. Corrupt metadata reads as zero instead of failing the page.
+  int _rerunCandidatesOf(ProjectManifest project) {
+    if (identical(project, _rerunCountSource)) return _rerunCount;
+    _rerunCountSource = project;
+    final review = widget.dependencies.independentRerun;
+    if (review == null) return _rerunCount = 0;
+    try {
+      return _rerunCount = review.readSavedRerunCandidates(project).length;
+    } on Object {
+      return _rerunCount = 0;
+    }
+  }
+
   /// The editor's 建议复核 counts for [project]; null without lyrics or a
   /// counter. Counted again only when a different copy is loaded.
   ProjectLyricReviewOverview? _reviewOf(ProjectManifest project) {
@@ -645,6 +681,13 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             onExport: widget.dependencies.exportLyrics == null
                 ? null
                 : () => _exportLyrics(project),
+            onRerunQwen: widget.dependencies.independentRerun == null
+                ? null
+                : () => _openIndependentRerun(project),
+            onRerunWhisper: widget.dependencies.independentRerun == null
+                ? null
+                : () => _openIndependentRerun(project),
+            rerunCandidateCount: _rerunCandidatesOf(project),
             onDelete: widget.dependencies.deletionService == null
                 ? null
                 : () => _deleteProject(project),

@@ -1,5 +1,6 @@
 import '../../../project/domain/models/lyric_document.dart';
 import 'lyric_line_break_analyzer.dart';
+import 'lyric_line_merge_analyzer.dart';
 
 enum ProofreadVerdict { locked, green, amber }
 
@@ -22,6 +23,7 @@ enum ProofreadReason {
   importWarning,
   noTimingEvidence,
   lineBreakSplit,
+  fragmentMerge,
 }
 
 enum ProofreadRisk { low, medium, high }
@@ -119,6 +121,11 @@ class ProofreadLineResult {
   /// [line] 为前半行，本行强制琥珀复核。提案绝不自动应用。
   final LyricLineSplitProposal? splitProposal;
 
+  /// 碎片合并提案（T6）：后行碎片并入本行；不为空时本行强制琥珀复核，
+  /// 被并行（[LyricLineMergeProposal.absorbedIndex]）的复核项由装配层
+  /// 抑制，与本项同生共死。提案绝不自动应用。
+  final LyricLineMergeProposal? mergeProposal;
+
   ProofreadLineResult({
     required this.lineId,
     required this.line,
@@ -127,6 +134,7 @@ class ProofreadLineResult {
     required this.risk,
     List<TimedLyricToken> tokens = const [],
     this.splitProposal,
+    this.mergeProposal,
   }) : reasons = Set.unmodifiable(reasons),
        tokens = List.unmodifiable(tokens);
 }

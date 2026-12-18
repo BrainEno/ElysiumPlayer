@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../lyrics/domain/proofreading/agent_mcp_service.dart';
+import '../../../lyrics/presentation/widgets/agent_mcp_workbench_dialog.dart';
 import 'settings_section_card.dart';
 
 /// Start/stop and connection details for the local agent's MCP link.
@@ -24,7 +25,6 @@ class AgentMcpSettingsCard extends StatefulWidget {
 }
 
 class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
-  AgentMcpEndpoint? _endpoint;
   bool _busy = false;
   String? _error;
 
@@ -35,9 +35,9 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
       _error = null;
     });
     try {
-      final endpoint = await widget.service.start();
+      await widget.service.start();
       if (!mounted) return;
-      setState(() => _endpoint = endpoint);
+      setState(() {});
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _error = '启动失败：$error');
@@ -55,7 +55,7 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
     try {
       await widget.service.stop();
       if (!mounted) return;
-      setState(() => _endpoint = null);
+      setState(() {});
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _error = '停止失败：$error');
@@ -67,7 +67,9 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final endpoint = _endpoint;
+    // The service is the source of truth: the workbench dialog may have
+    // started or stopped it too (round 68).
+    final endpoint = widget.service.endpoint;
 
     return SettingsSectionCard(
       icon: Icons.handyman_outlined,
@@ -123,6 +125,14 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
                   icon: const Icon(Icons.stop_outlined),
                   label: Text(_busy ? '正在停止' : '停止代理接入'),
                 ),
+              OutlinedButton.icon(
+                onPressed: () => AgentMcpWorkbenchDialog.show(
+                  context,
+                  service: widget.service,
+                ),
+                icon: const Icon(Icons.dashboard_outlined),
+                label: const Text('打开工作台'),
+              ),
             ],
           ),
         ],

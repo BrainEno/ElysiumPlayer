@@ -66,6 +66,15 @@ abstract final class AppTypography {
   static TextStyle apply(TextStyle style) =>
       style.copyWith(fontFamily: family, fontFamilyFallback: fallback);
 
+  /// [style] in a fixed-pitch family, with the same Chinese fallback chain.
+  ///
+  /// A raw `fontFamily: 'monospace'` drops every fallback the theme carries,
+  /// so a Chinese character in a code-like surface (an export preview, a
+  /// metadata value) falls back per character again and a label mixes
+  /// typefaces. The chain rides along here instead.
+  static TextStyle applyMonospace(TextStyle style) =>
+      style.copyWith(fontFamily: 'monospace', fontFamilyFallback: fallback);
+
   /// [theme] with the interface fonts.
   static TextTheme applyToTheme(TextTheme theme) =>
       theme.apply(fontFamily: family, fontFamilyFallback: fallback);

@@ -9,6 +9,7 @@ import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/auto_proofr
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_editor_actions.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_editor_review_controls.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_editor_toolbar.dart';
+import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_proofread_menu_button.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_tap_sync_dialog.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/playback_state.dart';
 import 'package:lyric_forge_ktv/features/player/presentation/widgets/seekable_progress_bar.dart';
@@ -574,6 +575,9 @@ void main() {
     await tester.pumpAndSettle();
     // Only the tools the group offers are listed; 智能校对 is not among them.
     expect(find.text('智能校对'), findsNothing);
+    // 打轴 lives in the 更多工具 submenu after the round 68 prune.
+    await tester.tap(find.text(LyricProofreadGroup.more.label));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(LyricTapSyncStrings.actionTitle));
     await tester.pumpAndSettle();
     expect(tools, [LyricBatchTextTool.tapSync]);

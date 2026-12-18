@@ -32,14 +32,11 @@ enum LyricProofreadAction {
   autoProofread(LyricProofreadGroup.correction),
   smartProofread(LyricProofreadGroup.correction),
   referenceAlignment(LyricProofreadGroup.correction),
-  spanRecognition(LyricProofreadGroup.correction),
+  agentWorkbench(LyricProofreadGroup.correction),
   vocalGapRecognition(LyricProofreadGroup.correction),
   restoreRemovedLines(LyricProofreadGroup.correction),
   findReplace(LyricProofreadGroup.text),
   lineStructure(LyricProofreadGroup.text),
-  tapSync(LyricProofreadGroup.timing),
-  wordTap(LyricProofreadGroup.timing),
-  timingShift(LyricProofreadGroup.timing),
   textCleanup(LyricProofreadGroup.checks),
   asrLoopCheck(LyricProofreadGroup.checks),
   repetitionConsistency(LyricProofreadGroup.checks),
@@ -49,7 +46,11 @@ enum LyricProofreadAction {
   wordTimingCheck(LyricProofreadGroup.checks),
   viewComparison(LyricProofreadGroup.review),
   undoAlignment(LyricProofreadGroup.review),
-  restoreBackup(LyricProofreadGroup.review);
+  restoreBackup(LyricProofreadGroup.review),
+  spanRecognition(LyricProofreadGroup.more),
+  tapSync(LyricProofreadGroup.more),
+  wordTap(LyricProofreadGroup.more),
+  timingShift(LyricProofreadGroup.more);
 
   const LyricProofreadAction(this.group);
 
@@ -73,7 +74,12 @@ enum LyricProofreadGroup {
   checks('单项检查', detail: '一键校对已包含清理、循环、重复段落和时间轴检查；这里可逐项查看', collapsed: true),
 
   /// Looking at and rolling back the last alignment.
-  review('对比与回滚');
+  review('对比与回滚'),
+
+  /// Re-recognising a span and the word-level timing tools: expert work,
+  /// not proofreading. One tucked submenu keeps them reachable without
+  /// weighing on the everyday menu (round 68 prune).
+  more('更多工具', detail: '重新识别段落、打轴与逐字打谱等进阶工具', collapsed: true);
 
   const LyricProofreadGroup(this.label, {this.detail, this.collapsed = false});
 
@@ -99,6 +105,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
     this.onAutoProofread,
     this.onSmartProofread,
     this.onReferenceAlignment,
+    this.onAgentWorkbench,
     this.onRepetitionConsistency,
     this.onTextCleanup,
     this.onAsrLoopCheck,
@@ -140,6 +147,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
       onAutoProofread: actions.onAutoProofread,
       onSmartProofread: actions.onSmartProofread,
       onReferenceAlignment: actions.onReferenceAlignment,
+      onAgentWorkbench: actions.onAgentWorkbench,
       onRepetitionConsistency: tool(LyricBatchTextTool.repetitionConsistency),
       onTextCleanup: tool(LyricBatchTextTool.textCleanup),
       onAsrLoopCheck: tool(LyricBatchTextTool.asrLoopCheck),
@@ -169,6 +177,10 @@ class LyricProofreadMenuButton extends StatelessWidget {
 
   /// 粘贴参考歌词校对 — aligns a pasted reference and can replace timing.
   final VoidCallback? onReferenceAlignment;
+
+  /// 本地代理校对工作台 (MCP): the agent does the proofreading under
+  /// supervision (round 68).
+  final VoidCallback? onAgentWorkbench;
 
   /// 重复段落一致性检查: unifies repeats (choruses) recognised differently.
   final VoidCallback? onRepetitionConsistency;
@@ -237,14 +249,25 @@ class LyricProofreadMenuButton extends StatelessWidget {
     if (groups.isEmpty) return const SizedBox.shrink();
 
     return MenuAnchor(
+      style: const MenuStyle(
+        minimumSize: WidgetStatePropertyAll(Size(372, 0)),
+        maximumSize: WidgetStatePropertyAll(Size(372, 560)),
+        visualDensity: VisualDensity.compact,
+      ),
       menuChildren: [
         for (final (index, group) in groups.indexed) ...[
           if (index > 0) const Divider(height: 1),
           if (group.$1.collapsed)
             SubmenuButton(
-              leadingIcon: const Icon(Icons.checklist_rounded, size: 18),
+              style: _kRowButtonStyle,
               menuChildren: [for (final item in group.$2) _menuItem(item)],
-              child: _MenuLabel(title: group.$1.label, detail: group.$1.detail),
+              child: _MenuLabel(
+                icon: group.$1 == LyricProofreadGroup.checks
+                    ? Icons.checklist_rounded
+                    : Icons.explore_outlined,
+                title: group.$1.label,
+                detail: group.$1.detail,
+              ),
             )
           else ...[
             _GroupHeader(group.$1.label),
@@ -269,7 +292,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
           );
         }
         return Tooltip(
-          message: '校对：一键校对、重新识别、文本与时间轴整理、单项检查',
+          message: '校对：一键校对、文本整理、单项检查与回滚',
           child: FilledButton.tonalIcon(
             onPressed: open,
             icon: const Icon(Icons.spellcheck_rounded, size: 18),
@@ -280,10 +303,13 @@ class LyricProofreadMenuButton extends StatelessWidget {
     );
   }
 
+  /// One aligned row: a fixed-width icon column, then the title and the
+  /// one-line explanation, both left-aligned on the same edge and clipped to
+  /// one line so every row shares one height (round 68 layout pass).
   static Widget _menuItem(_ProofreadMenuItem item) => MenuItemButton(
+    style: _kRowButtonStyle,
     onPressed: item.onPressed,
-    leadingIcon: Icon(item.icon, size: 18),
-    child: _MenuLabel(title: item.title, detail: item.detail),
+    child: _MenuLabel(icon: item.icon, title: item.title, detail: item.detail),
   );
 
   /// Available entries per group; groups without any entry are left out.
@@ -292,6 +318,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
       LyricProofreadAction.autoProofread: onAutoProofread,
       LyricProofreadAction.smartProofread: onSmartProofread,
       LyricProofreadAction.referenceAlignment: onReferenceAlignment,
+      LyricProofreadAction.agentWorkbench: onAgentWorkbench,
       LyricProofreadAction.repetitionConsistency: onRepetitionConsistency,
       LyricProofreadAction.textCleanup: onTextCleanup,
       LyricProofreadAction.asrLoopCheck: onAsrLoopCheck,
@@ -347,6 +374,10 @@ class LyricProofreadMenuButton extends StatelessWidget {
       LyricProofreadAction.referenceAlignment => (
         ReferenceLyricPurpose.alignment.title,
         ReferenceLyricPurpose.alignment.menuDetail,
+      ),
+      LyricProofreadAction.agentWorkbench => (
+        '本地代理校对（MCP）',
+        '启动本地服务，让接入的 AI 代理替你核对校对；它的操作留痕可复查',
       ),
       LyricProofreadAction.repetitionConsistency => (
         LyricRepetitionStrings.actionTitle,
@@ -419,6 +450,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
       LyricProofreadAction.autoProofread => Icons.bolt_rounded,
       LyricProofreadAction.smartProofread => Icons.auto_awesome_rounded,
       LyricProofreadAction.referenceAlignment => Icons.auto_fix_high_rounded,
+      LyricProofreadAction.agentWorkbench => Icons.smart_toy_outlined,
       LyricProofreadAction.repetitionConsistency =>
         Icons.library_add_check_rounded,
       LyricProofreadAction.textCleanup => Icons.cleaning_services_rounded,
@@ -445,6 +477,15 @@ class LyricProofreadMenuButton extends StatelessWidget {
   }
 }
 
+/// One button row: the same width and padding on every entry so the icon
+/// column and both text lines line up across sections and submenus.
+const ButtonStyle _kRowButtonStyle = ButtonStyle(
+  padding: WidgetStatePropertyAll(
+    EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  ),
+  minimumSize: WidgetStatePropertyAll(Size(348, 0)),
+);
+
 class _ProofreadMenuItem {
   const _ProofreadMenuItem({
     required this.title,
@@ -459,7 +500,8 @@ class _ProofreadMenuItem {
   final VoidCallback onPressed;
 }
 
-/// Non-interactive section title inside the menu.
+/// Non-interactive section title inside the menu, on the same grid as the
+/// rows: 22 px icon column + 10 px gap + label column.
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader(this.label);
 
@@ -471,13 +513,26 @@ class _GroupHeader extends StatelessWidget {
     return Semantics(
       header: true,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-        child: Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: AppColors.textSecondary,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.4,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: SizedBox(
+          width: 324,
+          child: Row(
+            children: [
+              const SizedBox(width: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -485,30 +540,59 @@ class _GroupHeader extends StatelessWidget {
   }
 }
 
+/// The aligned content of a row or submenu entry: fixed icon column, then a
+/// single-line title over a single-line explanation. Both lines clip with an
+/// ellipsis instead of wrapping, so every row keeps one height and the menu
+/// reads as one grid (round 68 layout pass).
 class _MenuLabel extends StatelessWidget {
-  const _MenuLabel({required this.title, required this.detail});
+  const _MenuLabel({
+    required this.title,
+    required this.detail,
+    this.icon = Icons.chevron_right_rounded,
+  });
 
   final String title;
   final String? detail;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: [
-        Text(title, style: theme.textTheme.bodyMedium),
-        if (detail != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              detail!,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: AppColors.textTertiary,
+        SizedBox(
+          width: 22,
+          child: Icon(icon, size: 18, color: AppColors.textSecondary),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
+              if (detail != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    detail!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.textTertiary,
+                    ),
+                  ),
+                ),
+            ],
           ),
+        ),
       ],
     );
   }
