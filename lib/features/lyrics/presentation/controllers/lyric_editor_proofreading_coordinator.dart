@@ -219,6 +219,7 @@ class LyricEditorProofreadingCoordinator {
         matcher: OnlineLyricMatcher(parser: referenceParser),
       ),
       tagReader: dependencies.songTagReader,
+      outcomeJournal: dependencies.outcomeJournal,
       reviewReference:
           ({required document, required revision, required input}) =>
               reviewReferenceAlignment(

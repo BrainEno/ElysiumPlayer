@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'diagnostics_assembly.dart';
 import 'ktv_recording_assembly.dart';
+import 'online_lyric_diagnostics_assembly.dart';
 
 import '../core/diagnostics/app_diagnostics.dart';
 import '../core/diagnostics/app_logger.dart';
@@ -494,7 +495,11 @@ class AppServices {
       microphoneService: ktvMicrophoneService,
       projectRepository: projectRepository,
       libraryRepository: localMediaLibraryRepository,
+      onlineLyricDiagnostics: buildOnlineLyricDiagnostics(),
     );
+    // Warm the source self-check quietly at launch (round 69): one probe
+    // per day, no dialog, no user data. Failures are not worth a banner.
+    unawaited(buildOnlineLyricDiagnostics().probeIfStale());
   }
 
   /// Per-consumer cancellation ownership with one shared resource gate.

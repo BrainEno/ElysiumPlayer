@@ -146,6 +146,10 @@ class SettingsScreen extends StatelessWidget {
                         ),
                         DiagnosticsSettingsCard(
                           diagnostics: dependencies.diagnostics,
+                          openOnlineLyricDiagnostics:
+                              dependencies.openOnlineLyricDiagnostics,
+                          onlineLyricDiagnosticsSummary:
+                              dependencies.onlineLyricDiagnosticsSummary,
                         ),
                         if (recognition) ...[
                           const SizedBox(height: AppSpacing.lg),
