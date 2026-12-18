@@ -317,7 +317,8 @@ void main() {
       expect(trend.okCount, 2);
       expect(trend.consecutiveFailures, 1);
       expect(trend.availability, closeTo(0.667, 0.01));
-      expect(trend.medianLatency, const Duration(milliseconds: 200));
+      // The median covers healthy answers only: 100ms and 300ms.
+      expect(trend.medianLatency, const Duration(milliseconds: 300));
     });
 
     test('an empty history trends to nothing', () {
