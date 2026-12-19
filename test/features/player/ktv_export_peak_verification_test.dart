@@ -196,7 +196,7 @@ class _WavWritingRunner {
   final Int16List samples;
   final List<List<String>> args = [];
 
-  Future<ProcessResult> call(String executable, List<String> arguments) async {
+  Future<ProcessResult> run(String executable, List<String> arguments) async {
     args.add(List.of(arguments));
     await Pcm16ToneBuilder.writeWav(arguments.last, samples);
     return ProcessResult(0, 0, '', '');

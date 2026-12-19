@@ -1,0 +1,253 @@
+Resolving dependencies...
+Downloading packages...
+  archive 4.5.2 (4.7.1 available)
+  code_assets 2.1.0 (2.2.0 available)
+  cross_file 0.3.5+5 (0.4.1 available)
+  cupertino_icons 1.0.9 (2.0.0 available)
+  dbus 0.7.15 (0.8.1 available)
+  file_picker 10.3.10 (13.6.3 available)
+  flutter_cache_manager 3.4.6 (3.6.0 available)
+  flutter_soloud 4.1.7 (5.6.0 available)
+  http 1.6.0 (1.7.0 available)
+  http_parser 4.1.2 (4.1.3 available)
+  image 4.12.0 (4.13.1 available)
+  jni 1.1.1 (1.3.0 available)
+  jni_flutter 1.0.4+1 (1.1.1 available)
+  jni_util 1.0.0 (1.0.1 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  mobile_scanner 7.4.2 (7.5.1 available)
+  objective_c 9.6.2 (9.6.4 available)
+  path_provider 2.1.6 (2.1.7 available)
+  path_provider_android 2.3.1 (2.3.2 available)
+  path_provider_foundation 2.6.0 (2.6.1 available)
+  path_provider_linux 2.2.2 (2.2.3 available)
+  path_provider_windows 2.3.0 (2.3.1 available)
+  petitparser 7.1.0 (7.3.0 available)
+  provider 6.1.5+1 (6.1.6 available)
+  qr 3.0.2 (4.0.1 available)
+  record 6.2.1 (7.2.0 available)
+  record_android 1.5.2 (2.3.0 available)
+  record_ios 1.2.1 (2.1.1 available)
+  record_linux 1.3.1 (2.2.0 available)
+  record_macos 1.2.2 (2.1.1 available)
+  record_platform_interface 1.6.0 (2.2.0 available)
+  record_web 1.3.0 (2.2.1 available)
+  record_windows 1.0.7 (2.4.0 available)
+  sqflite 2.4.5 (2.4.8 available)
+  sqflite_android 2.4.5 (2.4.8 available)
+  sqflite_common 2.5.14 (2.5.19 available)
+  sqflite_darwin 2.4.4+1 (2.4.6 available)
+  sqflite_platform_interface 2.4.3 (2.4.4+1 available)
+  synchronized 3.5.0 (3.6.1+3 available)
+  test_api 0.7.12 (0.7.16 available)
+  uuid 4.6.0 (4.7.0 available)
+  win32 5.15.0 (6.4.0 available)
+  xml 7.1.0 (7.2.0 available)
+Got dependencies!
+43 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Analyzing lyric-forge-ktv...                                    
+
+   info • Unnecessary cascade expression. Try using the operator '.' • lib/app/diagnostics_assembly.dart:79:3 • avoid_single_cascade_in_expression_statements
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/core/layout/app_responsive.dart:142:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/online/source_health.dart:43:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/online/source_health.dart:90:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/proofreading/asr_retiming_planner.dart:199:11 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/proofreading/asr_retiming_planner.dart:250:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/proofreading/proofread_document_composer.dart:184:11 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/proofreading/proofread_outcome_journal.dart:115:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/proofreading/reference_first_pipeline.dart:117:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/domain/proofreading/reference_first_pipeline.dart:232:11 • curly_braces_in_flow_control_structures
+   info • Constructors in '@immutable' classes should be declared as 'const'. Try adding 'const' to the constructor declaration • lib/features/lyrics/presentation/controllers/line_audition_controller.dart:83:3 • prefer_const_constructors_in_immutables
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/presentation/controllers/reference_timing_audition_coordinator.dart:77:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/presentation/controllers/reference_timing_audition_coordinator.dart:81:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/presentation/controllers/reference_timing_audition_coordinator.dart:85:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/presentation/controllers/reference_timing_audition_coordinator.dart:92:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/lyrics/presentation/controllers/reference_timing_audition_coordinator.dart:96:9 • curly_braces_in_flow_control_structures
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • lib/features/lyrics/presentation/widgets/lyric_edit_shortcuts.dart:51:9 • use_null_aware_elements
+   info • Constructors for public widgets should have a named 'key' parameter. Try adding a named parameter to the constructor • lib/features/lyrics/presentation/widgets/lyric_inspector_pane.dart:58:9 • use_key_in_widget_constructors
+   info • Constructors for public widgets should have a named 'key' parameter. Try adding a named parameter to the constructor • lib/features/lyrics/presentation/widgets/lyric_inspector_pane.dart:588:9 • use_key_in_widget_constructors
+   info • Constructors for public widgets should have a named 'key' parameter. Try adding a named parameter to the constructor • lib/features/lyrics/presentation/widgets/lyric_inspector_pane.dart:686:9 • use_key_in_widget_constructors
+   info • Constructors for public widgets should have a named 'key' parameter. Try adding a named parameter to the constructor • lib/features/lyrics/presentation/widgets/lyric_inspector_pane.dart:808:9 • use_key_in_widget_constructors
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • lib/features/lyrics/presentation/widgets/online_lyric_diagnostics_dialog.dart:373:9 • use_null_aware_elements
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/player/data/services/library_metadata_playback_session_service.dart:374:7 • curly_braces_in_flow_control_structures
+   info • The member 'dispose' overrides an inherited member but isn't annotated with '@override'. Try adding the '@override' annotation • lib/features/player/data/services/local_ktv_recording_service.dart:532:16 • annotate_overrides
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/player/data/services/remote_rebinding_playback_session_service.dart:140:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/project/data/services/file_project_accompaniment_importer.dart:43:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/asr_evidence_audio_verifier.dart:61:7 • curly_braces_in_flow_control_structures
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • lib/features/transcription/data/services/high_quality_transcription_service.dart:425:11 • use_null_aware_elements
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • lib/features/transcription/data/services/high_quality_transcription_service.dart:772:9 • use_null_aware_elements
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/independent_project_rerun_service.dart:97:9 • curly_braces_in_flow_control_structures
+   info • The import of '../../domain/models/independent_rerun_models.dart' is unnecessary because all of the used elements are also provided by the import of 'independent_project_rerun_service.dart'. Try removing the import directive • lib/features/transcription/data/services/independent_project_rerun_workflow.dart:3:8 • unnecessary_import
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/independent_project_rerun_workflow.dart:102:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/independent_project_rerun_workflow.dart:172:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/project_proofread_evidence_loader.dart:302:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/project_proofread_evidence_loader.dart:315:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/project_proofread_evidence_loader.dart:327:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/project_proofread_evidence_loader.dart:345:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/project_rerun_candidate_store.dart:39:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/reference_alignment_audio_guard.dart:29:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/reference_alignment_audio_guard.dart:44:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/reference_alignment_audio_guard.dart:84:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/reference_alignment_audio_guard.dart:87:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/reference_alignment_audio_guard.dart:89:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/resumable_chunked_transcription_service.dart:684:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/data/services/resumable_chunked_transcription_service.dart:908:9 • curly_braces_in_flow_control_structures
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • lib/features/transcription/domain/models/asr_engine_run_record.dart:347:9 • use_null_aware_elements
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:97:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:109:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:118:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:142:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:149:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:154:11 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:164:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:177:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/chunked_independent_asr_evidence.dart:183:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/fusion_timing_evidence.dart:52:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/fusion_timing_evidence.dart:68:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/fusion_timing_evidence.dart:84:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/independent_rerun_models.dart:103:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/independent_rerun_models.dart:110:9 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/independent_rerun_models.dart:139:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/domain/models/independent_rerun_models.dart:152:9 • curly_braces_in_flow_control_structures
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • lib/features/transcription/domain/models/transcription_model_identity.dart:77:7 • prefer_interpolation_to_compose_strings
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • lib/features/transcription/presentation/asr_leftover_text.dart:136:7 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • test/architecture/support/feature_dependency_graph.dart:139:5 • curly_braces_in_flow_control_structures
+   info • Statements in a while should be enclosed in a block. Try wrapping the statement in a block • test/architecture/support/feature_dependency_graph.dart:291:69 • curly_braces_in_flow_control_structures
+   info • The import of 'dart:async' is unnecessary because all of the used elements are also provided by the import of 'package:flutter_test/flutter_test.dart'. Try removing the import directive • test/features/lyrics/domain/online/source_health_test.dart:1:8 • unnecessary_import
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/features/lyrics/domain/proofreading/agent_adjudication_tools_test.dart:40:11 • use_null_aware_elements
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/features/lyrics/domain/proofreading/agent_adjudication_tools_test.dart:59:7 • use_null_aware_elements
+   info • The import of 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_review_row.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/lyric_list_pane.dart'. Try removing the import directive • test/features/lyrics/presentation/widgets/lyric_list_pane_test.dart:10:8 • unnecessary_import
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:208:20 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:208:24 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:230:22 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:230:26 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:250:22 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:250:26 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:277:22 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:277:26 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:278:27 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:278:31 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:320:39 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:320:43 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:343:24 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/lyrics/presentation/widgets/reference_timing_audition_test.dart:343:28 • unnecessary_underscores
+   info • The import of 'dart:async' is unnecessary because all of the used elements are also provided by the import of 'package:flutter_test/flutter_test.dart'. Try removing the import directive • test/features/player/data/local_store_integrity_test.dart:1:8 • unnecessary_import
+   info • Unnecessary braces in a string interpolation. Try removing the braces • test/features/transcription/asr_managed_storage_service_test.dart:181:96 • unnecessary_brace_in_string_interps
+   info • Unnecessary braces in a string interpolation. Try removing the braces • test/features/transcription/asr_managed_storage_service_test.dart:268:25 • unnecessary_brace_in_string_interps
+   info • Unnecessary braces in a string interpolation. Try removing the braces • test/features/transcription/asr_managed_storage_service_test.dart:323:27 • unnecessary_brace_in_string_interps
+   info • Unnecessary braces in a string interpolation. Try removing the braces • test/features/transcription/asr_managed_storage_service_test.dart:397:30 • unnecessary_brace_in_string_interps
+   info • Unnecessary braces in a string interpolation. Try removing the braces • test/features/transcription/asr_managed_storage_service_test.dart:434:96 • unnecessary_brace_in_string_interps
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/asr_process_supervisor_test.dart:13:27 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/asr_process_supervisor_test.dart:41:27 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/asr_process_supervisor_test.dart:63:27 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/asr_process_supervisor_test.dart:81:27 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/asr_process_supervisor_test.dart:104:29 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/asr_process_supervisor_test.dart:129:29 • unnecessary_underscores
+   info • The import of 'package:lyric_forge_ktv/features/transcription/data/services/independent_project_rerun_service.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/transcription/data/services/independent_project_rerun_workflow.dart'. Try removing the import directive • test/features/transcription/chunk_project_workflow_integration_test.dart:21:8 • unnecessary_import
+   info • The import of 'package:lyric_forge_ktv/features/transcription/data/services/independent_project_rerun_service.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/transcription/data/services/independent_project_rerun_workflow.dart'. Try removing the import directive • test/features/transcription/independent_project_rerun_workflow_test.dart:10:8 • unnecessary_import
+   info • Unnecessary braces in a string interpolation. Try removing the braces • test/features/transcription/managed_model_asr_runtime_manager_http_test.dart:75:32 • unnecessary_brace_in_string_interps
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/features/transcription/project_proofread_evidence_loader_test.dart:81:13 • use_null_aware_elements
+   info • The import of 'package:lyric_forge_ktv/features/transcription/data/services/independent_project_rerun_service.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/transcription/data/services/project_rerun_candidate_store.dart'. Try removing the import directive • test/features/transcription/project_rerun_candidate_assessor_test.dart:10:8 • unnecessary_import
+   info • The import of 'package:lyric_forge_ktv/features/transcription/data/services/independent_project_rerun_service.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/transcription/data/services/project_rerun_candidate_store.dart'. Try removing the import directive • test/features/transcription/project_rerun_candidate_store_test.dart:10:8 • unnecessary_import
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/qwen3_asr_native_transcription_service_test.dart:43:29 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/features/transcription/retrying_asr_runtime_manager_test.dart:145:24 • unnecessary_underscores
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • test/features/transcription/retrying_asr_runtime_manager_test.dart:174:13 • curly_braces_in_flow_control_structures
+   info • The import of 'package:lyric_forge_ktv/features/transcription/domain/models/whisper_decoding_policy.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/transcription/domain/models/transcription_models.dart'. Try removing the import directive • test/features/transcription/spoken_language/spoken_language_policy_test.dart:6:8 • unnecessary_import
+   info • The import of 'package:lyric_forge_ktv/features/transcription/domain/models/whisper_decoding_policy.dart' is unnecessary because all of the used elements are also provided by the import of 'package:lyric_forge_ktv/features/transcription/domain/models/transcription_models.dart'. Try removing the import directive • test/features/transcription/spoken_language/whisper_spoken_language_detector_test.dart:11:8 • unnecessary_import
+   info • Invalid use of a private type in a public API. Try making the private type public, or making the API that uses the private type also be private • test/features/transcription/vocal_separation/stem_audit_wiring_test.dart:119:62 • library_private_types_in_public_api
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/features/transcription/whisper_json_transcript_parser_test.dart:19:3 • use_null_aware_elements
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_project_endpoints_test.dart:37:21 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_project_endpoints_test.dart:40:46 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_project_endpoints_test.dart:49:39 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:34:46 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:53:19 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:439:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:459:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:481:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:498:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:519:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:550:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:597:20 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/http_media_hub_upload_test.dart:689:18 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/local_project_share_catalog_test.dart:41:41 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/local_project_share_catalog_test.dart:72:40 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/local_project_share_catalog_test.dart:73:36 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/features/transfer/local_project_share_catalog_test.dart:75:38 • prefer_interpolation_to_compose_strings
+   info • String literals shouldn't be concatenated by the '+' operator. Try removing the operator to use adjacent strings • test/features/transfer/media_hub_discovery_reconnect_test.dart:112:49 • prefer_adjacent_string_concatenation
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • test/resumable_chunked_transcription_service_test.dart:420:17 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • test/resumable_chunked_transcription_service_test.dart:494:13 • curly_braces_in_flow_control_structures
+   info • Unnecessary use of multiple underscores. Try using '_' • test/resumable_chunked_transcription_service_test.dart:621:29 • unnecessary_underscores
+   info • Unnecessary use of multiple underscores. Try using '_' • test/resumable_chunked_transcription_service_test.dart:661:31 • unnecessary_underscores
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • test/resumable_chunked_transcription_service_test.dart:1672:19 • curly_braces_in_flow_control_structures
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • test/resumable_chunked_transcription_service_test.dart:1783:13 • curly_braces_in_flow_control_structures
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/tool/asr_transcript_eval_test.dart:184:11 • use_null_aware_elements
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/tool/asr_transcript_eval_test.dart:365:35 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/tool/asr_transcript_eval_test.dart:366:35 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/tool/asr_transcript_eval_test.dart:367:33 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/tool/asr_transcript_eval_test.dart:368:33 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/tool/asr_transcript_eval_test.dart:445:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • test/tool/asr_transcript_eval_test.dart:446:31 • prefer_interpolation_to_compose_strings
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/windows_acceptance/real_song_acceptance_test.dart:730:7 • use_null_aware_elements
+   info • Use the null-aware marker '?' rather than a null check via an 'if'. Try using '?' • test/windows_acceptance/real_song_acceptance_test.dart:743:5 • use_null_aware_elements
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:169:14 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:170:14 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:171:14 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:191:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:210:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:229:9 • prefer_interpolation_to_compose_strings
+   info • Statements in an if should be enclosed in a block. Try wrapping the statement in a block • tool/asr_preprocessing_ab_eval.dart:248:7 • curly_braces_in_flow_control_structures
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:254:19 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:257:11 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:259:15 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:280:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:337:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:339:13 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:409:12 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:410:12 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:411:12 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:537:21 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:550:20 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_preprocessing_ab_eval.dart:554:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_quality_report.dart:186:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_quality_report.dart:1562:35 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_quality_report.dart:1567:35 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_quality_report.dart:1922:21 • prefer_interpolation_to_compose_strings
+   info • Can't use a relative path to import a library in 'lib'. Try fixing the relative path or changing the import to a 'package:' import • tool/asr_transcript_eval.dart:5:8 • avoid_relative_lib_imports
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:17:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:24:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:28:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:44:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:52:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:60:27 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:84:29 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:112:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:119:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:121:13 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:127:29 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:131:29 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:137:11 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:139:15 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:188:7 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:271:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:273:13 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:280:9 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:280:33 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:629:22 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:660:21 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:665:22 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:677:26 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:683:20 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/asr_transcript_eval.dart:687:7 • prefer_interpolation_to_compose_strings
+   info • Can't use a relative path to import a library in 'lib'. Try fixing the relative path or changing the import to a 'package:' import • tool/forced_alignment_eval.dart:8:8 • avoid_relative_lib_imports
+   info • Unnecessary braces in a string interpolation. Try removing the braces • tool/forced_alignment_eval.dart:68:37 • unnecessary_brace_in_string_interps
+   info • Unnecessary braces in a string interpolation. Try removing the braces • tool/forced_alignment_eval.dart:71:37 • unnecessary_brace_in_string_interps
+   info • Unnecessary braces in a string interpolation. Try removing the braces • tool/forced_alignment_eval.dart:74:37 • unnecessary_brace_in_string_interps
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/forced_alignment_eval.dart:1034:22 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/forced_alignment_eval.dart:1069:22 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/forced_alignment_eval.dart:1081:26 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/forced_alignment_eval.dart:1087:20 • prefer_interpolation_to_compose_strings
+   info • Use interpolation to compose strings and values. Try using string interpolation to build the composite string • tool/forced_alignment_eval.dart:1090:20 • prefer_interpolation_to_compose_strings
+
+200 issues found. (ran in 23.4s)
+analyze_exit=1
