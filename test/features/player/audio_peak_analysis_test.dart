@@ -150,7 +150,7 @@ void main() {
         sampleRate: 48000,
         ceiling: 1.0,
       );
-      accumulator.add(Uint16List(3).buffer.asInt16List());
+      accumulator.add(Int16List(3));
       expect(accumulator.finish().verdict, MixPeakVerdict.unmeasured);
     });
   });

@@ -368,6 +368,7 @@ abstract final class AudioPeakAnalyzer {
     var peak = 0.0;
     for (var channel = 0; channel < channels; channel++) {
       var previous = samples[channel] / 32768;
+      if (previous.abs() > peak) peak = previous.abs();
       for (
         var frame = 1;
         frame * channels + channel < samples.length;
@@ -379,6 +380,7 @@ abstract final class AudioPeakAnalyzer {
           final magnitude = between.abs();
           if (magnitude > peak) peak = magnitude;
         }
+        if (next.abs() > peak) peak = next.abs();
         previous = next;
       }
     }

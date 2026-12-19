@@ -1,26 +1,27 @@
-name: Temp Analyze Capture (round 70)
+name: Temp Dart Format (round 70)
 on:
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  capture:
+  format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-flutter
         with:
           resolve-packages: "true"
-      - name: Capture analyze output
+      - name: Format
         run: |
           set +e
-          flutter analyze > analyze.out 2>&1
-          echo "analyze_exit=$?" >> analyze.out
-          grep -E "warning|error" analyze.out | head -40 >> analyze-summary.out
+          mapfile -t dart_files < <(git ls-files '*.dart')
+          dart format "${dart_files[@]}" > fmt.out 2>&1
+          echo "format_exit=$?" >> fmt.out
+          tail -2 fmt.out
       - name: Push back
         run: |
           git config user.name "lyric-forge-ci[bot]"
           git config user.email "ci@users.noreply.github.com"
-          git add -f analyze.out analyze-summary.out
-          git commit -m "ci: analyze capture" --allow-empty
-          git push origin HEAD:temp-70-analyze
+          git add -A fmt.out lib test tool
+          git commit -m "ci: format pass" --allow-empty
+          git push origin HEAD:temp-70-fmt7
