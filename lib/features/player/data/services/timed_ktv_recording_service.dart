@@ -1,4 +1,5 @@
 import '../../../../core/diagnostics/app_logger.dart';
+import '../../domain/services/mix_headroom_policy.dart';
 import '../../../../core/diagnostics/operation_timings.dart';
 import '../../../../core/diagnostics/process_memory.dart';
 import '../../../project/domain/models/project_manifest.dart';
@@ -117,6 +118,7 @@ class TimedKtvRecordingService implements KtvRecordingService {
     KtvRecordingSession session, {
     double voiceVolume = 1.0,
     double? backingVolume,
+    MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async {
     final span = _timings.start(exportOperation);
     try {
@@ -124,6 +126,7 @@ class TimedKtvRecordingService implements KtvRecordingService {
         session,
         voiceVolume: voiceVolume,
         backingVolume: backingVolume,
+        policy: policy,
       );
       span.finish(
         mediaDuration: session.duration,
@@ -148,6 +151,19 @@ class TimedKtvRecordingService implements KtvRecordingService {
       rethrow;
     }
   }
+
+  @override
+  Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) {
+    return _delegate.remeasureMix(session);
+  }
+
+  @override
+  Future<MixHeadroomPolicy> preferredExportPolicy() =>
+      _delegate.preferredExportPolicy();
+
+  @override
+  Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) =>
+      _delegate.setPreferredExportPolicy(policy);
 
   @override
   Future<void> dispose() => _delegate.dispose();

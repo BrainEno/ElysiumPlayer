@@ -84,6 +84,7 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-16 14:20] Add the MCP agent adjudication link and split propose from apply ([entry](log/entries/2026-12-16-1420-add-the-mcp-agent-adjudication-link-and-split-propose-apply.md))
 - [2026-12-16 13:07] Propose line-break splits for merged ASR lines ([entry](log/entries/2026-12-16-1307-propose-line-break-splits-for-merged-asr-lines.md))
 - [2026-12-13 19:30] Batch-decide grey-zone rows and drop marker rows from coverage ([entry](log/entries/2026-12-13-1930-batch-decide-grey-zone-rows-and-marker-coverage.md))
 - [2026-12-13 17:50] Close the production pipeline's export step ([entry](log/entries/2026-12-13-1750-close-the-export-production-step.md))

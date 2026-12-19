@@ -5,7 +5,10 @@ import 'package:path_provider/path_provider.dart';
 import '../core/diagnostics/app_diagnostics.dart';
 import '../core/diagnostics/diagnostics_report.dart';
 import '../features/player/domain/repositories/local_media_library_repository.dart';
+import '../features/player/domain/models/ktv_recording_session.dart';
+import '../features/player/domain/services/audio_peak_analysis.dart';
 import '../features/player/domain/services/ktv_microphone_service.dart';
+import '../features/player/domain/services/ktv_take_history_store.dart';
 import '../features/project/domain/repositories/project_repository.dart';
 import '../features/lyrics/domain/online/online_lyric_candidate.dart';
 import '../features/lyrics/domain/online/source_health.dart';
@@ -37,6 +40,7 @@ void registerAppDiagnosticsSections(
   required ProjectRepository projectRepository,
   required LocalMediaLibraryRepository libraryRepository,
   OnlineLyricDiagnostics? onlineLyricDiagnostics,
+  KtvTakeHistoryStore? ktvTakeHistoryStore,
 }) {
   diagnostics
     ..registerSection(
@@ -57,17 +61,31 @@ void registerAppDiagnosticsSections(
         title: 'KTV 麦克风',
         collect: () async => collectKtvMicrophoneDiagnostics(microphoneService),
       ),
-    )
-    ..registerSection(
+    );
+  final takeHistory = ktvTakeHistoryStore;
+  if (takeHistory != null) {
+    diagnostics.registerSection(
       DiagnosticsSection(
-        id: 'library',
-        title: '资料库规模',
-        collect: () => collectLibraryDiagnostics(
+        id: 'ktv_export_peaks',
+        title: 'KTV 导出峰值',
+        timeout: const Duration(seconds: 15),
+        collect: () => collectKtvExportPeakDiagnostics(
           projectRepository: projectRepository,
-          libraryRepository: libraryRepository,
+          takeHistory: takeHistory,
         ),
       ),
     );
+  }
+  diagnostics..registerSection(
+    DiagnosticsSection(
+      id: 'library',
+      title: '资料库规模',
+      collect: () => collectLibraryDiagnostics(
+        projectRepository: projectRepository,
+        libraryRepository: libraryRepository,
+      ),
+    ),
+  );
   final online = onlineLyricDiagnostics;
   if (online != null) {
     diagnostics
@@ -232,5 +250,58 @@ Future<Map<String, Object?>> collectProofreadOutcomeDiagnostics(
     'greyAccepted': stats.greyAccepted,
     'greyDropped': stats.greyDropped,
     'runsWithSourceFailures': stats.runsWithSourceFailures,
+  };
+}
+
+/// KTV export-peak evidence (round 70): how rendered mixes land against
+/// their peak budget. Counts and dB numbers only — never take names,
+/// paths, lyrics or audio.
+Future<Map<String, Object?>> collectKtvExportPeakDiagnostics({
+  required ProjectRepository projectRepository,
+  required KtvTakeHistoryStore takeHistory,
+}) async {
+  final projects = await projectRepository.getAllProjects();
+  var exportedTakes = 0;
+  var unmeasuredTakes = 0;
+  var clippedTakes = 0;
+  var worstPeakDb = 0.0;
+  double? worstPeak;
+  final verdicts = <String, int>{};
+  final policies = <String, int>{};
+  for (final project in projects) {
+    final List<KtvRecordingSession> takes;
+    try {
+      takes = await takeHistory.listProject(project);
+    } on Object {
+      // One unreadable project never blocks the rest of the evidence.
+      continue;
+    }
+    for (final take in takes) {
+      final stats = take.mixPeakStats;
+      if (stats == null) continue;
+      exportedTakes += 1;
+      verdicts[stats.verdict.name] = (verdicts[stats.verdict.name] ?? 0) + 1;
+      if (stats.verdict == MixPeakVerdict.unmeasured) unmeasuredTakes += 1;
+      if (stats.clippedSamples > 0) clippedTakes += 1;
+      if (stats.measuredFrames > 0) {
+        final peakDb = MixPeakStats.toDbfs(stats.interSamplePeak);
+        if (worstPeak == null || peakDb < worstPeak) {
+          worstPeak = peakDb;
+          worstPeakDb = peakDb;
+        }
+      }
+      final policy = take.mixPolicy;
+      final label = policy?.describe() ?? '未记录';
+      policies[label] = (policies[label] ?? 0) + 1;
+    }
+  }
+  return {
+    'exportedTakes': exportedTakes,
+    'unmeasuredTakes': unmeasuredTakes,
+    'clippedTakes': clippedTakes,
+    if (worstPeak != null)
+      'worstInterSamplePeakDbfs': double.parse(worstPeakDb.toStringAsFixed(2)),
+    'verdicts': verdicts,
+    'policies': policies,
   };
 }

@@ -11,6 +11,7 @@ import '../../domain/services/ktv_recording_service.dart';
 import '../../domain/services/ktv_take_history_store.dart';
 import '../recording_time_format.dart';
 import 'ktv_take_result_sheet.dart';
+import 'mix_peak_stats_line.dart';
 
 /// The project's completed takes: audition, rename, favourite, delete.
 ///
@@ -46,6 +47,9 @@ class KtvTakeHistorySheet extends StatefulWidget {
 
 class _KtvTakeHistorySheetState extends State<KtvTakeHistorySheet> {
   KtvTakeHistoryScanResult? _scan;
+  bool _remeasuring = false;
+  int _remeasureDone = 0;
+  int _remeasureTotal = 0;
   Object? _error;
   bool _loading = true;
   StreamSubscription<KtvRecordingState>? _recordingSubscription;
@@ -85,6 +89,43 @@ class _KtvTakeHistorySheetState extends State<KtvTakeHistorySheet> {
   bool get _mutationLocked {
     final state = _recordingState;
     return state.isRecording || state.isExporting;
+  }
+
+  /// 一键补测：round 70 之前导出的混音没有峰值判语，这里逐条测量并
+  /// 写回 manifest。只读音频、不重渲染；录音锁定期间不跑。
+  static int _unmeasuredCount(List<KtvRecordingSession> takes) => takes
+      .where(
+        (take) => take.mixedOutputPath != null && take.mixPeakStats == null,
+      )
+      .length;
+
+  Future<void> _remeasureUnmeasured() async {
+    if (_mutationLocked || _remeasuring) return;
+    final scan = _scan;
+    if (scan == null) return;
+    final pending = scan.takes
+        .where(
+          (take) => take.mixedOutputPath != null && take.mixPeakStats == null,
+        )
+        .toList();
+    if (pending.isEmpty) return;
+    setState(() {
+      _remeasuring = true;
+      _remeasureDone = 0;
+      _remeasureTotal = pending.length;
+    });
+    for (final take in pending) {
+      try {
+        await widget.recordingService.remeasureMix(take);
+      } on Object {
+        // 单条失败继续后面的；判语宁缺勿假。
+      }
+      if (!mounted) return;
+      setState(() => _remeasureDone += 1);
+    }
+    if (!mounted) return;
+    setState(() => _remeasuring = false);
+    await _load();
   }
 
   Future<void> _load() async {
@@ -289,6 +330,30 @@ class _KtvTakeHistorySheetState extends State<KtvTakeHistorySheet> {
             message: '已恢复 ${scan.recoveredCount} 次中断录音，原始人声已保留；自动混音已停用',
           ),
         ],
+        if (_unmeasuredCount(takes) > 0 || _remeasuring) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: locked || _remeasuring
+                    ? null
+                    : () => unawaited(_remeasureUnmeasured()),
+                icon: _remeasuring
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.speed_rounded),
+                label: Text(
+                  _remeasuring
+                      ? '补测中 $_remeasureDone/$_remeasureTotal'
+                      : '为 ${_unmeasuredCount(takes)} 条旧混音补测峰值',
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         if (_loading)
           const Padding(
@@ -334,10 +399,23 @@ class _KtvTakeHistorySheetState extends State<KtvTakeHistorySheet> {
                   color: take.isFavorite ? AppColors.accent : null,
                 ),
                 title: Text(hasCustomName ? customName! : timestamp),
-                subtitle: Text(
-                  '${hasCustomName ? "$timestamp · " : ""}'
-                  '${formatRecordingTime(take.duration)} · '
-                  '${take.alignmentReliable ? "可重新混音" : "时间轴异常，仅保留原始人声"}',
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${hasCustomName ? "$timestamp · " : ""}'
+                      '${formatRecordingTime(take.duration)} · '
+                      '${take.alignmentReliable ? "可重新混音" : "时间轴异常，仅保留原始人声"}',
+                    ),
+                    if (take.mixPeakStats != null) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      MixPeakStatsLine(
+                        stats: take.mixPeakStats!,
+                        policyLabel: take.mixPolicy?.describe(),
+                        dense: true,
+                      ),
+                    ],
+                  ],
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,

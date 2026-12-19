@@ -1938,3 +1938,39 @@
 - 状态：已实施（round 69）；落点词汇冻结供 judgment plan 引用；趋势/
   回归启发式（3+3 中位对比）待真实历史后再调；Windows 实机复核开放。
 - 来源：[2026-12-18 14:50 条目](log/entries/2026-12-18-1450-online-lyric-source-self-check-and-proofread-landing-statistics.md)
+
+## D-099 KTV 导出峰值预算：默认 −1 dBFS 限幅，旧链保留可 A/B
+
+- 日期：2026-12-18
+- 背景：round 70 核查发现 KTV 混音链把人声（增益可达 2.0）与伴奏
+  （1.0）以 `amix normalize=0` 直接写入 16 位 PCM：同相叠加裸峰可达
+  3.0，出文件即硬削波；而全部测试只断言滤镜参数字符串，没有测过一个
+  渲染样点。P1 要求「Define a safe default headroom and, if measurements
+  require it, adopt a limiter」，并以真渲染证据替代字符串猜测。
+- 决定：
+  1. **默认余量**：导出混音的峰值预算为 **−1 dBFS**。默认链在 `amix`
+     之后追加 `alimiter=limit=0.8913:level=disabled:attack=5:release=50`，
+     输出标签 `[mo]`；旧滤镜子串（`volume=…[b]`/`volume=…[v]`/
+     `amix=inputs=2:duration=shortest`/`normalize=0`）逐字保留。
+  2. **限幅器契约**：`level=disabled` 是硬契约——绝不自动抬响安静录音
+     （那是改作品，不是防削波）；限幅只作用于渲染成品，不改时长、不动
+     原始 stems（人声轨与伴奏永不修改或删除）。
+  3. **旧链保留**：「不限幅（旧链）」逐字节保留 A/B；选择在导出面板上
+     可切换并持久记忆（`FileKtvExportPreferenceStore`）。
+  4. **实测记账**：每次导出后被动测量 `mix.wav`（样点峰/间峰估计/削波
+     点/最长削波段/RMS/时长偏差），写入 manifest（`mixPeakStats`+
+     `mixPolicy` 来源）并在导出面板与历史行显示。测不出的文件判
+     「峰值未测量」——绝不谎称无削波，也绝不因此让导出失败。
+  5. **回归门**：合成夹具矩阵（同相/热增益/反相/瞬态/安静/热人声）
+     × 双链真渲染，断言默认链守住预算且不偷时长对齐、旧链在最坏夹具
+     上真削波（夹具 sanity）；`tool/mix_peak_eval.dart` 提供无 FFmpeg
+     的解析预言模式与基线对照。
+- 影响：导出默认行为改变（多一级限幅），但旧链可选、可回比；manifest
+  多两个来源字段（旧档解析兼容）；验收从「参数字符串」升级为「渲染
+  样点实测」，roadmap P1 的混音峰值条目以本决定+回归矩阵落地。
+  `MixReferenceModel` 的解析预言（同相裸峰 ≈1.9）是「必须限幅」的
+  纯 Dart 证据。
+- 状态：已实施（round 70）；间峰为 4× 线性估计（处处标注 estimate），
+  非认证 true-peak 表；若未来预算收紧（如 −3 dBFS），改常量与夹具基线
+  即可，链翻译与测量不变。
+- 来源：[2026-12-18 15:00 条目](log/entries/2026-12-18-1500-ktv-export-peak-safety.md)
