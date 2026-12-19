@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:lyric_forge_ktv/features/player/domain/services/mix_headroom_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -406,7 +407,21 @@ class _FakeRecordingService implements KtvRecordingService {
     KtvRecordingSession session, {
     double voiceVolume = 1.0,
     double? backingVolume,
+    MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async => session;
+
+
+
+  @override
+  Future<MixHeadroomPolicy> preferredExportPolicy() async =>
+      MixHeadroomPolicy.defaultPolicy;
+
+  @override
+  Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) async {}
+
+  @override
+  Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) async =>
+      session;
 
   @override
   Future<void> dispose() async {

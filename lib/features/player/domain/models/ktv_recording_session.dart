@@ -1,4 +1,6 @@
 import '../../../project/domain/models/audio_asset.dart';
+import '../services/audio_peak_analysis.dart';
+import '../services/mix_headroom_policy.dart';
 
 class KtvRecordingSession {
   final String id;
@@ -19,6 +21,14 @@ class KtvRecordingSession {
   final String? displayName;
   final bool isFavorite;
 
+  /// Peak/clip measurement of the exported mix (round 70); null until a
+  /// mix has been rendered. Unmeasurable files keep an honest
+  /// `MixPeakStats.unmeasured`, not a silent null.
+  final MixPeakStats? mixPeakStats;
+
+  /// The headroom policy that produced the mix (provenance for A/B).
+  final MixHeadroomPolicy? mixPolicy;
+
   const KtvRecordingSession({
     required this.id,
     required this.projectId,
@@ -37,6 +47,8 @@ class KtvRecordingSession {
     this.alignmentIssue,
     this.displayName,
     this.isFavorite = false,
+    this.mixPeakStats,
+    this.mixPolicy,
   });
 
   KtvRecordingSession copyWith({
@@ -49,6 +61,8 @@ class KtvRecordingSession {
     String? displayName,
     bool clearDisplayName = false,
     bool? isFavorite,
+    MixPeakStats? mixPeakStats,
+    MixHeadroomPolicy? mixPolicy,
   }) {
     return KtvRecordingSession(
       id: id,
@@ -70,6 +84,8 @@ class KtvRecordingSession {
       alignmentIssue: alignmentIssue ?? this.alignmentIssue,
       displayName: clearDisplayName ? null : (displayName ?? this.displayName),
       isFavorite: isFavorite ?? this.isFavorite,
+      mixPeakStats: mixPeakStats ?? this.mixPeakStats,
+      mixPolicy: mixPolicy ?? this.mixPolicy,
     );
   }
 
@@ -92,6 +108,8 @@ class KtvRecordingSession {
     'alignmentIssue': alignmentIssue,
     'displayName': displayName,
     'isFavorite': isFavorite,
+    if (mixPeakStats != null) 'mixPeakStats': mixPeakStats!.toJson(),
+    if (mixPolicy != null) 'mixPolicy': mixPolicy!.toJson(),
   };
 
   factory KtvRecordingSession.fromJson(Map<String, dynamic> json) {
@@ -117,6 +135,8 @@ class KtvRecordingSession {
       alignmentIssue: json['alignmentIssue'] as String?,
       displayName: json['displayName'] as String?,
       isFavorite: json['isFavorite'] as bool? ?? false,
+      mixPeakStats: MixPeakStats.tryParse(json['mixPeakStats']),
+      mixPolicy: MixHeadroomPolicy.tryParse(json['mixPolicy']),
     );
   }
 }

@@ -8,9 +8,13 @@ import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../domain/models/ktv_recording_session.dart';
 import '../../domain/models/playback_state.dart';
+import '../../domain/services/audio_peak_analysis.dart';
 import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/ktv_microphone_service.dart';
 import '../../domain/services/ktv_recording_service.dart';
+import '../../domain/services/mix_headroom_policy.dart';
+import 'export_peak_verifier.dart';
+import 'file_ktv_export_preference_store.dart';
 import 'ktv_project_storage.dart';
 import 'pcm16_wav_writer.dart';
 
@@ -22,6 +26,8 @@ class LocalKtvRecordingService implements KtvRecordingService {
   final Future<String?> Function() _loadFfmpegExecutable;
   final Future<Directory> Function(ProjectManifest) _projectDirectoryResolver;
   final Future<ProcessResult> Function(String, List<String>) _processRunner;
+  final ExportPeakVerifier _peakVerifier;
+  final FileKtvExportPreferenceStore _exportPreferences;
   final StreamController<KtvRecordingState> _stateController =
       StreamController<KtvRecordingState>.broadcast();
 
@@ -40,8 +46,13 @@ class LocalKtvRecordingService implements KtvRecordingService {
     required Future<String?> Function() loadFfmpegExecutable,
     Future<Directory> Function(ProjectManifest)? projectDirectoryResolver,
     Future<ProcessResult> Function(String, List<String>)? processRunner,
+    ExportPeakVerifier peakVerifier = const ExportPeakVerifier(),
+    FileKtvExportPreferenceStore exportPreferences =
+        const FileKtvExportPreferenceStore(),
   }) : _audioService = audioService,
        _microphoneService = microphoneService,
+       _peakVerifier = peakVerifier,
+       _exportPreferences = exportPreferences,
        _loadFfmpegExecutable = loadFfmpegExecutable,
        _projectDirectoryResolver =
            projectDirectoryResolver ??
@@ -278,6 +289,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
     KtvRecordingSession session, {
     double voiceVolume = 1.0,
     double? backingVolume,
+    MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async {
     if (_state.isRecording) {
       throw const KtvRecordingException('请先停止录音再导出混音');
@@ -318,6 +330,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
         outputPath: outputPath,
         voiceVolume: voiceVolume,
         backingVolume: backingVolume ?? session.backingVolume,
+        policy: policy,
       );
 
       ProcessResult result;
@@ -336,7 +349,23 @@ class LocalKtvRecordingService implements KtvRecordingService {
       }
 
       final latest = await _readLatestSessionForExport(session);
-      final exported = latest.copyWith(mixedOutputPath: outputPath);
+      // Passive measurement: the export stands whatever the meter says.
+      // A file the meter cannot read stays honest 「峰值未测量」.
+      final MixPeakStats stats;
+      try {
+        stats = await _peakVerifier.verify(
+          outputPath,
+          policy: policy,
+          expectedDuration: session.duration,
+        );
+      } on Object catch (error) {
+        stats = MixPeakStats.unmeasured('测量失败：$error');
+      }
+      final exported = latest.copyWith(
+        mixedOutputPath: outputPath,
+        mixPeakStats: stats,
+        mixPolicy: policy,
+      );
       await _writeManifest(exported);
       _emit(
         _state.copyWith(
@@ -469,6 +498,36 @@ class LocalKtvRecordingService implements KtvRecordingService {
   }
 
   @override
+  @override
+  Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) async {
+    final outputPath = session.mixedOutputPath;
+    if (outputPath == null) return session;
+    final MixPeakStats stats;
+    try {
+      stats = await _peakVerifier.verify(
+        outputPath,
+        policy: session.mixPolicy ?? MixHeadroomPolicy.defaultPolicy,
+        expectedDuration: session.duration,
+      );
+    } on Object catch (error) {
+      stats = MixPeakStats.unmeasured('测量失败：$error');
+    }
+    final latest = await _readLatestSessionForExport(session);
+    final updated = latest.copyWith(
+      mixPeakStats: stats,
+      mixPolicy: latest.mixPolicy ?? MixHeadroomPolicy.defaultPolicy,
+    );
+    await _writeManifest(updated);
+    return updated;
+  }
+
+  @override
+  Future<MixHeadroomPolicy> preferredExportPolicy() => _exportPreferences.load();
+
+  @override
+  Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) =>
+      _exportPreferences.save(policy);
+
   Future<void> dispose() async {
     await stopRecording();
     await _stateController.close();
@@ -480,6 +539,7 @@ List<String> buildKtvMixFfmpegArguments(
   required String outputPath,
   double voiceVolume = 1.0,
   double? backingVolume,
+  MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
 }) {
   final voice = voiceVolume.clamp(0.0, 2.0).toDouble();
   final backing = (backingVolume ?? session.backingVolume)
@@ -491,13 +551,16 @@ List<String> buildKtvMixFfmpegArguments(
   final durationSeconds =
       (session.duration.inMicroseconds / Duration.microsecondsPerSecond)
           .toStringAsFixed(6);
+  final mixLabel = 'm';
+  final mapLabel = policy.mapLabel(mixLabel: mixLabel);
   final filter =
       '[0:a]atrim=start=$startSeconds:duration=$durationSeconds,'
       'asetpts=PTS-STARTPTS,volume=${backing.toStringAsFixed(4)}[b];'
       '[1:a]atrim=duration=$durationSeconds,asetpts=PTS-STARTPTS,'
       'volume=${voice.toStringAsFixed(4)}[v];'
       '[b][v]amix=inputs=2:duration=shortest:dropout_transition=0:'
-      'normalize=0[m]';
+      'normalize=0[$mixLabel]'
+      '${policy.limiterStage(input: mixLabel, output: mapLabel)}';
 
   return <String>[
     '-hide_banner',
@@ -511,7 +574,7 @@ List<String> buildKtvMixFfmpegArguments(
     '-filter_complex',
     filter,
     '-map',
-    '[m]',
+    '[$mapLabel]',
     '-c:a',
     'pcm_s16le',
     outputPath,

@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lyric_forge_ktv/features/player/domain/services/mix_headroom_policy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/audio_preview_state.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/ktv_recording_session.dart';
+import 'package:lyric_forge_ktv/features/player/domain/services/audio_peak_analysis.dart';
 import 'package:lyric_forge_ktv/features/player/domain/services/audio_preview_service.dart';
 import 'package:lyric_forge_ktv/features/player/domain/services/ktv_recording_service.dart';
 import 'package:lyric_forge_ktv/features/player/presentation/widgets/ktv_take_result_sheet.dart';
@@ -115,9 +117,73 @@ void main() {
   });
 }
 
-KtvRecordingSession _session({
+testWidgets('导出完成后显示峰值判语与链来源', (tester) async {
+    final stats = const MixPeakStats(
+      verdict: MixPeakVerdict.overBudget,
+      samplePeak: 1.0,
+      interSamplePeak: 1.0,
+      rms: 0.5,
+      clippedSamples: 12,
+      longestClipRun: 3,
+      measuredFrames: 48000,
+    );
+    await pumpSheet(
+      tester,
+      session: _session(
+        mixedOutputPath: mixPath,
+        mixPeakStats: stats,
+        mixPolicy: MixHeadroomPolicy.legacy,
+      ),
+    );
+
+    expect(find.textContaining('削波 12 点'), findsOneWidget);
+    expect(find.textContaining('不限幅（旧链）'), findsOneWidget);
+  });
+
+  testWidgets('老 take 打开即补测，判语出现且音频不被重导', (tester) async {
+    final measured = _session(
+      mixedOutputPath: mixPath,
+    ).copyWith(
+      mixPeakStats: const MixPeakStats(
+        verdict: MixPeakVerdict.withinBudget,
+        samplePeak: 0.7,
+        interSamplePeak: 0.71,
+        rms: 0.3,
+        clippedSamples: 0,
+        longestClipRun: 0,
+        measuredFrames: 48000,
+      ),
+      mixPolicy: MixHeadroomPolicy.defaultPolicy,
+    );
+    final service = _FakeRecordingService(remeasured: measured);
+    await pumpSheet(
+      tester,
+      session: _session(mixedOutputPath: mixPath),
+      recordingService: service,
+    );
+    await tester.pump();
+
+    expect(find.textContaining('无削波'), findsOneWidget);
+    expect(find.textContaining('限幅 -1.0 dB'), findsOneWidget);
+    expect(service.exportCount, 0);
+  });
+
+  testWidgets('导出保护可切换并记入偏好', (tester) async {
+    final service = _FakeRecordingService();
+    await pumpSheet(tester, recordingService: service);
+
+    expect(find.textContaining('稳妥（限幅 −1 dB）'), findsOneWidget);
+    await tester.tap(find.text('旧链（不限幅）'));
+    await tester.pump();
+
+    expect(service.savedPolicies, [MixHeadroomPolicy.legacy]);
+  });
+
+  KtvRecordingSession _session({
   String? mixedOutputPath,
   Duration duration = const Duration(seconds: 12),
+  MixPeakStats? mixPeakStats,
+  MixHeadroomPolicy? mixPolicy,
 }) {
   return KtvRecordingSession(
     id: 'take-1',
@@ -132,6 +198,8 @@ KtvRecordingSession _session({
     mixedOutputPath: mixedOutputPath,
     backingVolume: 0.6,
     monitorMicGain: 1.0,
+    mixPeakStats: mixPeakStats,
+    mixPolicy: mixPolicy,
   );
 }
 
@@ -182,10 +250,19 @@ class _FakePreviewService implements AudioPreviewService {
 }
 
 class _FakeRecordingService implements KtvRecordingService {
-  _FakeRecordingService({KtvRecordingSession? exported}) : _exported = exported;
+  _FakeRecordingService({KtvRecordingSession? exported, KtvRecordingSession? remeasured})
+    : _exported = exported,
+      _remeasured = remeasured;
 
   final KtvRecordingSession? _exported;
+  final KtvRecordingSession? _remeasured;
   int exportCount = 0;
+  final List<MixHeadroomPolicy> savedPolicies = [];
+
+  @override
+  Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) async {
+    savedPolicies.add(policy);
+  }
 
   @override
   Stream<KtvRecordingState> get stateStream =>
@@ -205,10 +282,19 @@ class _FakeRecordingService implements KtvRecordingService {
     KtvRecordingSession session, {
     double voiceVolume = 1.0,
     double? backingVolume,
+    MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async {
     exportCount += 1;
     return _exported ?? session;
   }
+
+  @override
+  Future<MixHeadroomPolicy> preferredExportPolicy() async =>
+      MixHeadroomPolicy.defaultPolicy;
+
+  @override
+  Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) async =>
+      _remeasured ?? session;
 
   @override
   Future<void> dispose() async {}

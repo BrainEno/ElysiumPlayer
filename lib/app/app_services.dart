@@ -497,6 +497,7 @@ class AppServices {
       projectRepository: projectRepository,
       libraryRepository: localMediaLibraryRepository,
       onlineLyricDiagnostics: buildOnlineLyricDiagnostics(),
+      ktvTakeHistoryStore: ktvTakeHistoryStore,
     );
     // Warm the source self-check quietly at launch (round 69): one probe
     // per day, no dialog, no user data. Failures are not worth a banner.

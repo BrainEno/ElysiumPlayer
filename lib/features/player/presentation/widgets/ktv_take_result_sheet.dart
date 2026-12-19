@@ -11,8 +11,10 @@ import '../../domain/models/audio_preview_state.dart';
 import '../../domain/models/ktv_recording_session.dart';
 import '../../domain/services/audio_preview_service.dart';
 import '../../domain/services/ktv_recording_service.dart';
+import '../../domain/services/mix_headroom_policy.dart';
 import '../recording_time_format.dart';
 import 'ktv_control_label.dart';
+import 'mix_peak_stats_line.dart';
 import 'playback_error_banner.dart';
 
 enum KtvTakePreviewKind { voice, mix }
@@ -85,6 +87,12 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
     _backingVolume = _session.backingVolume;
     _previewKind = _hasMix ? KtvTakePreviewKind.mix : KtvTakePreviewKind.voice;
     _previewDuration = _session.duration;
+    // Takes exported before peak measurement existed get their verdict
+    // the moment the sheet opens — the mix file is never touched.
+    if (_session.mixedOutputPath != null && _session.mixPeakStats == null) {
+      unawaited(_remeasureExistingMix());
+    }
+    unawaited(_loadPreferredPolicy());
     _previewSubscription = widget.previewService.stateStream.listen((preview) {
       if (!mounted) return;
       setState(() {
@@ -178,6 +186,29 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
     super.dispose();
   }
 
+  /// 导出保护：默认稳妥（限幅 −1 dB）；旧链留给想听原始叠加的人 A/B。
+  MixHeadroomPolicy _policy = MixHeadroomPolicy.defaultPolicy;
+
+  Future<void> _loadPreferredPolicy() async {
+    try {
+      final policy = await widget.recordingService.preferredExportPolicy();
+      if (!mounted) return;
+      setState(() => _policy = policy);
+    } on Object {
+      // 读不到偏好就用安全默认值。
+    }
+  }
+
+  Future<void> _remeasureExistingMix() async {
+    try {
+      final updated = await widget.recordingService.remeasureMix(_session);
+      if (!mounted) return;
+      setState(() => _session = updated);
+    } on Object {
+      // 补测失败只是没有判语，绝不打断这条录音的任何操作。
+    }
+  }
+
   Future<void> _exportMix() async {
     if (_exporting || !_session.alignmentReliable) return;
     if (_previewLoaded) {
@@ -197,6 +228,7 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
         _session,
         voiceVolume: _voiceVolume,
         backingVolume: _backingVolume,
+        policy: _policy,
       );
       if (!mounted) return;
       setState(() {
@@ -395,6 +427,35 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
                     ? null
                     : (value) => setState(() => _backingVolume = value),
               ),
+              const SizedBox(height: AppSpacing.sm),
+              KtvControlLabel(
+                title: '导出保护',
+                value: _policy.useLimiter ? '稳妥（限幅）' : '旧链（不限幅）',
+              ),
+              SegmentedButton<MixHeadroomPolicy>(
+                segments: const [
+                  ButtonSegment(
+                    value: MixHeadroomPolicy.defaultPolicy,
+                    label: Text('稳妥（限幅 −1 dB）'),
+                  ),
+                  ButtonSegment(
+                    value: MixHeadroomPolicy.legacy,
+                    label: Text('旧链（不限幅）'),
+                  ),
+                ],
+                selected: {_policy},
+                onSelectionChanged: _exporting
+                    ? null
+                    : (selection) {
+                        final chosen = selection.first;
+                        setState(() => _policy = chosen);
+                        unawaited(
+                          widget.recordingService.setPreferredExportPolicy(
+                            chosen,
+                          ),
+                        );
+                      },
+              ),
               if (_error != null) ...[
                 const SizedBox(height: AppSpacing.md),
                 PlaybackErrorBanner(message: _error!),
@@ -411,6 +472,13 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
                   _session.mixedOutputPath == null ? '导出 WAV 混音' : '重新导出混音',
                 ),
               ),
+              if (_session.mixPeakStats != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                MixPeakStatsLine(
+                  stats: _session.mixPeakStats!,
+                  policyLabel: _session.mixPolicy?.describe(),
+                ),
+              ],
             ],
           ),
         ),

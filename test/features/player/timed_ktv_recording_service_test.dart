@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lyric_forge_ktv/features/player/domain/services/mix_headroom_policy.dart';
 import 'package:lyric_forge_ktv/core/diagnostics/app_logger.dart';
 import 'package:lyric_forge_ktv/core/diagnostics/log_record.dart';
 import 'package:lyric_forge_ktv/core/diagnostics/operation_timings.dart';
@@ -47,6 +48,7 @@ class _FakeRecording implements KtvRecordingService {
     KtvRecordingSession session, {
     double voiceVolume = 1.0,
     double? backingVolume,
+    MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async {
     calls.add('export');
     lastVoiceVolume = voiceVolume;
@@ -54,6 +56,19 @@ class _FakeRecording implements KtvRecordingService {
     if (exportError != null) throw exportError!;
     return session.copyWith(mixedOutputPath: '/tmp/mix.m4a');
   }
+
+
+
+  @override
+  Future<MixHeadroomPolicy> preferredExportPolicy() async =>
+      MixHeadroomPolicy.defaultPolicy;
+
+  @override
+  Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) async {}
+
+  @override
+  Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) async =>
+      session;
 
   @override
   Future<void> dispose() async => calls.add('dispose');
