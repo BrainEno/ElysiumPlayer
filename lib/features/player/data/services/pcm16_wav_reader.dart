@@ -112,7 +112,11 @@ class Pcm16WavReader {
       return const WavReadResult.failed('没有 data 块');
     }
     return WavReadResult.ok(
-      WavPcm16Data(sampleRate: sampleRate, channels: channels, samples: samples),
+      WavPcm16Data(
+        sampleRate: sampleRate,
+        channels: channels,
+        samples: samples,
+      ),
     );
   }
 

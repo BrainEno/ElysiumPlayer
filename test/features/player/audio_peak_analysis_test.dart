@@ -6,10 +6,7 @@ import 'package:lyric_forge_ktv/features/player/domain/services/audio_peak_analy
 void main() {
   group('AudioPeakAnalyzer（样点峰值/削波/时长）', () {
     test('静音是 −∞ 峰值但判 withinBudget', () {
-      final stats = AudioPeakAnalyzer.analyze(
-        Int16List(4800),
-        ceiling: 0.891,
-      );
+      final stats = AudioPeakAnalyzer.analyze(Int16List(4800), ceiling: 0.891);
       expect(stats.verdict, MixPeakVerdict.withinBudget);
       expect(stats.samplePeak, 0);
       expect(stats.measuredFrames, 4800);

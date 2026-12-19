@@ -99,11 +99,7 @@ void main() {
         MixHeadroomPolicy.defaultPolicy,
       );
       // 裸和约 0.4；若 alimiter 自动增益会顶到 0.891 附近。
-      expect(
-        measured.stats.samplePeak,
-        lessThan(0.6),
-        reason: '安静录音被抬响了',
-      );
+      expect(measured.stats.samplePeak, lessThan(0.6), reason: '安静录音被抬响了');
     });
 
     test('反相夹具链对齐正确：输出几乎静音', () async {
@@ -165,11 +161,7 @@ void main() {
       );
       final predicted = worst.voice[0] / 32767 + worst.backing[0] / 32767;
       expect(predicted, greaterThan(1.8));
-      final measured = await _render(
-        ffmpeg,
-        worst,
-        MixHeadroomPolicy.legacy,
-      );
+      final measured = await _render(ffmpeg, worst, MixHeadroomPolicy.legacy);
       // 旧链进 s16 硬钳：实测只能是满刻度附近，削波点必然存在。
       expect(measured.stats.samplePeak, greaterThan(0.99));
       expect(measured.stats.longestClipRun, greaterThan(0));

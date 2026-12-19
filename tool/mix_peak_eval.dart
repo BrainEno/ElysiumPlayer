@@ -85,9 +85,7 @@ Future<void> main(List<String> arguments) async {
       });
     }
     if (jsonOutput) {
-      stdout.writeln(
-        const JsonEncoder.withIndent('  ').convert(predictions),
-      );
+      stdout.writeln(const JsonEncoder.withIndent('  ').convert(predictions));
     } else {
       for (final row in predictions) {
         stdout.writeln(
@@ -105,8 +103,9 @@ Future<void> main(List<String> arguments) async {
   var budgetHolds = true;
 
   for (final fixture in MixFixtureMatrix.cases()) {
-    final caseDir = Directory('${work.path}${Platform.pathSeparator}${fixture.name}')
-      ..createSync(recursive: true);
+    final caseDir = Directory(
+      '${work.path}${Platform.pathSeparator}${fixture.name}',
+    )..createSync(recursive: true);
     final backingPath = await Pcm16ToneBuilder.writeWav(
       '${caseDir.path}${Platform.pathSeparator}backing.wav',
       fixture.backing,
@@ -159,15 +158,9 @@ Future<void> main(List<String> arguments) async {
         backingVolume: fixture.backingVolume,
         voiceVolume: fixture.voiceVolume,
       );
-      rows.add(_EvalRow(
-        fixture,
-        policy,
-        stats,
-        predicted ?? double.nan,
-      ));
+      rows.add(_EvalRow(fixture, policy, stats, predicted ?? double.nan));
 
-      if (policy.useLimiter &&
-          stats.verdict != MixPeakVerdict.withinBudget) {
+      if (policy.useLimiter && stats.verdict != MixPeakVerdict.withinBudget) {
         budgetHolds = false;
       }
       if (!policy.useLimiter &&
@@ -191,20 +184,18 @@ Future<void> main(List<String> arguments) async {
 
   if (jsonOutput) {
     stdout.writeln(
-      const JsonEncoder.withIndent('  ').convert([
-        for (final row in rows) row.toJson(),
-      ]),
+      const JsonEncoder.withIndent(
+        '  ',
+      ).convert([for (final row in rows) row.toJson()]),
     );
   } else {
     _printTable(rows);
   }
-  final payload = [
-    for (final row in rows) row.toJson(),
-  ];
+  final payload = [for (final row in rows) row.toJson()];
   if (writeBaseline != null) {
-    File(writeBaseline).writeAsStringSync(
-      const JsonEncoder.withIndent('  ').convert(payload),
-    );
+    File(
+      writeBaseline,
+    ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(payload));
     stdout.writeln('基线已写入：$writeBaseline');
   }
   if (compareBaseline != null) {

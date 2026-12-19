@@ -22,9 +22,7 @@ class MixPeakStatsLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final base = dense
-        ? theme.textTheme.labelSmall
-        : theme.textTheme.bodySmall;
+    final base = dense ? theme.textTheme.labelSmall : theme.textTheme.bodySmall;
     final color = switch (stats.verdict) {
       MixPeakVerdict.withinBudget => AppColors.textSecondary,
       MixPeakVerdict.overBudget => AppColors.warning,
@@ -43,9 +41,7 @@ class MixPeakStatsLine extends StatelessWidget {
         const SizedBox(width: 4),
         Flexible(
           child: Text(
-            policy == null
-                ? stats.describe()
-                : '${stats.describe()} · $policy',
+            policy == null ? stats.describe() : '${stats.describe()} · $policy',
             style: base?.copyWith(color: color),
             overflow: TextOverflow.ellipsis,
           ),

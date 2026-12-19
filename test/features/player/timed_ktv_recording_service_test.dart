@@ -57,8 +57,6 @@ class _FakeRecording implements KtvRecordingService {
     return session.copyWith(mixedOutputPath: '/tmp/mix.m4a');
   }
 
-
-
   @override
   Future<MixHeadroomPolicy> preferredExportPolicy() async =>
       MixHeadroomPolicy.defaultPolicy;

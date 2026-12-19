@@ -11,10 +11,7 @@ void main() {
       final peak = MixReferenceModel.predictedRawPeak(backing, voice);
       expect(peak, isNotNull);
       expect(peak!, greaterThan(1.8));
-      expect(
-        MixReferenceModel.predictedClippedSamples(backing, voice),
-        64,
-      );
+      expect(MixReferenceModel.predictedClippedSamples(backing, voice), 64);
     });
 
     test('反相完全抵消：裸峰≈0、削波 0', () {

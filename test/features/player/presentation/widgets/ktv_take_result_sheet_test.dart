@@ -115,9 +115,8 @@ void main() {
 
     expect(log, contains('stop'));
   });
-}
 
-testWidgets('导出完成后显示峰值判语与链来源', (tester) async {
+  testWidgets('导出完成后显示峰值判语与链来源', (tester) async {
     final stats = const MixPeakStats(
       verdict: MixPeakVerdict.overBudget,
       samplePeak: 1.0,
@@ -141,9 +140,7 @@ testWidgets('导出完成后显示峰值判语与链来源', (tester) async {
   });
 
   testWidgets('老 take 打开即补测，判语出现且音频不被重导', (tester) async {
-    final measured = _session(
-      mixedOutputPath: mixPath,
-    ).copyWith(
+    final measured = _session(mixedOutputPath: mixPath).copyWith(
       mixPeakStats: const MixPeakStats(
         verdict: MixPeakVerdict.withinBudget,
         samplePeak: 0.7,
@@ -178,8 +175,9 @@ testWidgets('导出完成后显示峰值判语与链来源', (tester) async {
 
     expect(service.savedPolicies, [MixHeadroomPolicy.legacy]);
   });
+}
 
-  KtvRecordingSession _session({
+KtvRecordingSession _session({
   String? mixedOutputPath,
   Duration duration = const Duration(seconds: 12),
   MixPeakStats? mixPeakStats,
@@ -250,9 +248,11 @@ class _FakePreviewService implements AudioPreviewService {
 }
 
 class _FakeRecordingService implements KtvRecordingService {
-  _FakeRecordingService({KtvRecordingSession? exported, KtvRecordingSession? remeasured})
-    : _exported = exported,
-      _remeasured = remeasured;
+  _FakeRecordingService({
+    KtvRecordingSession? exported,
+    KtvRecordingSession? remeasured,
+  }) : _exported = exported,
+       _remeasured = remeasured;
 
   final KtvRecordingSession? _exported;
   final KtvRecordingSession? _remeasured;

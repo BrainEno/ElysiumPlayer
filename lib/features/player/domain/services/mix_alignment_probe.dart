@@ -56,7 +56,8 @@ class MixAlignmentProbe {
     for (var w = 0; w < windows; w++) {
       if (rmsByWindow[w] >= threshold) {
         return Duration(
-          microseconds: (w * window * Duration.microsecondsPerSecond) ~/ sampleRate,
+          microseconds:
+              (w * window * Duration.microsecondsPerSecond) ~/ sampleRate,
         );
       }
     }
@@ -100,6 +101,9 @@ class MixAlignmentProbe {
 /// Convenience: onset over a whole WAV-shaped measurement already held
 /// as a stats-compatible buffer.
 extension MixAlignmentProbeStats on MixAlignmentProbe {
-  Duration? onsetOf(MixPeakStats stats, Int16List samples, {int sampleRate = 48000}) =>
-      onset(samples, channels: stats.channels, sampleRate: sampleRate);
+  Duration? onsetOf(
+    MixPeakStats stats,
+    Int16List samples, {
+    int sampleRate = 48000,
+  }) => onset(samples, channels: stats.channels, sampleRate: sampleRate);
 }

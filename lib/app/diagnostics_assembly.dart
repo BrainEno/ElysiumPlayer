@@ -76,17 +76,16 @@ void registerAppDiagnosticsSections(
       ),
     );
   }
-  diagnostics
-    ..registerSection(
-      DiagnosticsSection(
-        id: 'library',
-        title: '资料库规模',
-        collect: () => collectLibraryDiagnostics(
-          projectRepository: projectRepository,
-          libraryRepository: libraryRepository,
-        ),
+  diagnostics..registerSection(
+    DiagnosticsSection(
+      id: 'library',
+      title: '资料库规模',
+      collect: () => collectLibraryDiagnostics(
+        projectRepository: projectRepository,
+        libraryRepository: libraryRepository,
       ),
-    );
+    ),
+  );
   final online = onlineLyricDiagnostics;
   if (online != null) {
     diagnostics

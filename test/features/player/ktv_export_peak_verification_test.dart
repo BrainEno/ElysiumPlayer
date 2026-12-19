@@ -35,8 +35,9 @@ void main() {
     expect(stats.unmeasuredReason, isNotNull);
 
     // manifest 落了来源与判语，且老条目没丢。
-    final manifest = jsonDecode(await fixture.manifest.readAsString())
-        as Map<String, dynamic>;
+    final manifest =
+        jsonDecode(await fixture.manifest.readAsString())
+            as Map<String, dynamic>;
     expect((manifest['mixPeakStats'] as Map)['verdict'], 'unmeasured');
     expect(manifest['displayName'], '原始名称');
   });
@@ -69,8 +70,9 @@ void main() {
     expect(stats.durationDelta, const Duration(milliseconds: -3350));
     expect(exported.mixPolicy, MixHeadroomPolicy.legacy);
 
-    final manifest = jsonDecode(await fixture.manifest.readAsString())
-        as Map<String, dynamic>;
+    final manifest =
+        jsonDecode(await fixture.manifest.readAsString())
+            as Map<String, dynamic>;
     final recorded = manifest['mixPeakStats'] as Map<String, dynamic>;
     expect(recorded['verdict'], 'withinBudget');
     expect(recorded['durationDeltaUs'], -3350000);
@@ -145,8 +147,9 @@ void main() {
     expect(updated.mixPeakStats!.verdict, MixPeakVerdict.overBudget);
     // 音频一个字节都没动。
     expect(File(mixPath).readAsBytesSync(), beforeBytes);
-    final manifest = jsonDecode(await fixture.manifest.readAsString())
-        as Map<String, dynamic>;
+    final manifest =
+        jsonDecode(await fixture.manifest.readAsString())
+            as Map<String, dynamic>;
     expect((manifest['mixPeakStats'] as Map)['verdict'], 'overBudget');
   });
 

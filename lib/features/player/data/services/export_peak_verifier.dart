@@ -63,7 +63,8 @@ class ExportPeakVerifier {
       if (!scan.ok) {
         return MixPeakStats.unmeasured(scan.failure ?? '无法读取混音文件');
       }
-      stats = accumulator?.finish() ?? const MixPeakStats.unmeasured('没有可测量的样点');
+      stats =
+          accumulator?.finish() ?? const MixPeakStats.unmeasured('没有可测量的样点');
     }
     return expectedDuration == null
         ? stats

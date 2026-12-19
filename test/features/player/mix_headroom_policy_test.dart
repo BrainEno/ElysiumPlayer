@@ -10,7 +10,10 @@ void main() {
         MixHeadroomPolicy.defaultPolicy.limitLinear,
         moreOrLessEquals(math.pow(10, -1 / 20).toDouble(), epsilon: 1e-9),
       );
-      expect(MixHeadroomPolicy.defaultPolicy.limitLinear, closeTo(0.8913, 0.001));
+      expect(
+        MixHeadroomPolicy.defaultPolicy.limitLinear,
+        closeTo(0.8913, 0.001),
+      );
     });
 
     test('0 dBFS 封顶到 alimiter 上限 1.0', () {
@@ -35,14 +38,14 @@ void main() {
       expect(stage, contains('attack=5'));
       expect(stage, contains('release=50'));
       expect(stage, endsWith('[mo]'));
-      expect(
-        MixHeadroomPolicy.defaultPolicy.mapLabel(mixLabel: 'm'),
-        'mo',
-      );
+      expect(MixHeadroomPolicy.defaultPolicy.mapLabel(mixLabel: 'm'), 'mo');
     });
 
     test('旧链政策零改动：无 alimiter、map 标签保持 [m]', () {
-      expect(MixHeadroomPolicy.legacy.limiterStage(input: 'm', output: 'mo'), '');
+      expect(
+        MixHeadroomPolicy.legacy.limiterStage(input: 'm', output: 'mo'),
+        '',
+      );
       expect(MixHeadroomPolicy.legacy.mapLabel(mixLabel: 'm'), 'm');
     });
 
@@ -84,7 +87,10 @@ void main() {
         const MixHeadroomPolicy(ceilingDbfs: -1),
         MixHeadroomPolicy.defaultPolicy,
       );
-      expect(MixHeadroomPolicy.legacy == const MixHeadroomPolicy(useLimiter: false), isTrue);
+      expect(
+        MixHeadroomPolicy.legacy == const MixHeadroomPolicy(useLimiter: false),
+        isTrue,
+      );
     });
   });
 }

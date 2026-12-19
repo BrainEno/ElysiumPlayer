@@ -141,12 +141,14 @@ class MixPeakStats {
     if (json is! Map) return null;
     final verdict = MixPeakVerdict.values.asNameMap()[json['verdict']];
     if (verdict == null) return null;
-    double readRatio(Object? value) => value is num
-        ? value.toDouble().clamp(0.0, 1.0).toDouble()
-        : 0.0;
+    double readRatio(Object? value) =>
+        value is num ? value.toDouble().clamp(0.0, 1.0).toDouble() : 0.0;
     int readCount(Object? value) => value is int && value >= 0 ? value : 0;
     final samplePeak = readRatio(json['samplePeak']);
-    final interSamplePeak = math.max(samplePeak, readRatio(json['interSamplePeak']));
+    final interSamplePeak = math.max(
+      samplePeak,
+      readRatio(json['interSamplePeak']),
+    );
     return MixPeakStats(
       verdict: verdict,
       samplePeak: samplePeak,
@@ -157,7 +159,9 @@ class MixPeakStats {
       measuredFrames: readCount(json['measuredFrames']),
       sampleRate: readCount(json['sampleRate']),
       channels: readCount(json['channels']),
-      measuredDuration: Duration(microseconds: readCount(json['measuredDurationUs'])),
+      measuredDuration: Duration(
+        microseconds: readCount(json['measuredDurationUs']),
+      ),
       durationDelta: json['durationDeltaUs'] is int
           ? Duration(microseconds: json['durationDeltaUs'] as int)
           : null,
@@ -261,8 +265,7 @@ class PeakAccumulator {
     final frames = _samples ~/ channels;
     final samplePeak = _perChannelPeak.reduce(math.max);
     return MixPeakStats(
-      verdict:
-          (_clippedSamples > 0 || samplePeak > ceiling + tolerance)
+      verdict: (_clippedSamples > 0 || samplePeak > ceiling + tolerance)
           ? MixPeakVerdict.overBudget
           : MixPeakVerdict.withinBudget,
       samplePeak: samplePeak,
@@ -337,8 +340,7 @@ abstract final class AudioPeakAnalyzer {
 
     final samplePeak = perChannelPeak.reduce(math.max);
     return MixPeakStats(
-      verdict:
-          (clippedSamples > 0 || samplePeak > ceiling + tolerance)
+      verdict: (clippedSamples > 0 || samplePeak > ceiling + tolerance)
           ? MixPeakVerdict.overBudget
           : MixPeakVerdict.withinBudget,
       samplePeak: samplePeak,
@@ -366,7 +368,11 @@ abstract final class AudioPeakAnalyzer {
     var peak = 0.0;
     for (var channel = 0; channel < channels; channel++) {
       var previous = samples[channel] / 32768;
-      for (var frame = 1; frame * channels + channel < samples.length; frame++) {
+      for (
+        var frame = 1;
+        frame * channels + channel < samples.length;
+        frame++
+      ) {
         final next = samples[frame * channels + channel] / 32768;
         for (var step = 1; step < 4; step++) {
           final between = previous + (next - previous) * (step / 4);

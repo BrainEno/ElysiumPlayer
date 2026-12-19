@@ -522,7 +522,8 @@ class LocalKtvRecordingService implements KtvRecordingService {
   }
 
   @override
-  Future<MixHeadroomPolicy> preferredExportPolicy() => _exportPreferences.load();
+  Future<MixHeadroomPolicy> preferredExportPolicy() =>
+      _exportPreferences.load();
 
   @override
   Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) =>

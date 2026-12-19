@@ -59,9 +59,8 @@ class MixHeadroomPolicy {
 
   /// What the manifest records next to the mix, so a re-export can
   /// always say which chain produced the file.
-  String describe() => useLimiter
-      ? '限幅 ${ceilingDbfs.toStringAsFixed(1)} dB'
-      : '不限幅（旧链）';
+  String describe() =>
+      useLimiter ? '限幅 ${ceilingDbfs.toStringAsFixed(1)} dB' : '不限幅（旧链）';
 
   @override
   bool operator ==(Object other) =>

@@ -410,8 +410,6 @@ class _FakeRecordingService implements KtvRecordingService {
     MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async => session;
 
-
-
   @override
   Future<MixHeadroomPolicy> preferredExportPolicy() async =>
       MixHeadroomPolicy.defaultPolicy;

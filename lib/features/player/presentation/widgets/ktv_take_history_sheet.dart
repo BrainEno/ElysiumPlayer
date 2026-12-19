@@ -105,8 +105,7 @@ class _KtvTakeHistorySheetState extends State<KtvTakeHistorySheet> {
     if (scan == null) return;
     final pending = scan.takes
         .where(
-          (take) =>
-              take.mixedOutputPath != null && take.mixPeakStats == null,
+          (take) => take.mixedOutputPath != null && take.mixPeakStats == null,
         )
         .toList();
     if (pending.isEmpty) return;
