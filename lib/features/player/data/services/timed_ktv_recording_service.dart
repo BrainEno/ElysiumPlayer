@@ -153,6 +153,19 @@ class TimedKtvRecordingService implements KtvRecordingService {
   }
 
   @override
+  Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) {
+    return _delegate.remeasureMix(session);
+  }
+
+  @override
+  Future<MixHeadroomPolicy> preferredExportPolicy() =>
+      _delegate.preferredExportPolicy();
+
+  @override
+  Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) =>
+      _delegate.setPreferredExportPolicy(policy);
+
+  @override
   Future<void> dispose() => _delegate.dispose();
 
   Map<String, Object?> _microphoneAttributes() {

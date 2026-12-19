@@ -351,7 +351,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
       final latest = await _readLatestSessionForExport(session);
       // Passive measurement: the export stands whatever the meter says.
       // A file the meter cannot read stays honest 「峰值未测量」.
-      final MixPeakStats stats;
+      MixPeakStats stats;
       try {
         stats = await _peakVerifier.verify(
           outputPath,
@@ -502,7 +502,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
   Future<KtvRecordingSession> remeasureMix(KtvRecordingSession session) async {
     final outputPath = session.mixedOutputPath;
     if (outputPath == null) return session;
-    final MixPeakStats stats;
+    MixPeakStats stats;
     try {
       stats = await _peakVerifier.verify(
         outputPath,

@@ -23,7 +23,7 @@ void main() {
       audioService: UnusedAudioPlayer(),
       microphoneService: UnusedMicrophone(),
       loadFfmpegExecutable: () async => 'ffmpeg',
-      processRunner: runner.call,
+      processRunner: runner.run,
     );
 
     final exported = await service.exportMix(fixture.session);
@@ -54,7 +54,7 @@ void main() {
       audioService: UnusedAudioPlayer(),
       microphoneService: UnusedMicrophone(),
       loadFfmpegExecutable: () async => 'ffmpeg',
-      processRunner: runner.call,
+      processRunner: runner.run,
     );
 
     final exported = await service.exportMix(
@@ -87,11 +87,11 @@ void main() {
       audioService: UnusedAudioPlayer(),
       microphoneService: UnusedMicrophone(),
       loadFfmpegExecutable: () async => 'ffmpeg',
-      processRunner: runner.call,
+      processRunner: runner.run,
     );
 
     await service.exportMix(fixture.session);
-    final args = runner.args.single;
+    final args = runner.argumentLists.single;
     final filter = args[args.indexOf('-filter_complex') + 1];
     final amixEnd = filter.indexOf('normalize=0[m]');
     final limiter = filter.indexOf(';[m]alimiter=limit=');
@@ -113,11 +113,11 @@ void main() {
       audioService: UnusedAudioPlayer(),
       microphoneService: UnusedMicrophone(),
       loadFfmpegExecutable: () async => 'ffmpeg',
-      processRunner: runner.call,
+      processRunner: runner.run,
     );
 
     await service.exportMix(fixture.session, policy: MixHeadroomPolicy.legacy);
-    final args = runner.args.single;
+    final args = runner.argumentLists.single;
     final filter = args[args.indexOf('-filter_complex') + 1];
     expect(filter, isNot(contains('alimiter')));
     expect(args[args.indexOf('-map') + 1], '[m]');

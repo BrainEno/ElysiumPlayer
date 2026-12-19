@@ -201,7 +201,7 @@ class PeakAccumulator {
   final double ceiling;
   final double tolerance;
 
-  final List<double> _perChannelPeak = List<double>.filled(channels, 0);
+  late final List<double> _perChannelPeak = List<double>.filled(channels, 0);
   double _sumSquares = 0;
   int _samples = 0;
   int _clippedSamples = 0;
