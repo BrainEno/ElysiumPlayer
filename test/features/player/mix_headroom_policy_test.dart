@@ -22,7 +22,7 @@ void main() {
     });
 
     test('低于 alimiter 可用范围时钳到 0.0625', () {
-      const policy = MixHeadroomPolicy(ceilingDbfs: -24);
+      const policy = MixHeadroomPolicy(ceilingDbfs: -30);
       expect(policy.limitLinear, 0.0625);
     });
   });

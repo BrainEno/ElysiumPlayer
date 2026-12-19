@@ -23,7 +23,8 @@ void main() {
         ),
       );
       expect(onset, isNotNull);
-      expect(onset!.abs(), lessThanOrEqualTo(const Duration(milliseconds: 30)));
+      final drift = onset! - const Duration(milliseconds: 100);
+      expect(drift.abs(), lessThanOrEqualTo(const Duration(milliseconds: 30)));
     });
 
     test('滞后 = 实测 onset − 期望', () {

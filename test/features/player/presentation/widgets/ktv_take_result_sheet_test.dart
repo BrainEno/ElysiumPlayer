@@ -98,6 +98,8 @@ void main() {
     );
     await pumpSheet(tester, recordingService: recordingService);
 
+    await tester.ensureVisible(find.text('导出 WAV 混音'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('导出 WAV 混音'));
     await tester.pump();
     await tester.pump();
@@ -170,6 +172,8 @@ void main() {
     await pumpSheet(tester, recordingService: service);
 
     expect(find.textContaining('稳妥（限幅 −1 dB）'), findsOneWidget);
+    await tester.ensureVisible(find.text('旧链（不限幅）'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('旧链（不限幅）'));
     await tester.pump();
 

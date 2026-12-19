@@ -127,7 +127,7 @@ void main() {
       accumulator.addBytes(Uint8List.fromList([0x01, 0x80])); // -32767
       final stats = accumulator.finish();
       expect(stats.measuredFrames, 2);
-      expect(stats.samplePeak, moreOrLessEquals(1.0, epsilon: 1e-9));
+      expect(stats.samplePeak, closeTo(32767 / 32768, 1e-9));
     });
 
     test('跨块撕裂的样点被正确拼接', () {
