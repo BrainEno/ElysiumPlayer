@@ -36,6 +36,7 @@ class ProofreadSuggestion {
     this.insertionStart,
     this.insertionEnd,
     this.insertionTimingProvenance,
+    this.hasTimelineConflictRisk = false,
   });
 
   /// `r<referenceIndex>` for corrections, `m<referenceIndex>` for
@@ -81,6 +82,10 @@ class ProofreadSuggestion {
   /// interpolation, tail estimate); the timeline auto-repair only
   /// redistributes estimated/interpolated rows, never reference-timed ones.
   final LyricTimingProvenance? insertionTimingProvenance;
+
+  /// True when an insertion overlaps an existing draft line and should NOT be
+  /// pre-selected in the batch dialog.
+  final bool hasTimelineConflictRisk;
 
   static String keyFor(ProofreadSuggestionKind kind, int referenceIndex) =>
       '${kind == ProofreadSuggestionKind.correction ? 'r' : 'm'}$referenceIndex';

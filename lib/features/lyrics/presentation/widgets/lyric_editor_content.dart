@@ -436,27 +436,46 @@ class LyricEditorContent extends StatelessWidget {
                       )
                     : null,
               ),
-              if (hasChanges || isSaving)
-                Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.sm),
-                  child: spec.isCompact
-                      ? IconButton.filledTonal(
-                          key: const ValueKey('lyric_editor_save_action'),
-                          tooltip: isSaving ? '正在保存…' : '保存修改',
-                          onPressed: isSaving ? null : _requestSave,
-                          icon: isSaving
-                              ? const _SavingIndicator()
-                              : const Icon(Icons.save_rounded),
-                        )
-                      : FilledButton.icon(
-                          key: const ValueKey('lyric_editor_save_action'),
-                          onPressed: isSaving ? null : _requestSave,
-                          icon: isSaving
-                              ? const _SavingIndicator()
-                              : const Icon(Icons.save_rounded, size: 18),
-                          label: Text(isSaving ? '正在保存…' : '保存修改'),
-                        ),
-                ),
+              Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.sm),
+                child: spec.isCompact
+                    ? (hasChanges || isSaving
+                          ? IconButton.filledTonal(
+                              key: const ValueKey('lyric_editor_save_action'),
+                              tooltip: isSaving ? '正在保存…' : '保存修改（Ctrl+S）',
+                              onPressed: isSaving ? null : _requestSave,
+                              icon: isSaving
+                                  ? const _SavingIndicator()
+                                  : const Icon(Icons.save_rounded),
+                            )
+                          : IconButton(
+                              key: const ValueKey('lyric_editor_save_action'),
+                              tooltip: '当前修改已保存（Ctrl+S）',
+                              onPressed: null,
+                              icon: const Icon(Icons.check_rounded),
+                            ))
+                    : (hasChanges || isSaving
+                          ? Tooltip(
+                              message: isSaving ? '正在保存…' : '保存修改（Ctrl+S）',
+                              child: FilledButton.icon(
+                                key: const ValueKey('lyric_editor_save_action'),
+                                onPressed: isSaving ? null : _requestSave,
+                                icon: isSaving
+                                    ? const _SavingIndicator()
+                                    : const Icon(Icons.save_rounded, size: 18),
+                                label: Text(isSaving ? '正在保存…' : '保存修改'),
+                              ),
+                            )
+                          : Tooltip(
+                              message: '当前修改已保存（Ctrl+S）',
+                              child: OutlinedButton.icon(
+                                key: const ValueKey('lyric_editor_save_action'),
+                                onPressed: null,
+                                icon: const Icon(Icons.check_rounded, size: 18),
+                                label: const Text('已保存'),
+                              ),
+                            )),
+              ),
             ],
           ),
           body: SafeArea(
@@ -620,6 +639,8 @@ class LyricEditorContent extends StatelessWidget {
                     totalLines: document.lines.length,
                     visibleLines: visibleIndices.length,
                     hasChanges: hasChanges,
+                    isSaving: isSaving,
+                    onSave: isSaving ? null : _requestSave,
                     onAddLine: edits.onAddLine,
                     onStartBatch: editor == null || document.lines.isEmpty
                         ? null
@@ -649,6 +670,8 @@ class _BottomBar extends StatelessWidget {
   final int totalLines;
   final int visibleLines;
   final bool hasChanges;
+  final bool isSaving;
+  final VoidCallback? onSave;
   final VoidCallback onAddLine;
 
   /// Turns batch mode on (D-066); null hides the 多选 button.
@@ -657,6 +680,8 @@ class _BottomBar extends StatelessWidget {
     required this.totalLines,
     required this.visibleLines,
     required this.hasChanges,
+    this.isSaving = false,
+    this.onSave,
     required this.onAddLine,
     this.onStartBatch,
   });
@@ -691,6 +716,14 @@ class _BottomBar extends StatelessWidget {
           if (hasChanges && !spec.isCompact) ...[
             const SizedBox(width: AppSpacing.sm),
             const LyricTinyBadge(label: '有未保存修改', warning: true),
+            if (onSave != null) ...[
+              const SizedBox(width: AppSpacing.sm),
+              FilledButton.tonalIcon(
+                onPressed: isSaving ? null : onSave,
+                icon: const Icon(Icons.save_outlined, size: 16),
+                label: const Text('保存'),
+              ),
+            ],
           ],
           const Spacer(),
           if (onStartBatch case final start?)

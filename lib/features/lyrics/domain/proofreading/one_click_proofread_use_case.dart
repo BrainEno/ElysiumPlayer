@@ -9,6 +9,7 @@ import '../services/lyric_repetition_consistency_service.dart';
 import '../services/lyric_text_cleanup_service.dart';
 import '../services/lyric_timeline_repair_planner.dart';
 import '../services/reference_alignment_batch_selector.dart';
+import '../services/reference_slot_replacement_resolver.dart';
 import '../services/reference_timeline_completion_service.dart';
 import 'apply_reference_alignment_use_case.dart';
 import 'one_click_proofread_preview.dart';
@@ -265,13 +266,24 @@ class OneClickProofreadUseCase {
         minimumSimilarity: plan.minimumSimilarity,
         protectedLineIndices: plan.protectedLineIndices,
       );
+      const slotResolver = ReferenceSlotReplacementResolver();
+      final slotResolution = slotResolver.resolve(
+        draft: document,
+        alignment: plan.alignment,
+        completionPlan: completion,
+        protectedLineIndices: plan.protectedLineIndices,
+      );
       // A candidate that failed the coverage gate may still correct rows it
       // matches confidently, but it must not add rows: an insertion from an
       // untrusted lyric is a structural guess (P0 of the judgment plan).
+      // Also never auto-insert missing rows already resolved by in-place slot
+      // replacement or flagged as overlapping an existing draft line.
       final acceptedReference = selection.safeReferenceIndices;
       var acceptedMissing = highConfidenceOnly
           ? const <int>{}
-          : selection.safeMissingReferenceIndices;
+          : selection.safeMissingReferenceIndices
+                .difference(slotResolution.consumedReferenceIndices)
+                .difference(slotResolution.conflictingMissingReferenceIndices);
       var proposal = plan.apply(
         acceptedReferenceIndices: acceptedReference,
         acceptedMissingReferenceIndices: acceptedMissing,
@@ -311,6 +323,60 @@ class OneClickProofreadUseCase {
           if (before.lines[index].id case final id?) skippedProtected.add(id);
         }
 
+        // Apply safe in-place slot replacements (replace / splitReplace /
+        // mergeReplace) using remapped indices so they never duplicate rows.
+        final safeSlotActions = slotResolution.safeActions;
+        if (safeSlotActions.isNotEmpty) {
+          final remapped = <ReferenceSlotAction>[];
+          for (final action in safeSlotActions) {
+            final mappedIndices = <int>[
+              for (final idx in action.asrLineIndices)
+                result.appliedIndexByOriginalIndex[idx] ?? idx,
+            ];
+            if (mappedIndices.any(
+              (idx) => idx < 0 || idx >= document.lines.length,
+            )) {
+              continue;
+            }
+            if (action.kind == ReferenceSlotActionKind.mergeReplace) {
+              var contiguous = true;
+              for (var i = 1; i < mappedIndices.length; i++) {
+                if (mappedIndices[i] != mappedIndices[i - 1] + 1) {
+                  contiguous = false;
+                  break;
+                }
+              }
+              if (!contiguous) continue;
+            }
+            for (final idx in mappedIndices) {
+              markChanged(idx);
+            }
+            remapped.add(
+              ReferenceSlotAction(
+                kind: action.kind,
+                asrLineIndices: mappedIndices,
+                referenceIndices: action.referenceIndices,
+                replacementTexts: action.replacementTexts,
+                similarity: action.similarity,
+                confidence: action.confidence,
+                safeForAutoApply: action.safeForAutoApply,
+                reason: action.reason,
+              ),
+            );
+          }
+          if (remapped.isNotEmpty) {
+            document = _markers.assignMissingLineIds(
+              slotResolver.applySlotActions(
+                document: document,
+                actions: remapped,
+              ),
+            );
+            for (final action in remapped) {
+              corrected += action.replacementTexts.length;
+            }
+          }
+        }
+
         // Rows the lyric confirms word for word are as trustworthy as rows
         // it corrected (which the applier sets to 100).
         final lines = List<LyricLine>.of(document.lines);
@@ -339,23 +405,33 @@ class OneClickProofreadUseCase {
                 when plan.protectedLineIndices.contains(index))
               entry.referenceIndex,
         };
+        final reviewReplaceCount = slotResolution.reviewActions
+            .where((action) => action.kind == ReferenceSlotActionKind.replace)
+            .length;
         uncertain =
             selection.uncertainReferenceIndices
                 .difference(protectedReferences)
                 .length +
-            selection.uncertainMissingReferenceIndices.length +
+            reviewReplaceCount +
+            selection.uncertainMissingReferenceIndices
+                .difference(slotResolution.consumedReferenceIndices)
+                .length +
             selection.safeMissingReferenceIndices
                 .difference(acceptedMissing)
+                .difference(slotResolution.consumedReferenceIndices)
                 .length;
         if (!highConfidenceOnly) {
           suggestions = _suggestionsFor(
             plan: plan,
             selection: selection,
             completion: completion,
+            slotResolution: slotResolution,
             appliedMissing: acceptedMissing,
           );
         }
-        unmatched = plan.alignment.unmatchedAsrIndices.length;
+        unmatched = plan.alignment.unmatchedAsrIndices
+            .where((idx) => !slotResolution.consumedAsrIndices.contains(idx))
+            .length;
         document = document.copyWith(
           metadata: {
             ...document.metadata,
@@ -470,6 +546,7 @@ class OneClickProofreadUseCase {
     required ReferenceAlignmentPlan plan,
     required ReferenceAlignmentBatchSelection selection,
     required ReferenceLineCompletionPlan completion,
+    required ReferenceSlotResolution slotResolution,
     required Set<int> appliedMissing,
   }) {
     final uncertainRefs = selection.uncertainReferenceIndices;
@@ -504,11 +581,47 @@ class OneClickProofreadUseCase {
         ),
       );
     }
+    // Surface review-level slot replacements as corrections (never insertions).
+    for (final action in slotResolution.reviewActions) {
+      if (action.kind != ReferenceSlotActionKind.replace) continue;
+      final asrIndex = action.asrLineIndices.first;
+      if (plan.protectedLineIndices.contains(asrIndex)) continue;
+      final row = plan.draft.lines[asrIndex];
+      final refIndex = action.referenceIndices.first;
+      suggestions.add(
+        ProofreadSuggestion(
+          key: ProofreadSuggestion.keyFor(
+            ProofreadSuggestionKind.correction,
+            refIndex,
+          ),
+          kind: ProofreadSuggestionKind.correction,
+          referenceIndex: refIndex,
+          proposedText: action.replacementTexts.first,
+          similarity: action.similarity,
+          draftText: row.text,
+          rowNumber: asrIndex + 1,
+          startTime: row.startTime,
+          targetLineId: row.id,
+        ),
+      );
+    }
     final draftLines = plan.draft.lines.length;
     for (final insertion in completion.insertions) {
-      if (!uncertainMissing.contains(insertion.referenceIndex)) continue;
+      if (slotResolution.consumedReferenceIndices.contains(
+        insertion.referenceIndex,
+      )) {
+        continue;
+      }
+      if (!uncertainMissing.contains(insertion.referenceIndex) &&
+          !slotResolution.conflictingMissingReferenceIndices.contains(
+            insertion.referenceIndex,
+          )) {
+        continue;
+      }
       if (appliedMissing.contains(insertion.referenceIndex)) continue;
       final appends = insertion.insertBeforeAsrLineIndex >= draftLines;
+      final hasConflict = slotResolution.conflictingMissingReferenceIndices
+          .contains(insertion.referenceIndex);
       suggestions.add(
         ProofreadSuggestion(
           key: ProofreadSuggestion.keyFor(
@@ -527,6 +640,7 @@ class OneClickProofreadUseCase {
           insertionStart: insertion.startTime,
           insertionEnd: insertion.endTime,
           insertionTimingProvenance: insertion.timingProvenance,
+          hasTimelineConflictRisk: hasConflict,
         ),
       );
     }

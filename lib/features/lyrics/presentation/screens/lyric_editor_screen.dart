@@ -101,6 +101,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   Map<int, LyricReviewPriority> _reviewPriorityByIndex = const {};
 
   late final LineAuditionController _audition;
+  StreamSubscription<String>? _agentProjectUpdatedSub;
 
   int? get _activeAuditionLineIndex {
     final document = _editingDocument;
@@ -229,6 +230,41 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       showMessage: _showMessage,
     );
     _loadProject();
+    _agentProjectUpdatedSub = widget.dependencies.agentMcp?.projectUpdatedStream
+        .listen(_handleAgentProjectUpdated);
+  }
+
+  Future<void> _handleAgentProjectUpdated(String updatedProjectId) async {
+    if (!mounted || updatedProjectId != widget.projectId) return;
+    if (_editor.hasChanges || _save.isSaving) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('AI 代理已更新工程歌词，当前有未保存修改。'),
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(
+            label: '载入代理版本',
+            onPressed: () => unawaited(_reloadFromAgent()),
+          ),
+        ),
+      );
+      return;
+    }
+    await _reloadFromAgent();
+  }
+
+  Future<void> _reloadFromAgent() async {
+    final reloaded = await _repository.getProjectById(widget.projectId);
+    if (!mounted || reloaded == null) return;
+    setState(() {
+      _save.projectRevision = reloaded.revision;
+      _projectFuture = Future.value(reloaded);
+      _editor.load(
+        reloaded.lyricDocument ??
+            const LyricDocument(language: 'zh', lines: <LyricLine>[]),
+      );
+      _audition.clear();
+    });
+    _showEditHint('AI 代理已更新歌词（可在校对菜单恢复修改前版本）');
   }
 
   void _handleAuditionChanged() {
@@ -806,6 +842,8 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
         ),
       );
     }
+    unawaited(_agentProjectUpdatedSub?.cancel() ?? Future<void>.value());
+    _agentProjectUpdatedSub = null;
     _audition.removeListener(_handleAuditionChanged);
     _audition.dispose();
     _editor.dispose();

@@ -1603,6 +1603,25 @@ void main() {
                 _request(tempDirectory.path, engineOrder: engineOrder),
               );
               final primaryText = qwenIsPrimary ? qwen.text : whisper.text;
+              final isIntentionalUnscoredQwenRescue =
+                  !qwenIsPrimary &&
+                  scenario.$1 == LyricConfidenceSource.model &&
+                  scenario.$3 == LyricConfidenceSource.unscored;
+              if (isIntentionalUnscoredQwenRescue) {
+                expect(
+                  result.lyrics.lines.single.text,
+                  qwen.text,
+                  reason:
+                      'unscored Qwen rescues model-scored looping Whisper line',
+                );
+                expect(result.lyrics.lines.single.confidence, 65);
+                expect(
+                  result.lyrics.lines.single.confidenceSource,
+                  LyricConfidenceSource.heuristic,
+                );
+                expect(result.lyrics.metadata['fallbackAppliedCount'], 1);
+                continue;
+              }
               expect(
                 result.lyrics.lines.single.text,
                 primaryText,

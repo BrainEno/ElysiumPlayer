@@ -101,9 +101,11 @@ class LineAuditionController extends ChangeNotifier {
     required AudioPlayerService audioService,
     required PlaybackSessionService playbackSession,
     required void Function(Object error) onBoundaryError,
+    DateTime Function()? clock,
   }) : _audioService = audioService,
        _playbackSession = playbackSession,
-       _onBoundaryError = onBoundaryError {
+       _onBoundaryError = onBoundaryError,
+       _clock = clock ?? DateTime.now {
     _positionSubscription = _audioService.positionStream.listen(
       _handlePosition,
     );
@@ -112,12 +114,21 @@ class LineAuditionController extends ChangeNotifier {
   final AudioPlayerService _audioService;
   final PlaybackSessionService _playbackSession;
   final void Function(Object error) _onBoundaryError;
+  final DateTime Function() _clock;
+
+  static const Duration _seekSettleTimeout = Duration(milliseconds: 900);
+  static const Duration _seekAlreadyPositionedTolerance = Duration(
+    milliseconds: 250,
+  );
 
   StreamSubscription<Duration>? _positionSubscription;
   LineAuditionRequest? _active;
   bool Function()? _activePlaybackValid;
   bool _loopEnabled = false;
   bool _boundaryActionInFlight = false;
+  bool _awaitingSeekSettle = false;
+  DateTime? _seekIssuedAt;
+  int _seekEpoch = 0;
 
   /// A boundary action can still be in flight when the editor closes; notifying
   /// listeners after [dispose] would throw.
@@ -171,10 +182,28 @@ class LineAuditionController extends ChangeNotifier {
 
   /// Drops the active window without touching playback.
   void clear() {
+    _awaitingSeekSettle = false;
+    _seekIssuedAt = null;
     if (_active == null) return;
     _active = null;
     _activePlaybackValid = null;
     _notify();
+  }
+
+  void _armSeekSettle({
+    required Duration preSeekPosition,
+    required Duration targetStart,
+    required Duration? targetEnd,
+  }) {
+    final pastEnd = targetEnd != null && preSeekPosition >= targetEnd;
+    if (pastEnd) {
+      _awaitingSeekSettle = true;
+      _seekIssuedAt = _clock();
+      _seekEpoch += 1;
+    } else {
+      _awaitingSeekSettle = false;
+      _seekIssuedAt = null;
+    }
   }
 
   void _notify() {
@@ -277,17 +306,35 @@ class LineAuditionController extends ChangeNotifier {
     try {
       // The queue naming this project is not enough: a restored session has
       // the queue but no loaded audio, so the audition must load too.
+      var didPrepare = false;
       if (!request.belongsTo(
             _playbackSession.currentState.currentItem?.projectId,
           ) ||
           !_playerHoldsAudio) {
         await prepare();
+        didPrepare = true;
       }
 
       if (isStillValid != null && !isStillValid()) {
         return LineAuditionResult.failed('试听条件已变化，请重试。');
       }
-      await _playbackSession.seek(request.window.startAt);
+      final preSeekPosition = _audioService.currentState.position;
+      final alreadyPositioned =
+          didPrepare &&
+          (preSeekPosition - request.window.startAt).abs() <=
+              _seekAlreadyPositionedTolerance &&
+          _audioService.currentState.isPlaying;
+      if (!alreadyPositioned) {
+        _armSeekSettle(
+          preSeekPosition: preSeekPosition,
+          targetStart: request.window.startAt,
+          targetEnd: request.window.endAt,
+        );
+        await _playbackSession.seek(request.window.startAt);
+      } else {
+        _awaitingSeekSettle = false;
+        _seekIssuedAt = null;
+      }
       if (isStillValid != null && !isStillValid()) {
         return LineAuditionResult.failed('试听条件已变化，请重试。');
       }
@@ -322,6 +369,23 @@ class LineAuditionController extends ChangeNotifier {
 
     final playback = _audioService.currentState;
     final reachedNaturalEndWhileLooping = _loopEnabled && playback.isCompleted;
+    if (_awaitingSeekSettle) {
+      if (position < endAt && !playback.isCompleted) {
+        // Seek landed inside the audition window; normal boundary checks apply.
+        _awaitingSeekSettle = false;
+        _seekIssuedAt = null;
+      } else {
+        final issuedAt = _seekIssuedAt;
+        if (issuedAt != null &&
+            _clock().difference(issuedAt) < _seekSettleTimeout) {
+          // Ignore stale pre-seek position ticks emitted by MPV right after
+          // a seek/loop jump so the audition does not pause itself at once.
+          return;
+        }
+        _awaitingSeekSettle = false;
+        _seekIssuedAt = null;
+      }
+    }
     if (_boundaryActionInFlight ||
         (!playback.isPlaying && !reachedNaturalEndWhileLooping) ||
         position < endAt) {
@@ -348,6 +412,12 @@ class LineAuditionController extends ChangeNotifier {
       }
 
       if (_loopEnabled && active.window.endAt != null) {
+        final epochBeforeLoop = _seekEpoch;
+        _armSeekSettle(
+          preSeekPosition: playback.position,
+          targetStart: active.window.startAt,
+          targetEnd: active.window.endAt,
+        );
         await _playbackSession.seek(active.window.startAt);
         if (_disposed ||
             !identical(_active, active) ||
@@ -356,6 +426,9 @@ class LineAuditionController extends ChangeNotifier {
               _playbackSession.currentState.currentItem?.projectId,
             )) {
           return;
+        }
+        if (_seekEpoch == epochBeforeLoop + 1 && !_awaitingSeekSettle) {
+          _awaitingSeekSettle = false;
         }
         if (_loopEnabled) {
           if (!_audioService.currentState.isPlaying) {

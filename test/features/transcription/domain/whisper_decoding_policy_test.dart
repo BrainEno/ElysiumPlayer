@@ -16,6 +16,7 @@ options:
   -ojf,      --output-json-full  [false  ] include more information in the JSON file
   -of FNAME, --output-file FNAME [       ] output file path (without file extension)
   -sns,      --suppress-nst      [false  ] suppress non-speech tokens
+  -sow,      --split-on-word     [false  ] split on word rather than on token
   --prompt PROMPT                [       ] initial prompt (max n_text_ctx/2 tokens)
   --carry-initial-prompt         [false  ] always prepend initial prompt
   -mc N,     --max-context N     [-1     ] maximum number of text context tokens to store
@@ -102,12 +103,17 @@ void main() {
           language: 'en',
           capabilities: full,
         );
-        expect(plan.extraArguments, ['--suppress-nst', '--max-context', '0']);
+        expect(plan.extraArguments, [
+          '--suppress-nst',
+          '--max-context',
+          '0',
+          '--split-on-word',
+        ]);
         expect(plan.disablesTextHistory, isTrue);
         expect(plan.prompt, isNull);
         expect(plan.promptSources, isEmpty);
         expect(plan.effectiveProfile, WhisperDecodingProfile.lyrics);
-        expect(plan.effectiveProfile.id, 'whisper-lyrics-v2');
+        expect(plan.effectiveProfile.id, 'whisper-lyrics-v3');
         expect(plan.omittedFlags, isEmpty);
       },
     );
@@ -133,7 +139,7 @@ void main() {
         language: 'en',
         capabilities: caps,
       );
-      expect(plan.extraArguments, ['--suppress-nst']);
+      expect(plan.extraArguments, ['--suppress-nst', '--split-on-word']);
       expect(plan.disablesTextHistory, isFalse);
       expect(plan.omittedFlags, ['--max-context']);
     });
@@ -148,7 +154,11 @@ void main() {
       expect(plan.isStandard, isTrue);
       expect(plan.requestedProfile, WhisperDecodingProfile.lyrics);
       expect(plan.effectiveProfile, WhisperDecodingProfile.standard);
-      expect(plan.omittedFlags, ['--suppress-nst', '--max-context']);
+      expect(plan.omittedFlags, [
+        '--suppress-nst',
+        '--max-context',
+        '--split-on-word',
+      ]);
     });
 
     test('an unknown runtime falls back to standard', () {

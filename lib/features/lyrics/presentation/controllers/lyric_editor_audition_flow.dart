@@ -123,7 +123,7 @@ class LyricEditorAuditionFlow {
       );
       final result = await audition.toggle(
         request: _request(project, document, index, window),
-        prepare: () => _prepare(project, audioAsset),
+        prepare: () => _prepare(project, audioAsset, startAt: window.startAt),
       );
       if (!isMounted()) return;
       switch (result.action) {
@@ -185,7 +185,7 @@ class LyricEditorAuditionFlow {
     try {
       final result = await audition.toggle(
         request: _request(project, document, index, window),
-        prepare: () => _prepare(project, audioAsset),
+        prepare: () => _prepare(project, audioAsset, startAt: window.startAt),
       );
       return switch (result.action) {
         LineAuditionAction.paused =>
@@ -301,7 +301,7 @@ class LyricEditorAuditionFlow {
   }) async {
     final result = await audition.start(
       request: _request(project, document, index, window),
-      prepare: () => _prepare(project, audioAsset),
+      prepare: () => _prepare(project, audioAsset, startAt: window.startAt),
     );
     if (!isMounted()) return result.error ?? '校对页面已关闭。';
 
@@ -339,6 +339,12 @@ class LyricEditorAuditionFlow {
 
   /// Loads [project] into the queue, so an audition seeks inside the right
   /// audio.
-  Future<void> _prepare(ProjectManifest project, AudioAsset audioAsset) =>
-      playbackSession.playItem(playbackItemFor(project, audioAsset));
+  Future<void> _prepare(
+    ProjectManifest project,
+    AudioAsset audioAsset, {
+    Duration? startAt,
+  }) => playbackSession.playItem(
+    playbackItemFor(project, audioAsset),
+    resumeFrom: startAt,
+  );
 }

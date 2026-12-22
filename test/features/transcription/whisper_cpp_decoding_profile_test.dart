@@ -216,7 +216,7 @@ void main() {
         'en',
         '-ojf',
         '-of',
-        '${root.path}/out/whisper_result',
+        '${root.path}/out${Platform.pathSeparator}whisper_result',
         '-pp',
         '--suppress-nst',
         '--max-context',
@@ -225,8 +225,8 @@ void main() {
 
       final decoding =
           result.lyrics.metadata[kWhisperDecodingMetadataKey] as Map;
-      expect(decoding['requestedProfile'], 'whisper-lyrics-v2');
-      expect(decoding['effectiveProfile'], 'whisper-lyrics-v2');
+      expect(decoding['requestedProfile'], 'whisper-lyrics-v3');
+      expect(decoding['effectiveProfile'], 'whisper-lyrics-v3');
       expect(decoding.containsKey('promptTransport'), isFalse);
       expect(decoding['promptSources'], isEmpty);
       expect(decoding['promptRunes'], 0);
@@ -271,7 +271,7 @@ void main() {
       'en',
       '-ojf',
       '-of',
-      '${root.path}/out/whisper_result',
+      '${root.path}/out${Platform.pathSeparator}whisper_result',
       '-pp',
     ]);
     final decoding = result.lyrics.metadata[kWhisperDecodingMetadataKey] as Map;
@@ -286,9 +286,13 @@ void main() {
     expect(recognitionArgs(fake), isNot(contains('--max-context')));
     expect(recognitionArgs(fake), isNot(contains('--suppress-nst')));
     final decoding = result.lyrics.metadata[kWhisperDecodingMetadataKey] as Map;
-    expect(decoding['requestedProfile'], 'whisper-lyrics-v2');
+    expect(decoding['requestedProfile'], 'whisper-lyrics-v3');
     expect(decoding['effectiveProfile'], 'whisper-standard-v1');
-    expect(decoding['omittedFlags'], ['--suppress-nst', '--max-context']);
+    expect(decoding['omittedFlags'], [
+      '--suppress-nst',
+      '--max-context',
+      '--split-on-word',
+    ]);
   });
 
   test('help that is unreadable means unknown, never a failure', () async {
@@ -370,7 +374,7 @@ void main() {
       final decoding =
           result.lyrics.metadata[kWhisperDecodingMetadataKey] as Map;
       expect(decoding['promptTransport'], 'response-file');
-      expect(decoding['effectiveProfile'], 'whisper-lyrics-v2');
+      expect(decoding['effectiveProfile'], 'whisper-lyrics-v3');
     });
 
     test('an ASCII prompt stays on argv', () async {
@@ -410,7 +414,7 @@ void main() {
         'windows_non_ascii_paths_prompt_omitted',
       );
       expect(decoding['omittedFlags'], contains('--prompt'));
-      expect(decoding['effectiveProfile'], 'whisper-lyrics-v2');
+      expect(decoding['effectiveProfile'], 'whisper-lyrics-v3');
     });
 
     test('a runtime ignoring response files is retried with argv', () async {

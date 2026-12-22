@@ -376,19 +376,45 @@ class _LineInspectorState extends State<LineInspector> {
                   ],
                 ),
               ),
-              SizedBox(
-                width: spec.minimumInteractiveExtent,
-                height: spec.minimumInteractiveExtent,
-                child: IconButton.filledTonal(
-                  tooltip: '从这一行开始试听',
-                  onPressed: widget.onPreview,
-                  icon: Icon(
-                    widget.isCurrentPlaybackLine && widget.isPlaying
-                        ? Icons.graphic_eq_rounded
-                        : Icons.play_arrow_rounded,
+              if (spec.isCompact)
+                SizedBox(
+                  width: spec.minimumInteractiveExtent,
+                  height: spec.minimumInteractiveExtent,
+                  child: IconButton.filledTonal(
+                    tooltip: widget.isCurrentPlaybackLine && widget.isPlaying
+                        ? '暂停试听'
+                        : '从这一行开始试听',
+                    onPressed: widget.onPreview,
+                    icon: Icon(
+                      widget.isCurrentPlaybackLine && widget.isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                    ),
+                  ),
+                )
+              else
+                Tooltip(
+                  message: widget.isCurrentPlaybackLine && widget.isPlaying
+                      ? '暂停试听'
+                      : '从这一行开始试听',
+                  child: FilledButton.tonalIcon(
+                    onPressed: widget.onPreview,
+                    style: FilledButton.styleFrom(
+                      minimumSize: Size(0, spec.minimumInteractiveExtent),
+                    ),
+                    icon: Icon(
+                      widget.isCurrentPlaybackLine && widget.isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 18,
+                    ),
+                    label: Text(
+                      widget.isCurrentPlaybackLine && widget.isPlaying
+                          ? '暂停试听'
+                          : '试听本行',
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),

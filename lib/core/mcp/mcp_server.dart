@@ -70,21 +70,31 @@ class McpServer {
        _token = token;
 
   static const String protocolVersion = '2025-03-26';
+  static const int _maxSessions = 16;
 
   final Map<String, McpTool> _tools;
   final String _serverName;
   final String _serverVersion;
   final String _token;
-  String? _sessionId;
+  final List<String> _sessions = <String>[];
 
   /// Starts the server on the loopback interface. `port` 0 picks a free one.
+  /// When [fallbackToEphemeral] is true and binding [port] fails, retries with
+  /// port 0.
   static Future<McpServerHandle> start({
     required List<McpTool> tools,
     String serverName = 'LyricForgeKTV',
     String serverVersion = '1.0.0',
     int port = 0,
+    bool fallbackToEphemeral = false,
   }) async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    HttpServer server;
+    try {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    } on SocketException {
+      if (!fallbackToEphemeral || port == 0) rethrow;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    }
     final token = _mintToken();
     final dispatcher = McpServer._(
       tools: tools,
@@ -133,7 +143,12 @@ class McpServer {
           <String, dynamic>{'error': 'this server speaks JSON over POST only'},
         );
       case 'DELETE':
-        _sessionId = null;
+        final session = request.headers.value('mcp-session-id');
+        if (session != null) {
+          _sessions.remove(session);
+        } else {
+          _sessions.clear();
+        }
         response.statusCode = HttpStatus.noContent;
         await response.close();
       default:
@@ -167,8 +182,11 @@ class McpServer {
     final id = message['id'];
     final isNotification = id == null;
     if (method == 'initialize') {
-      final session = _sessionId ?? _mintToken();
-      _sessionId = session;
+      final session = _mintToken();
+      _sessions.add(session);
+      while (_sessions.length > _maxSessions) {
+        _sessions.removeAt(0);
+      }
       response.headers.set('Mcp-Session-Id', session);
       await _sendResult(response, id, <String, dynamic>{
         'protocolVersion': protocolVersion,
@@ -181,13 +199,15 @@ class McpServer {
       return;
     }
     final session = request.headers.value('mcp-session-id');
-    if (session == null || session != _sessionId) {
+    if (session == null || !_sessions.contains(session)) {
       await _sendJson(response, HttpStatus.notFound, <String, dynamic>{
         'error': 'unknown session',
       });
       return;
     }
-    if (isNotification && method == 'notifications/initialized') {
+    if (isNotification &&
+        method is String &&
+        method.startsWith('notifications/')) {
       response.statusCode = HttpStatus.accepted;
       await response.close();
       return;
@@ -213,6 +233,12 @@ class McpServer {
         });
       case 'tools/call':
         await _onToolsCall(response, id, message);
+      case 'prompts/list':
+        await _sendResult(response, id, <String, dynamic>{'prompts': const []});
+      case 'resources/list':
+        await _sendResult(response, id, <String, dynamic>{
+          'resources': const [],
+        });
       default:
         await _sendError(response, id, -32601, 'unknown method: $method');
     }
@@ -247,11 +273,15 @@ class McpServer {
         'isError': false,
       });
     } on Object catch (error) {
+      final raw = '$error';
+      final cleaned = raw.startsWith('Bad state: ')
+          ? raw.substring('Bad state: '.length)
+          : raw;
       await _sendResult(response, id, <String, dynamic>{
         'content': <Map<String, dynamic>>[
           <String, dynamic>{
             'type': 'text',
-            'text': jsonEncode(<String, dynamic>{'error': '$error'}),
+            'text': jsonEncode(<String, dynamic>{'error': cleaned}),
           },
         ],
         'isError': true,

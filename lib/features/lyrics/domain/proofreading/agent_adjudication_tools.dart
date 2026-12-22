@@ -18,9 +18,15 @@ import '../online/online_lyric_matcher.dart';
 import '../online/online_lyric_query.dart';
 import '../services/character_diff_service.dart';
 import '../services/lyric_alignment_service.dart';
+import '../services/lyric_draft_health_service.dart';
 import '../services/lyric_manual_edit_marker_service.dart';
+import '../services/lyric_timeline_repair_planner.dart';
+import '../services/lyric_timeline_validator.dart';
 import '../services/reference_alignment_restore_service.dart';
+import '../services/reference_slot_replacement_resolver.dart';
+import '../services/reference_timeline_completion_service.dart';
 import 'apply_reference_alignment_use_case.dart';
+import 'one_click_proofread_use_case.dart';
 import 'proofread_proposal.dart';
 
 /// One line in the workbench's agent journal (round 68): what tool ran,
@@ -47,6 +53,7 @@ class AgentAdjudicationTools {
     required this.matcher,
     required this.proofreadApplier,
     this.onActivity,
+    this.onProjectUpdated,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -58,6 +65,9 @@ class AgentAdjudicationTools {
   /// Records what the agent did so the workbench can show it to the user
   /// (round 68): every write-side tool call becomes one journal line.
   final void Function(AgentActivityRecord record)? onActivity;
+
+  /// Called with the project ID whenever a write-side tool persists changes.
+  final void Function(String projectId)? onProjectUpdated;
 
   final DateTime Function() _clock;
 
@@ -105,6 +115,11 @@ class AgentAdjudicationTools {
           'title': <String, dynamic>{'type': 'string'},
           'artist': <String, dynamic>{'type': 'string'},
           'durationMs': <String, dynamic>{'type': 'integer'},
+          'includeLyrics': <String, dynamic>{
+            'type': 'boolean',
+            'description':
+                'Defaults to true. Set false for compact metadata discovery.',
+          },
         },
       },
       handler: _searchOnlineLyrics,
@@ -143,12 +158,55 @@ class AgentAdjudicationTools {
       handler: _getRowDiff,
     ),
     McpTool(
+      name: 'evaluate_reference_lyrics',
+      description:
+          'Import external or web-searched reference lyrics (plain text or LRC) '
+          'for a project, align against the draft, and return coverage plus '
+          'in-place slot replacement plans (replace, splitReplace, mergeReplace) '
+          'that avoid timeline conflicts. Caches a candidateKey for auto_proofread_project.',
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'projectId': <String, dynamic>{'type': 'string'},
+          'referenceText': <String, dynamic>{'type': 'string'},
+          'title': <String, dynamic>{'type': 'string'},
+          'artist': <String, dynamic>{'type': 'string'},
+          'source': <String, dynamic>{'type': 'string'},
+        },
+        'required': <String>['projectId', 'referenceText'],
+      },
+      handler: _evaluateReferenceLyrics,
+    ),
+    McpTool(
+      name: 'auto_proofread_project',
+      description:
+          'Run the full automated proofreading pipeline (cleanup, Chinese script '
+          'unification, loop cleanup, in-place reference replacement including '
+          'split/merge, and conservative timeline repair) and optionally commit '
+          'with revision guard, undo backup, and provenance.',
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'projectId': <String, dynamic>{'type': 'string'},
+          'actor': <String, dynamic>{'type': 'string'},
+          'expectedRevision': <String, dynamic>{'type': 'integer'},
+          'referenceText': <String, dynamic>{'type': 'string'},
+          'candidateKey': <String, dynamic>{'type': 'string'},
+          'searchOnline': <String, dynamic>{'type': 'boolean'},
+          'apply': <String, dynamic>{'type': 'boolean'},
+          'allowLowCoverageReplace': <String, dynamic>{'type': 'boolean'},
+        },
+        'required': <String>['projectId', 'actor', 'expectedRevision'],
+      },
+      handler: _autoProofreadProject,
+    ),
+    McpTool(
       name: 'propose_corrections',
       description:
-          'Submit a batch of row decisions (replace/keep/insert/delete) '
-          'with reasons. Returns a proposalId and a validation report; '
-          'nothing is written until apply_proposal. Decisions must not '
-          'carry timing: the recording keeps the timeline.',
+          'Submit a batch of row decisions (replace/split_replace/merge_replace/'
+          'keep/insert/delete) with reasons. Returns a proposalId and a validation '
+          'report; nothing is written until apply_proposal. Decisions must not '
+          'carry timing fields (startTimeMs/endTimeMs): such rows are rejected.',
       inputSchema: <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{
@@ -159,14 +217,46 @@ class AgentAdjudicationTools {
             'type': 'array',
             'items': <String, dynamic>{
               'type': 'object',
+              'required': <String>['kind'],
               'properties': <String, dynamic>{
                 'kind': <String, dynamic>{
                   'type': 'string',
-                  'enum': <String>['replace', 'keep', 'insert', 'delete'],
+                  'enum': <String>[
+                    'replace',
+                    'split_replace',
+                    'merge_replace',
+                    'keep',
+                    'insert',
+                    'delete',
+                  ],
                 },
-                'lineId': <String, dynamic>{'type': 'string'},
-                'anchorLineId': <String, dynamic>{'type': 'string'},
-                'text': <String, dynamic>{'type': 'string'},
+                'lineId': <String, dynamic>{
+                  'type': 'string',
+                  'description':
+                      'Target line ID for replace, split_replace, keep, or delete.',
+                },
+                'lineIds': <String, dynamic>{
+                  'type': 'array',
+                  'description':
+                      'Contiguous line IDs for merge_replace (2 or more).',
+                  'items': <String, dynamic>{'type': 'string'},
+                },
+                'anchorLineId': <String, dynamic>{
+                  'type': 'string',
+                  'description':
+                      'For insert: line ID to insert before (omit to append at end).',
+                },
+                'text': <String, dynamic>{
+                  'type': 'string',
+                  'description':
+                      'New text for replace, merge_replace, or insert.',
+                },
+                'texts': <String, dynamic>{
+                  'type': 'array',
+                  'description':
+                      'Replacement lines for split_replace (2 or more).',
+                  'items': <String, dynamic>{'type': 'string'},
+                },
                 'reason': <String, dynamic>{'type': 'string'},
               },
             },
@@ -208,7 +298,7 @@ class AgentAdjudicationTools {
             if (project.artist != null) 'artist': project.artist,
             'stage': project.currentStage.name,
             'status': project.status.name,
-            'updatedAt': project.updatedAt.toIso8601String(),
+            'updatedAt': project.updatedAt.toUtc().toIso8601String(),
             'revision': project.revision,
             'hasDraft': project.lyricDocument != null,
           },
@@ -218,18 +308,32 @@ class AgentAdjudicationTools {
 
   Future<Map<String, dynamic>> _getDraft(Map<String, dynamic> arguments) async {
     final project = await _requireProject(arguments['projectId']);
-    final document = project.lyricDocument;
-    if (document == null) {
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
       throw StateError('project ${project.id} has no lyric draft');
     }
-    final withIds = const LyricManualEditMarkerService().assignMissingLineIds(
-      document,
-    );
+    final withIds = _ensureStableLineIds(rawDocument, project.id);
     final manual = const LyricManualEditMarkerService().restore(withIds);
+    final health = const LyricDraftHealthService().analyze(withIds);
+    final altByIndex = _alternativesByIndex(withIds);
     return <String, dynamic>{
       'projectId': project.id,
+      'name': project.name,
+      if (project.artist != null) 'artist': project.artist,
+      if (project.audioAsset?.duration != null)
+        'audioDurationMs': project.audioAsset!.duration!.inMilliseconds,
+      'globalOffsetMs': (withIds.globalOffset ?? Duration.zero).inMilliseconds,
       'revision': project.revision,
       'language': withIds.language,
+      'health': <String, dynamic>{
+        'captionRows': health.captionRows,
+        'loopRows': health.loopRows,
+        'longLines': health.longLines,
+        'fragments': health.fragments,
+        'repetitionGroups': health.repetitionGroups,
+        'timelineRows': health.timelineRows,
+        'paceRows': health.paceRows,
+      },
       'rows': [
         for (var index = 0; index < withIds.lines.length; index++)
           <String, dynamic>{
@@ -240,6 +344,7 @@ class AgentAdjudicationTools {
             'endTimeMs': withIds.lines[index].endTime.inMilliseconds,
             'confidence': withIds.lines[index].confidence,
             'isManual': manual.contains(withIds.lines[index].id),
+            if (altByIndex[index] != null) ...altByIndex[index]!,
           },
       ],
     };
@@ -252,22 +357,27 @@ class AgentAdjudicationTools {
     final String artist;
     final int durationMs;
     final projectRaw = arguments['projectId'];
+    final titleOverride = arguments['title'];
+    final artistOverride = arguments['artist'];
+    final durationOverride = arguments['durationMs'];
     if (projectRaw != null) {
       final project = await _requireProject(projectRaw);
-      title = project.name;
-      artist = project.artist ?? '';
-      durationMs = project.audioAsset?.duration?.inMilliseconds ?? 0;
+      title = titleOverride is String && titleOverride.trim().isNotEmpty
+          ? titleOverride.trim()
+          : project.name;
+      artist = artistOverride is String
+          ? artistOverride.trim()
+          : (project.artist ?? '');
+      durationMs = durationOverride is int && durationOverride > 0
+          ? durationOverride
+          : (project.audioAsset?.duration?.inMilliseconds ?? 0);
     } else {
-      final titleRaw = arguments['title'];
-      final artistRaw = arguments['artist'];
-      if (titleRaw is! String || titleRaw.isEmpty) {
+      if (titleOverride is! String || titleOverride.isEmpty) {
         throw StateError('pass projectId or a title');
       }
-      title = titleRaw;
-      artist = artistRaw is String ? artistRaw : '';
-      durationMs = arguments['durationMs'] is int
-          ? arguments['durationMs'] as int
-          : 0;
+      title = titleOverride;
+      artist = artistOverride is String ? artistOverride : '';
+      durationMs = durationOverride is int ? durationOverride : 0;
     }
     final query = OnlineLyricQuery(
       title: title,
@@ -275,17 +385,33 @@ class AgentAdjudicationTools {
       duration: durationMs > 0 ? Duration(milliseconds: durationMs) : null,
     );
     final result = await search.search(query);
+    final includeLyrics = arguments['includeLyrics'] is bool
+        ? arguments['includeLyrics'] as bool
+        : true;
+    final deduped = <OnlineLyricCandidate>[];
+    final seenLyrics = <String>{};
+    var dedupedCount = 0;
+    for (final candidate in result.candidates) {
+      final key = candidate.lyricText.trim();
+      if (key.isNotEmpty && !seenLyrics.add(key)) {
+        dedupedCount++;
+        continue;
+      }
+      deduped.add(candidate);
+    }
     final cacheKey = projectRaw is String ? projectRaw : '$_adhocKey$title';
     final cached = _SearchCache(
       query: query,
-      candidates: List.of(result.candidates),
+      candidates: deduped,
+      candidateSources: List<String?>.filled(deduped.length, null),
     );
     _searches[cacheKey] = cached;
     return <String, dynamic>{
       'query': <String, dynamic>{'title': title, 'artist': artist},
+      'dedupedCount': dedupedCount,
       'candidates': [
-        for (var index = 0; index < result.candidates.length; index++)
-          _candidateJson(cached, index),
+        for (var index = 0; index < deduped.length; index++)
+          _candidateJson(cached, index, includeLyrics: includeLyrics),
       ],
       'failures': [
         for (final entry in result.failures.entries)
@@ -294,11 +420,373 @@ class AgentAdjudicationTools {
     };
   }
 
-  Map<String, dynamic> _candidateJson(_SearchCache cached, int index) {
+  Future<Map<String, dynamic>> _evaluateReferenceLyrics(
+    Map<String, dynamic> arguments,
+  ) async {
+    final project = await _requireProject(arguments['projectId']);
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
+      throw StateError('project ${project.id} has no lyric draft');
+    }
+    final withIds = _ensureStableLineIds(rawDocument, project.id);
+    final referenceText = arguments['referenceText'];
+    if (referenceText is! String || referenceText.trim().isEmpty) {
+      throw StateError('referenceText is required');
+    }
+    final title =
+        arguments['title'] is String &&
+            (arguments['title'] as String).trim().isNotEmpty
+        ? (arguments['title'] as String).trim()
+        : project.name;
+    final artist = arguments['artist'] is String
+        ? (arguments['artist'] as String).trim()
+        : (project.artist ?? '');
+    final sourceLabel =
+        arguments['source'] is String &&
+            (arguments['source'] as String).trim().isNotEmpty
+        ? (arguments['source'] as String).trim()
+        : 'agent-web';
+    final candidate = OnlineLyricCandidate(
+      source: OnlineLyricSourceKind.lrclib,
+      sourceId: sourceLabel,
+      title: title,
+      artist: artist,
+      duration: project.audioAsset?.duration,
+      lyricText: referenceText,
+    );
+    final query = OnlineLyricQuery(
+      title: title,
+      artist: artist,
+      duration: project.audioAsset?.duration,
+    );
+    final existing = _searches[project.id];
+    final candidates = existing == null
+        ? <OnlineLyricCandidate>[candidate]
+        : <OnlineLyricCandidate>[...existing.candidates, candidate];
+    final sources = existing == null
+        ? <String?>[sourceLabel]
+        : <String?>[...existing.candidateSources, sourceLabel];
+    final candidateIndex = candidates.length - 1;
+    final candidateKey = 'c$candidateIndex';
+    _searches[project.id] = _SearchCache(
+      query: query,
+      candidates: candidates,
+      candidateSources: sources,
+    );
+
+    final match = matcher.evaluate(
+      draft: withIds,
+      candidate: candidate,
+      query: query,
+    );
+    if (match == null) {
+      throw StateError('referenceText has no usable lyric lines');
+    }
+    final protected = _protectedIndices(withIds);
+    final plan = const ApplyReferenceAlignmentUseCase().prepare(
+      draft: withIds,
+      input: match.input,
+      protectedLineIndices: protected,
+      audioDuration: project.audioAsset?.duration,
+    );
+    final completion = const ReferenceTimelineCompletionService().buildPlan(
+      document: withIds,
+      alignment: plan.alignment,
+      audioDuration: project.audioAsset?.duration,
+    );
+    final resolution = const ReferenceSlotReplacementResolver().resolve(
+      draft: withIds,
+      alignment: plan.alignment,
+      completionPlan: completion,
+      protectedLineIndices: protected,
+    );
+
+    return <String, dynamic>{
+      'candidateKey': candidateKey,
+      'score': match.score,
+      'draftCoverage': match.draftCoverage,
+      'referenceCoverage': match.referenceCoverage,
+      'accepted': match.accepted,
+      'timingOffsetMs': match.timingOffset?.inMilliseconds,
+      'timingDropped': match.timingDropped,
+      'slotActions': [
+        for (final action in resolution.actions)
+          <String, dynamic>{
+            'kind': action.kind.name,
+            'asrLineIndices': action.asrLineIndices,
+            'asrLineIds': [
+              for (final idx in action.asrLineIndices)
+                if (idx >= 0 && idx < withIds.lines.length)
+                  withIds.lines[idx].id,
+            ],
+            'referenceIndices': action.referenceIndices,
+            'replacementTexts': action.replacementTexts,
+            'similarity': double.parse(action.similarity.toStringAsFixed(3)),
+            'safeForAutoApply': action.safeForAutoApply,
+            'reason': action.reason,
+          },
+      ],
+      'conflictingMissingReferences': [
+        for (final entry in plan.alignment.entries)
+          if (resolution.conflictingMissingReferenceIndices.contains(
+            entry.referenceIndex,
+          ))
+            <String, dynamic>{
+              'referenceIndex': entry.referenceIndex,
+              'referenceText': entry.referenceText,
+            },
+      ],
+      'unmatchedDraftRows': [
+        for (final idx in plan.alignment.unmatchedAsrIndices)
+          if (!resolution.consumedAsrIndices.contains(idx))
+            <String, dynamic>{
+              'index': idx,
+              'lineId': withIds.lines[idx].id,
+              'text': withIds.lines[idx].text,
+              'startTimeMs': withIds.lines[idx].startTime.inMilliseconds,
+              'endTimeMs': withIds.lines[idx].endTime.inMilliseconds,
+            },
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>> _autoProofreadProject(
+    Map<String, dynamic> arguments,
+  ) async {
+    final project = await _requireProject(arguments['projectId']);
+    final actor = arguments['actor'];
+    if (actor is! String || actor.isEmpty) {
+      throw StateError('actor is required for provenance');
+    }
+    final expected = arguments['expectedRevision'];
+    if (expected is! int || expected != project.revision) {
+      throw StateError(
+        'revision-conflict: expected $expected but the project is at '
+        '${project.revision}',
+      );
+    }
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
+      throw StateError('project ${project.id} has no lyric draft');
+    }
+    final withIds = _ensureStableLineIds(rawDocument, project.id);
+    final shouldApply = arguments['apply'] is bool
+        ? arguments['apply'] as bool
+        : true;
+    final allowLowCoverage = arguments['allowLowCoverageReplace'] is bool
+        ? arguments['allowLowCoverageReplace'] as bool
+        : false;
+    final protected = _protectedIndices(withIds);
+    final query = OnlineLyricQuery(
+      title: project.name,
+      artist: project.artist ?? '',
+      duration: project.audioAsset?.duration,
+    );
+
+    OnlineLyricMatch? match;
+    String? referenceSource;
+    final referenceTextArg = arguments['referenceText'];
+    final candidateKeyArg = arguments['candidateKey'];
+    final searchOnlineArg = arguments['searchOnline'];
+    final shouldSearch = searchOnlineArg is bool
+        ? searchOnlineArg
+        : (referenceTextArg == null && candidateKeyArg == null);
+
+    if (referenceTextArg is String && referenceTextArg.trim().isNotEmpty) {
+      final candidate = OnlineLyricCandidate(
+        source: OnlineLyricSourceKind.lrclib,
+        sourceId: 'agent-web',
+        title: project.name,
+        artist: project.artist ?? '',
+        duration: project.audioAsset?.duration,
+        lyricText: referenceTextArg,
+      );
+      match = matcher.evaluate(
+        draft: withIds,
+        candidate: candidate,
+        query: query,
+      );
+      referenceSource = 'agent-web';
+    } else if (candidateKeyArg is String && candidateKeyArg.isNotEmpty) {
+      final cached = _requireSearch(project.id);
+      final idx = _candidateIndexOf(candidateKeyArg);
+      final candidate = cached.candidates[idx];
+      match = matcher.evaluate(
+        draft: withIds,
+        candidate: candidate,
+        query: cached.query,
+      );
+      referenceSource = cached.sourceLabelAt(idx);
+    } else if (shouldSearch) {
+      final result = await search.search(query);
+      if (result.candidates.isNotEmpty) {
+        final ranked = matcher.rank(
+          draft: withIds,
+          candidates: result.candidates,
+          query: query,
+        );
+        if (ranked.isNotEmpty) {
+          match = ranked.first;
+          referenceSource = match.candidate.source.label;
+        }
+      }
+    }
+
+    final useLowCoverage = match != null && !match.accepted && allowLowCoverage;
+    final appliedAt = _clock();
+    final pass = const OneClickProofreadUseCase().build(
+      draft: withIds,
+      reference: match,
+      protectedIndices: protected,
+      audioDuration: project.audioAsset?.duration,
+      highConfidenceOnly: useLowCoverage,
+      appliedAt: appliedAt,
+    );
+
+    var nextDoc = pass.document;
+    // Apply confident timeline repairs so output stays clean & auditionable.
+    final manualIds = const LyricManualEditMarkerService().restore(nextDoc);
+    final protectedAfter = <int>{
+      for (var i = 0; i < nextDoc.lines.length; i++)
+        if (manualIds.contains(nextDoc.lines[i].id)) i,
+    };
+    final repairPlan = const LyricTimelineRepairPlanner().plan(
+      nextDoc,
+      protectedIndices: protectedAfter,
+      audioDuration: project.audioAsset?.duration,
+    );
+    final confidentPositions = {
+      for (var i = 0; i < repairPlan.fixes.length; i++)
+        if (repairPlan.fixes[i].confident) i,
+    };
+    var extraTimelineFixes = 0;
+    if (confidentPositions.isNotEmpty) {
+      extraTimelineFixes = confidentPositions.length;
+      nextDoc = repairPlan.applyTo(nextDoc, confidentPositions);
+    }
+
+    final validation = const LyricTimelineValidator().validate(
+      lines: nextDoc.lines,
+      audioDuration: project.audioAsset?.duration,
+      globalOffset: nextDoc.globalOffset ?? Duration.zero,
+    );
+    final changed = pass.hasChanges || extraTimelineFixes > 0;
+    var newRevision = project.revision;
+
+    if (shouldApply && changed) {
+      final backup = LyricDocument(
+        language: withIds.language,
+        lines: withIds.lines,
+        globalOffset: withIds.globalOffset,
+        metadata: Map<String, dynamic>.from(withIds.metadata)
+          ..remove(kReferenceAlignmentBackupKey),
+      );
+      final nextMetadata = Map<String, dynamic>.from(nextDoc.metadata)
+        ..[kReferenceAlignmentBackupKey] = <String, dynamic>{
+          'createdAt': appliedAt.toIso8601String(),
+          'reason': 'agent-auto-proofread',
+          'source': referenceSource ?? 'mcp',
+          'format': 'auto-proofread',
+          'timed': match?.input.timed ?? false,
+          'referenceOffsetMs': 0,
+          'lineCount': backup.lines.length,
+          'document': backup.toJson(),
+        }
+        ..[kProofreadProposalProvenanceKey] = <String, dynamic>{
+          'appliedAt': appliedAt.toIso8601String(),
+          'actor': actor,
+          if (referenceSource != null) 'evidence': referenceSource,
+          'mode': 'auto_proofread_project',
+          'correctedLines': pass.correctedLines,
+          'insertedLines': pass.insertedLines,
+          'removedLines': pass.removedLines,
+          'timelineFixes': pass.timelineFixes + extraTimelineFixes,
+        };
+      final saved = await repository.updateProjectIfUnchanged(
+        project.copyWith(
+          lyricDocument: nextDoc.copyWith(metadata: nextMetadata),
+          updatedAt: appliedAt,
+        ),
+        expectedRevision: expected,
+      );
+      newRevision = saved.revision;
+      onActivity?.call(
+        AgentActivityRecord(
+          occurredAt: appliedAt,
+          tool: 'auto_proofread_project',
+          summary:
+              '全自动校对：改正 ${pass.correctedLines} 行，补全 ${pass.insertedLines} 行，'
+              '删除 ${pass.removedLines} 行，修时间轴 ${pass.timelineFixes + extraTimelineFixes} 处',
+          projectId: saved.id,
+        ),
+      );
+      onProjectUpdated?.call(saved.id);
+    }
+
+    final changesPreview = _diffDocuments(withIds, nextDoc);
+
+    final remainingUncertain = <Map<String, dynamic>>[
+      if (pass.suggestions != null)
+        for (final s in pass.suggestions!.suggestions)
+          <String, dynamic>{
+            'kind': s.kind.name,
+            if (s.targetLineId != null) 'lineId': s.targetLineId,
+            if (s.anchorLineId != null) 'anchorLineId': s.anchorLineId,
+            if (s.rowNumber != null) 'lineIndex': s.rowNumber! - 1,
+            if (s.rowNumber != null) 'rowNumber': s.rowNumber,
+            if (s.draftText != null) 'draftText': s.draftText,
+            'suggestedText': s.proposedText,
+            'similarity': double.parse(s.similarity.toStringAsFixed(3)),
+            'hasTimelineConflictRisk': s.hasTimelineConflictRisk,
+          },
+    ];
+
+    return <String, dynamic>{
+      'changed': changed,
+      'applied': shouldApply && changed,
+      'projectId': project.id,
+      'newRevision': newRevision,
+      'usedReference': pass.usedReference,
+      if (referenceSource != null) 'referenceSource': referenceSource,
+      if (match != null) ...{
+        'draftCoverage': double.parse(match.draftCoverage.toStringAsFixed(3)),
+        'referenceCoverage': double.parse(
+          match.referenceCoverage.toStringAsFixed(3),
+        ),
+        'referenceAccepted': match.accepted,
+      },
+      'correctedLines': pass.correctedLines,
+      'insertedLines': pass.insertedLines,
+      'verifiedLines': pass.verifiedLines,
+      'cleanedLines': pass.cleanedLines,
+      'removedLines': pass.removedLines,
+      'loopFixes': pass.loopFixes,
+      'timelineFixes': pass.timelineFixes + extraTimelineFixes,
+      'changes': changesPreview,
+      'timelineIssueCount': validation.issues.length,
+      'timelineIssues': [
+        for (final issue in validation.issues.take(20))
+          <String, dynamic>{
+            'lineIndex': issue.lineIndex,
+            'kind': issue.type.name,
+            'message': issue.message,
+          },
+      ],
+      'remainingUncertainRows': remainingUncertain,
+      'backupKey': kReferenceAlignmentBackupKey,
+      'provenanceKey': kProofreadProposalProvenanceKey,
+    };
+  }
+
+  Map<String, dynamic> _candidateJson(
+    _SearchCache cached,
+    int index, {
+    bool includeLyrics = true,
+  }) {
     final candidate = cached.candidates[index];
     return <String, dynamic>{
       'candidateKey': 'c$index',
-      'source': candidate.source.label,
+      'source': cached.sourceLabelAt(index),
       'sourceId': candidate.sourceId,
       'title': candidate.title,
       'artist': candidate.artist,
@@ -309,7 +797,7 @@ class AgentAdjudicationTools {
           .split('\n')
           .where((line) => line.trim().isNotEmpty)
           .length,
-      'lyricText': candidate.lyricText,
+      if (includeLyrics) 'lyricText': candidate.lyricText,
     };
   }
 
@@ -317,10 +805,11 @@ class AgentAdjudicationTools {
     Map<String, dynamic> arguments,
   ) async {
     final project = await _requireProject(arguments['projectId']);
-    final document = project.lyricDocument;
-    if (document == null) {
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
       throw StateError('project ${project.id} has no lyric draft');
     }
+    final document = _ensureStableLineIds(rawDocument, project.id);
     final cached = _requireSearch(arguments['projectId']);
     final index = _candidateIndexOf(arguments['candidateKey']);
     final candidate = cached.candidates[index];
@@ -364,10 +853,11 @@ class AgentAdjudicationTools {
     Map<String, dynamic> arguments,
   ) async {
     final project = await _requireProject(arguments['projectId']);
-    final document = project.lyricDocument;
-    if (document == null) {
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
       throw StateError('project ${project.id} has no lyric draft');
     }
+    final document = _ensureStableLineIds(rawDocument, project.id);
     final cached = _requireSearch(arguments['projectId']);
     final index = _candidateIndexOf(arguments['candidateKey']);
     final match = matcher.evaluate(
@@ -397,11 +887,8 @@ class AgentAdjudicationTools {
     if (entry == null) {
       throw StateError('no aligned row for referenceIndex $referenceIndex');
     }
-    final withIds = const LyricManualEditMarkerService().assignMissingLineIds(
-      document,
-    );
     final asrIndex = entry.asrLineIndex;
-    final draftRow = asrIndex == null ? null : withIds.lines[asrIndex];
+    final draftRow = asrIndex == null ? null : document.lines[asrIndex];
     return <String, dynamic>{
       'candidateKey': 'c$index',
       'referenceIndex': referenceIndex,
@@ -459,11 +946,28 @@ class AgentAdjudicationTools {
       }
       decisions.add(decision);
     }
-    final document = project.lyricDocument;
+    final rawDocument = project.lyricDocument;
+    final document = rawDocument == null
+        ? null
+        : _ensureStableLineIds(rawDocument, project.id);
     final manual = document == null ? const <String>{} : _manualIds(document);
     final validation = <Map<String, dynamic>>[];
     for (var index = 0; index < decisions.length; index++) {
       final decision = decisions[index];
+      if (decision.kind == ProofreadDecisionKind.mergeReplace) {
+        final ids = decision.lineIds ?? const <String>[];
+        final missing =
+            document != null && ids.any((id) => !_lineExists(document, id));
+        final manualHit = ids.any(manual.contains);
+        validation.add(<String, dynamic>{
+          'index': index,
+          'kind': decision.kind.name,
+          'lineIds': ids,
+          if (missing) 'error': 'missing-row',
+          if (manualHit) 'error': 'manual-edit',
+        });
+        continue;
+      }
       final lineId = decision.lineId;
       final missing =
           document != null &&
@@ -526,10 +1030,11 @@ class AgentAdjudicationTools {
         '${project.revision}',
       );
     }
-    final document = project.lyricDocument;
-    if (document == null) {
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
       throw StateError('project ${project.id} has no lyric draft');
     }
+    final document = _ensureStableLineIds(rawDocument, project.id);
     final result = proofreadApplier.apply(
       draft: document,
       backupBase: null,
@@ -557,8 +1062,32 @@ class AgentAdjudicationTools {
         'outcomes': [for (final outcome in result.outcomes) outcome.toJson()],
       };
     }
+    var finalDoc = result.document;
+    final manualIdsAfter = _manualIds(finalDoc);
+    final protectedAfter = <int>{
+      for (var i = 0; i < finalDoc.lines.length; i++)
+        if (manualIdsAfter.contains(finalDoc.lines[i].id)) i,
+    };
+    final repairPlan = const LyricTimelineRepairPlanner().plan(
+      finalDoc,
+      protectedIndices: protectedAfter,
+      audioDuration: project.audioAsset?.duration,
+    );
+    final confidentPositions = {
+      for (var i = 0; i < repairPlan.fixes.length; i++)
+        if (repairPlan.fixes[i].confident) i,
+    };
+    if (confidentPositions.isNotEmpty) {
+      finalDoc = repairPlan.applyTo(finalDoc, confidentPositions);
+    }
+    final validation = const LyricTimelineValidator().validate(
+      lines: finalDoc.lines,
+      audioDuration: project.audioAsset?.duration,
+      globalOffset: finalDoc.globalOffset ?? Duration.zero,
+    );
+
     final updated = project.copyWith(
-      lyricDocument: result.document,
+      lyricDocument: finalDoc,
       updatedAt: _clock(),
     );
     try {
@@ -575,6 +1104,7 @@ class AgentAdjudicationTools {
           projectId: saved.id,
         ),
       );
+      onProjectUpdated?.call(saved.id);
       return <String, dynamic>{
         'changed': true,
         'projectId': saved.id,
@@ -584,6 +1114,15 @@ class AgentAdjudicationTools {
             .where((item) => item.status == ProofreadDecisionStatus.kept)
             .length,
         'rejected': [for (final outcome in result.rejected) outcome.toJson()],
+        'timelineIssueCount': validation.issues.length,
+        'timelineIssues': [
+          for (final issue in validation.issues.take(20))
+            <String, dynamic>{
+              'lineIndex': issue.lineIndex,
+              'kind': issue.type.name,
+              'message': issue.message,
+            },
+        ],
         'backupKey': kReferenceAlignmentBackupKey,
         'provenanceKey': kProofreadProposalProvenanceKey,
       };
@@ -645,13 +1184,143 @@ class AgentAdjudicationTools {
     }
     return false;
   }
+
+  LyricDocument _ensureStableLineIds(LyricDocument document, String projectId) {
+    var changed = false;
+    final lines = <LyricLine>[];
+    final used = <String>{
+      for (final line in document.lines)
+        if (line.id != null && line.id!.isNotEmpty) line.id!,
+    };
+    for (var i = 0; i < document.lines.length; i++) {
+      final line = document.lines[i];
+      if (line.id != null && line.id!.isNotEmpty) {
+        lines.add(line);
+        continue;
+      }
+      var candidate = 'mcp-$projectId-$i';
+      var salt = 0;
+      while (used.contains(candidate)) {
+        salt++;
+        candidate = 'mcp-$projectId-$i-$salt';
+      }
+      used.add(candidate);
+      changed = true;
+      lines.add(line.copyWith(id: candidate));
+    }
+    return changed ? document.copyWith(lines: lines) : document;
+  }
+
+  List<Map<String, dynamic>> _diffDocuments(
+    LyricDocument before,
+    LyricDocument after,
+  ) {
+    final beforeById = <String, (int index, LyricLine line)>{
+      for (var i = 0; i < before.lines.length; i++)
+        if (before.lines[i].id != null)
+          before.lines[i].id!: (i, before.lines[i]),
+    };
+    final afterIds = <String>{
+      for (final line in after.lines)
+        if (line.id != null) line.id!,
+    };
+    final changes = <Map<String, dynamic>>[];
+    for (var i = 0; i < after.lines.length; i++) {
+      final line = after.lines[i];
+      final id = line.id;
+      final prev = id == null ? null : beforeById[id];
+      if (prev == null) {
+        changes.add(<String, dynamic>{
+          'kind': 'added',
+          'lineIndex': i,
+          if (id != null) 'lineId': id,
+          'afterText': line.text,
+          'afterStartMs': line.startTime.inMilliseconds,
+          'afterEndMs': line.endTime.inMilliseconds,
+        });
+        continue;
+      }
+      final prevLine = prev.$2;
+      final textChanged = prevLine.text != line.text;
+      final timingChanged =
+          prevLine.startTime != line.startTime ||
+          prevLine.endTime != line.endTime;
+      if (textChanged || timingChanged) {
+        changes.add(<String, dynamic>{
+          'kind': textChanged && timingChanged
+              ? 'text_and_timing'
+              : textChanged
+              ? 'text'
+              : 'timing',
+          'lineIndex': i,
+          if (id != null) 'lineId': id,
+          'beforeText': prevLine.text,
+          'afterText': line.text,
+          'beforeStartMs': prevLine.startTime.inMilliseconds,
+          'beforeEndMs': prevLine.endTime.inMilliseconds,
+          'afterStartMs': line.startTime.inMilliseconds,
+          'afterEndMs': line.endTime.inMilliseconds,
+          'beforeConfidence': prevLine.confidence,
+          'afterConfidence': line.confidence,
+        });
+      }
+    }
+    for (var i = 0; i < before.lines.length; i++) {
+      final line = before.lines[i];
+      final id = line.id;
+      if (id != null && !afterIds.contains(id)) {
+        changes.add(<String, dynamic>{
+          'kind': 'removed',
+          'lineIndex': i,
+          'lineId': id,
+          'beforeText': line.text,
+          'beforeStartMs': line.startTime.inMilliseconds,
+          'beforeEndMs': line.endTime.inMilliseconds,
+        });
+      }
+    }
+    return changes;
+  }
+
+  Map<int, Map<String, dynamic>> _alternativesByIndex(LyricDocument document) {
+    final raw = document.metadata['fallbackCandidates'];
+    if (raw is! List) return const {};
+    final map = <int, Map<String, dynamic>>{};
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final index = item['lineIndex'];
+      final alt = item['alternativeText'];
+      if (index is! int || alt is! String || alt.trim().isEmpty) continue;
+      map[index] = <String, dynamic>{
+        'alternativeText': alt,
+        if (item['alternativeEngine'] is String)
+          'alternativeEngine': item['alternativeEngine'],
+      };
+    }
+    return map;
+  }
 }
 
 class _SearchCache {
-  const _SearchCache({required this.query, required this.candidates});
+  const _SearchCache({
+    required this.query,
+    required this.candidates,
+    this.candidateSources = const [],
+  });
 
   final OnlineLyricQuery query;
   final List<OnlineLyricCandidate> candidates;
+  final List<String?> candidateSources;
+
+  String sourceLabelAt(int index) {
+    if (index >= 0 &&
+        index < candidateSources.length &&
+        candidateSources[index] != null &&
+        candidateSources[index]!.isNotEmpty) {
+      return candidateSources[index]!;
+    }
+    return candidates[index].source.label;
+  }
 }
 
 class _PendingProposal {

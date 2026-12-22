@@ -435,6 +435,97 @@ void main() {
 
     expect(boundaryErrors, hasLength(1));
   });
+
+  group('seek settle guard', () {
+    test(
+      'stale pre-seek position >= endAt does not pause immediately',
+      () async {
+        var now = DateTime(2026, 12, 22, 12, 0, 0);
+        final timedController = LineAuditionController(
+          audioService: audio,
+          playbackSession: session,
+          onBoundaryError: boundaryErrors.add,
+          clock: () => now,
+        );
+        addTearDown(timedController.dispose);
+
+        audio.markLoaded();
+        audio.emitPosition(const Duration(seconds: 30));
+
+        final result = await timedController.start(
+          request: request,
+          prepare: noPrepare,
+        );
+        expect(result.action, LineAuditionAction.started);
+        expect(audio.isPlaying, isTrue);
+
+        // MPV emits stale pre-seek position right after seek + play.
+        audio.emitPosition(const Duration(seconds: 30));
+        await pumpEventQueue();
+        expect(audio.isPlaying, isTrue);
+        expect(audio.pauseCalls, 0);
+
+        // Once playback lands inside the window, normal end boundary pauses.
+        audio.emitPosition(const Duration(seconds: 10));
+        await pumpEventQueue();
+        expect(audio.isPlaying, isTrue);
+
+        audio.emitPosition(const Duration(seconds: 14));
+        await pumpEventQueue();
+        expect(audio.isPlaying, isFalse);
+        expect(audio.pauseCalls, 1);
+      },
+    );
+
+    test(
+      'timeout releases seek settle guard if no in-window tick arrives',
+      () async {
+        var now = DateTime(2026, 12, 22, 12, 0, 0);
+        final timedController = LineAuditionController(
+          audioService: audio,
+          playbackSession: session,
+          onBoundaryError: boundaryErrors.add,
+          clock: () => now,
+        );
+        addTearDown(timedController.dispose);
+
+        audio.markLoaded();
+        audio.emitPosition(const Duration(seconds: 30));
+        await timedController.start(request: request, prepare: noPrepare);
+
+        now = now.add(const Duration(seconds: 1));
+        audio.emitPosition(const Duration(seconds: 14));
+        await pumpEventQueue();
+        expect(audio.isPlaying, isFalse);
+        expect(audio.pauseCalls, 1);
+      },
+    );
+
+    test('loop restart ignores stale >= endAt tick right after jump', () async {
+      var now = DateTime(2026, 12, 22, 12, 0, 0);
+      final timedController = LineAuditionController(
+        audioService: audio,
+        playbackSession: session,
+        onBoundaryError: boundaryErrors.add,
+        clock: () => now,
+      );
+      addTearDown(timedController.dispose);
+
+      timedController.loopEnabled = true;
+      await timedController.start(request: request, prepare: noPrepare);
+      session.seeks.clear();
+
+      audio.emitPosition(const Duration(seconds: 14));
+      await pumpEventQueue();
+      expect(session.seeks, <Duration>[const Duration(seconds: 10)]);
+
+      // Stale tick right after loop seek should NOT trigger a second jump.
+      audio.emitPosition(const Duration(seconds: 14));
+      await pumpEventQueue();
+      expect(session.seeks, <Duration>[const Duration(seconds: 10)]);
+      expect(audio.isPlaying, isTrue);
+    });
+  });
 }
 
 LyricDocument _document(List<_Line> lines) {

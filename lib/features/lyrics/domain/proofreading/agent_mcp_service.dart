@@ -4,6 +4,9 @@
 /// card drives this; the server itself binds `127.0.0.1` only.
 library;
 
+import 'dart:async';
+import 'dart:convert';
+
 import '../../../../core/mcp/mcp_server.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../online/online_lyric_candidate.dart';
@@ -25,15 +28,44 @@ class AgentMcpService {
     required this.repository,
     required this.search,
     required this.matcher,
+    this.preferredPort = defaultPreferredPort,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
+
+  /// Preferred loopback port so OpenCode configs stay stable across restarts;
+  /// falls back to an ephemeral port if already occupied.
+  static const int defaultPreferredPort = 38471;
+
+  /// Ready-to-paste OpenCode 2.x `opencode.json` MCP server configuration.
+  static String opencodeConfigJson(String endpoint, String token) {
+    return const JsonEncoder.withIndent('  ').convert({
+      r'$schema': 'https://opencode.ai/config.json',
+      'mcp': {
+        'servers': {
+          'lyricforge-ktv': {
+            'type': 'remote',
+            'url': endpoint,
+            'oauth': false,
+            'headers': {'Authorization': 'Bearer $token'},
+          },
+        },
+      },
+    });
+  }
 
   final ProjectRepository repository;
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
+  final int preferredPort;
   final DateTime Function() _clock;
 
+  final StreamController<String> _projectUpdatedController =
+      StreamController<String>.broadcast();
+
   McpServerHandle? _handle;
+
+  /// Emits a project ID whenever the connected agent commits changes to it.
+  Stream<String> get projectUpdatedStream => _projectUpdatedController.stream;
 
   /// The workbench journal (round 68): every write-side tool call the agent
   /// makes, newest first. The workbench dialog reads this to show the user
@@ -58,11 +90,14 @@ class AgentMcpService {
       matcher: matcher,
       proofreadApplier: const ProofreadProposalApplier(),
       onActivity: _record,
+      onProjectUpdated: _notifyProjectUpdated,
       clock: _clock,
     );
     final handle = await McpServer.start(
       tools: tools.tools(),
       serverName: 'LyricForgeKTV',
+      port: preferredPort,
+      fallbackToEphemeral: true,
     );
     _handle = handle;
     _record(
@@ -88,11 +123,22 @@ class AgentMcpService {
     );
   }
 
+  void _notifyProjectUpdated(String projectId) {
+    if (!_projectUpdatedController.isClosed) {
+      _projectUpdatedController.add(projectId);
+    }
+  }
+
   /// Appends one journal line, newest first, capped at 200.
   void _record(AgentActivityRecord record) {
     activityLog.insert(0, record);
     if (activityLog.length > 200) {
       activityLog.removeRange(200, activityLog.length);
     }
+  }
+
+  Future<void> dispose() async {
+    await stop();
+    await _projectUpdatedController.close();
   }
 }

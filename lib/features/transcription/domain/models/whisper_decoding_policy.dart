@@ -19,7 +19,7 @@ extension WhisperDecodingProfileId on WhisperDecodingProfile {
   /// fingerprint. Bump the suffix whenever the emitted arguments change.
   String get id => switch (this) {
     WhisperDecodingProfile.standard => 'whisper-standard-v1',
-    WhisperDecodingProfile.lyrics => 'whisper-lyrics-v2',
+    WhisperDecodingProfile.lyrics => 'whisper-lyrics-v3',
   };
 }
 
@@ -64,6 +64,9 @@ class RecognitionHints {
 class WhisperRuntimeCapabilities {
   static const String promptFlag = '--prompt';
   static const String suppressNonSpeechFlag = '--suppress-nst';
+
+  /// `-sow`: split segments on word boundaries rather than mid-word tokens.
+  static const String splitOnWordFlag = '--split-on-word';
 
   /// `-mc N`: how many tokens of rolling text history each window sees.
   /// `0` switches the history (and the prompt) off.
@@ -261,6 +264,11 @@ class WhisperDecodingPolicy {
       extra.addAll([WhisperRuntimeCapabilities.maxContextFlag, '0']);
     } else {
       omitted.add(WhisperRuntimeCapabilities.maxContextFlag);
+    }
+    if (capabilities.supports(WhisperRuntimeCapabilities.splitOnWordFlag)) {
+      extra.add(WhisperRuntimeCapabilities.splitOnWordFlag);
+    } else {
+      omitted.add(WhisperRuntimeCapabilities.splitOnWordFlag);
     }
 
     if (extra.isEmpty) {

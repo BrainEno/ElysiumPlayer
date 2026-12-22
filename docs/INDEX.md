@@ -57,6 +57,8 @@
 | [asr_phase2_directml_qwen_l4_report.md](asr_phase2_directml_qwen_l4_report.md) | active | 2026-12-10 | 阶段二匿名验收报告：DirectML 证据链、Qwen 时间戳契约、L4 真实链 |
 | [asr_quality_baseline.md](asr_quality_baseline.md) | active | 2026-12-09 | 歌词质量基线、语料要求与指标 |
 | [asr_root_cause_investigation.md](asr_root_cause_investigation.md) | active | 2026-12-09 | ASR 识别质量根因调查与四级回归体系 |
+| [asr_model_selection.md](asr_model_selection.md) | active | 2026-12-22 | 下一代本地 ASR 候选模型选型评估 |
+| [lyric_benchmark_workflow.md](lyric_benchmark_workflow.md) | active | 2026-12-22 | 歌词识别与校对端到端基准评测工作流 |
 | [lyric-export-format.md](lyric-export-format.md) | active | 2026-12-09 | 歌词导出格式 |
 | [lyric_proofreading_v2_plan.md](lyric_proofreading_v2_plan.md) | active | 2026-12-09 | 智能校对 V2 的契约核对 |
 | [tailscale_remote_access.md](tailscale_remote_access.md) | active | 2026-12-09 | Tailscale 远程媒体传输方案 |
