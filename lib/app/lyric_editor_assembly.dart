@@ -1,13 +1,20 @@
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+
 import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
 import '../features/lyrics/data/services/online_lyrics/online_lyric_http.dart';
 import '../features/lyrics/data/services/online_lyrics/online_lyric_sources.dart';
 import '../features/lyrics/domain/online/online_lyric_candidate.dart';
+import '../features/lyrics/domain/online/online_lyric_query.dart';
 import '../features/lyrics/domain/online/song_lyrics_lookup.dart';
 import '../features/lyrics/domain/proofreading/forced_alignment_proofread_service.dart';
 import '../features/lyrics/domain/services/project_lyric_retranscription.dart';
 import '../features/lyrics/presentation/lyric_editor_dependencies.dart';
+import '../features/player/data/services/stem_audio_health_probe.dart';
+import '../features/player/presentation/widgets/song_lyrics_acquisition.dart';
+import '../features/player/presentation/widgets/song_lyrics_preview_dialog.dart';
+import '../features/project/domain/models/project_manifest.dart';
 import 'online_lyric_diagnostics_assembly.dart';
 import '../features/transcription/data/services/asr_download_http_client_factory.dart';
 import '../features/transcription/data/services/project_proofread_evidence_loader.dart';
@@ -66,7 +73,95 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     retranscriber: (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
         ? _AppProjectLyricRetranscriber(services)
         : null,
+    isCorruptedStemFile: isCorruptedStemWavSync,
+    pickOnlineLyrics: _buildOnlineLyricsReplacementPicker(services),
   );
+}
+
+OnlineLyricsReplacementPicker _buildOnlineLyricsReplacementPicker(
+  AppServices services,
+) {
+  final lookup = buildSongLyricsLookup(services);
+  return (
+    BuildContext context,
+    ProjectManifest project, {
+    required bool hasExistingLines,
+    required bool canFallbackToLocalAsr,
+  }) async {
+    final audio = project.audioAsset;
+    final rawQueries = await songLyricsQueries(
+      name: project.name,
+      artist: project.artist,
+      duration: audio?.duration,
+      audioPath: audio?.originalPath,
+      tagReader: readAudioFileSongTags,
+    );
+    final queries = List<OnlineLyricQuery>.from(rawQueries);
+    final cleanedTitle = OnlineLyricQuery.cleanTitle(project.name);
+    if (cleanedTitle.isNotEmpty &&
+        queries.every(
+          (q) => q.title.toLowerCase() != cleanedTitle.toLowerCase(),
+        )) {
+      queries.add(
+        OnlineLyricQuery(
+          title: cleanedTitle,
+          artist: project.artist ?? '',
+          duration: audio?.duration,
+        ),
+      );
+    }
+    if (!context.mounted) return null;
+    final playback = audio == null
+        ? null
+        : SongLyricsPreviewPlayback(
+            positionStream: services.audioPlayerService.positionStream,
+            currentPosition: () =>
+                services.audioPlayerService.currentState.position,
+            isCurrentSong: () =>
+                services
+                    .playbackSessionService
+                    .currentState
+                    .currentItem
+                    ?.projectId ==
+                project.id,
+            seek: services.playbackSessionService.seek,
+            togglePlayPause: services.playbackSessionService.togglePlayPause,
+          );
+    var fallbackRequested = false;
+    final picked = await showSongLyricsPreviewDialog(
+      context,
+      lookup: lookup,
+      query: queries.first,
+      fallbackQueries: queries.skip(1).toList(),
+      playback: playback,
+      canAlignToLocalTimeline: hasExistingLines,
+      onFallbackToLocalAsr: canFallbackToLocalAsr
+          ? () => fallbackRequested = true
+          : null,
+    );
+    if (fallbackRequested) {
+      return const OnlineLyricsEditorSelection(
+        action: OnlineLyricsEditorAction.fallbackToLocalAsr,
+      );
+    }
+    if (picked == null) return null;
+    if (picked.mode == SongLyricsApplyMode.alignToLocalTimeline) {
+      final plainText = [
+        for (final line in picked.result.document.lines) line.text,
+      ].join('\n');
+      return OnlineLyricsEditorSelection(
+        action: OnlineLyricsEditorAction.alignToLocalTimeline,
+        document: picked.result.document,
+        title: picked.result.title,
+        artist: picked.result.artist,
+        plainText: plainText,
+      );
+    }
+    return OnlineLyricsEditorSelection(
+      action: OnlineLyricsEditorAction.replaceDocument,
+      document: picked.result.document,
+    );
+  };
 }
 
 class _AppProjectLyricRetranscriber implements ProjectLyricRetranscriber {

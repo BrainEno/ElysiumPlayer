@@ -4,6 +4,7 @@ import '../../../../core/layout/app_responsive.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../player/presentation/widgets/seekable_progress_bar.dart';
+import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/models/lyric_review_queue.dart';
 import '../../domain/models/recognition_review_summary.dart';
@@ -80,6 +81,7 @@ class LyricEditorToolbar extends StatelessWidget {
     final hasAnyProofreadControl =
         proofread.autoProofreadRunning ||
         proofread.onAutoProofread != null ||
+        proofread.onReplaceOnlineLyrics != null ||
         proofread.onAgentWorkbench != null ||
         proofread.onSmartProofread != null ||
         proofread.onReferenceAlignment != null ||
@@ -135,6 +137,29 @@ class LyricEditorToolbar extends StatelessWidget {
                     '尚未开始试听',
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: AppColors.textSecondary,
+                    ),
+                  ),
+                if (audition.onAuditionSourceChanged case final onSwitch?)
+                  ActionChip(
+                    key: const ValueKey('lyric_editor_audition_source_toggle'),
+                    avatar: Icon(
+                      audition.auditionSource == AudioSourceType.vocals
+                          ? Icons.record_voice_over_rounded
+                          : Icons.music_note_rounded,
+                      size: 16,
+                    ),
+                    tooltip: audition.auditionSource == AudioSourceType.vocals
+                        ? '当前试听人声轨，点击切换为原曲试听'
+                        : '当前试听原曲，点击切换为人声轨试听',
+                    label: Text(
+                      audition.auditionSource == AudioSourceType.vocals
+                          ? '人声试听'
+                          : '原曲试听',
+                    ),
+                    onPressed: () => onSwitch(
+                      audition.auditionSource == AudioSourceType.vocals
+                          ? AudioSourceType.original
+                          : AudioSourceType.vocals,
                     ),
                   ),
               ]),
@@ -194,6 +219,21 @@ class LyricEditorToolbar extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (proofread.onReplaceOnlineLyrics != null)
+                    Tooltip(
+                      message: '联网替换整首歌词：搜索并预览在线带时间轴歌词，自动保留撤销点',
+                      child: OutlinedButton.icon(
+                        key: const ValueKey(
+                          'lyric_editor_online_replace_action',
+                        ),
+                        onPressed: proofread.onReplaceOnlineLyrics,
+                        icon: const Icon(
+                          Icons.travel_explore_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('联网换词'),
+                      ),
+                    ),
                   if (proofread.onAgentWorkbench != null)
                     Tooltip(
                       message: '连接 OpenCode 等本地 AI 代理全自动校对歌词',
@@ -207,6 +247,7 @@ class LyricEditorToolbar extends StatelessWidget {
                   LyricProofreadMenuButton.forActions(
                     proofread,
                     excludePromotedToolbarActions: true,
+                    simplifiedMenu: true,
                   ),
                 ]),
               ],
@@ -218,6 +259,7 @@ class LyricEditorToolbar extends StatelessWidget {
               state: player.state,
               onSeek: player.onSeek,
               compact: true,
+              showPreciseTime: true,
             ),
           ],
         ],

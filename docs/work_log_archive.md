@@ -84,6 +84,8 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-18 11:23] Correlate ASR engine spans under recognition traces ([entry](log/entries/2026-12-18-1123-asr-trace-correlation.md))
+- [2026-12-17 17:30] Sharpen the player UI and hand proofreading to the local agent ([entry](log/entries/2026-12-17-1730-sharpen-player-ui-and-hand-proofread-to-agent.md))
 - [2026-12-17 07:47] Propose fragment merges for pause-cut lyric lines ([entry](log/entries/2026-12-17-0747-propose-fragment-merges-for-pause-cut-lyric-lines.md))
 - [2026-12-16 19:56] Transfer KTV recording takes with their projects ([entry](log/entries/2026-12-16-1956-transfer-ktv-recording-takes.md))
 - [2026-12-16 19:06] Adopt shared propose/apply in the grey-zone batch screen ([entry](log/entries/2026-12-16-1906-adopt-shared-propose-apply-in-the-grey-zone-batch-screen.md))

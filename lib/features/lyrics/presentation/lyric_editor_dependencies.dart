@@ -1,5 +1,9 @@
+import 'package:flutter/widgets.dart';
+
 import '../../player/domain/services/audio_player_service.dart';
 import '../../player/domain/services/playback_session_service.dart';
+import '../../project/domain/models/lyric_document.dart';
+import '../../project/domain/models/project_manifest.dart';
 import '../../project/domain/repositories/project_repository.dart';
 import '../domain/online/online_lyric_candidate.dart';
 import '../domain/online/song_tags.dart';
@@ -12,6 +16,45 @@ import '../domain/services/lyric_file_export_service.dart';
 import '../domain/services/lyric_file_import_service.dart';
 import '../domain/services/lyric_span_rerecognition.dart';
 import '../domain/services/project_lyric_retranscription.dart';
+
+/// Checks whether a local stem audio file is silent or brick-wall clipped.
+typedef StemAudioCorruptionChecker = bool Function(String path);
+
+/// What the user chose in the unified online-lyrics preview dialog from the
+/// lyric editor.
+enum OnlineLyricsEditorAction {
+  replaceDocument,
+  alignToLocalTimeline,
+  fallbackToLocalAsr,
+}
+
+/// Result returned by [OnlineLyricsReplacementPicker].
+class OnlineLyricsEditorSelection {
+  final OnlineLyricsEditorAction action;
+  final LyricDocument? document;
+  final String? title;
+  final String? artist;
+  final String? plainText;
+
+  const OnlineLyricsEditorSelection({
+    required this.action,
+    this.document,
+    this.title,
+    this.artist,
+    this.plainText,
+  });
+}
+
+/// Lets the lyric editor open the online-lyrics preview dialog to replace the
+/// whole document, align the fetched words to the local ASR timeline, or fall
+/// back to local ASR — without importing player UI widgets.
+typedef OnlineLyricsReplacementPicker =
+    Future<OnlineLyricsEditorSelection?> Function(
+      BuildContext context,
+      ProjectManifest project, {
+      required bool hasExistingLines,
+      required bool canFallbackToLocalAsr,
+    });
 
 /// Everything `LyricEditorScreen` needs, decided outside of it.
 ///
@@ -70,6 +113,13 @@ class LyricEditorDependencies {
   /// null hides the action (mobile or stripped test hosts).
   final ProjectLyricRetranscriber? retranscriber;
 
+  /// Probes local stem WAV files for corruption before audition playback so
+  /// broken `dml` stems fall back to original mix and can be cleaned up.
+  final StemAudioCorruptionChecker? isCorruptedStemFile;
+
+  /// Opens online lyric lookup and preview to replace the whole document.
+  final OnlineLyricsReplacementPicker? pickOnlineLyrics;
+
   const LyricEditorDependencies({
     required this.projectRepository,
     required this.playbackSession,
@@ -86,5 +136,7 @@ class LyricEditorDependencies {
     this.outcomeJournal,
     this.agentMcp,
     this.retranscriber,
+    this.isCorruptedStemFile,
+    this.pickOnlineLyrics,
   });
 }

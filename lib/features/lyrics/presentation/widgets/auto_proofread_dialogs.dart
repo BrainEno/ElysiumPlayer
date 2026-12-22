@@ -203,6 +203,10 @@ class _AutoProofreadFallbackDialogState
             Text(
               best == null
                   ? '歌名或歌手可能写得不准确。改正后可以重新查找，也可以粘贴你手头的歌词。'
+                  : outcome.lyricStatus == AutoProofreadLyricStatus.rejected
+                  ? '找到的在线歌词「${best.candidate.displayName}」与当前识别草稿差异过大'
+                        '（对齐后可能打乱时间轴），因此未自动改写。若本地草稿已损坏，'
+                        '可直接采用在线带时间轴歌词并保留撤销备份。'
                   : '最接近的是「${best.candidate.displayName}」，只有'
                         '${(best.draftCoverage * 100).round()}% 的识别内容能对上，'
                         '可能是同名的另一首歌。改正歌名或歌手后再找一次？',

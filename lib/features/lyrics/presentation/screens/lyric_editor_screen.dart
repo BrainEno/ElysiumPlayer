@@ -8,6 +8,7 @@ import '../../../../core/diagnostics/best_effort.dart';
 import '../../../player/domain/models/playback_state.dart';
 import '../../../player/domain/services/audio_player_service.dart';
 import '../../../player/domain/services/playback_session_service.dart';
+import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
@@ -87,6 +88,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   bool _proofreadPassRunning = false;
   bool _isRetranscribing = false;
   bool _followPlayback = true;
+  AudioSourceType _auditionSource = AudioSourceType.original;
   LyricReviewFilter _filter = LyricReviewFilter.all;
 
   LyricDocument? get _editingDocument => _editor.document;
@@ -157,9 +159,17 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
 
   void _showEditHint(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 2),
+          persist: false,
+          behavior: SnackBarBehavior.floating,
+          showCloseIcon: true,
+        ),
+      );
   }
 
   void _setLineReviewDecision(
@@ -230,6 +240,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       isMounted: () => mounted,
       selectLine: _editor.select,
       showMessage: _showMessage,
+      preferredSource: () => _auditionSource,
     );
     _loadProject();
     _agentProjectUpdatedSub = widget.dependencies.agentMcp?.projectUpdatedStream
@@ -293,7 +304,10 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       project,
     ) {
       if (!mounted) return project;
-      if (project != null) _save.projectRevision = project.revision;
+      if (project != null) {
+        _save.projectRevision = project.revision;
+        unawaited(_sanitizeProjectStemsIfNeeded(project));
+      }
       if (project == null || _editor.document != null) return project;
       _editor.load(
         project.lyricDocument ??
@@ -455,13 +469,18 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       _filter = LyricReviewFilter.all;
     });
     if (shouldPauseAudition) unawaited(_audioService.pause());
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(label: '撤销', onPressed: _undoAlignmentApply),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 3),
+          persist: false,
+          behavior: SnackBarBehavior.floating,
+          showCloseIcon: true,
+          action: SnackBarAction(label: '撤销', onPressed: _undoAlignmentApply),
+        ),
+      );
   }
 
   Future<void> _showAlignmentComparison(ProjectManifest project) async {
@@ -687,6 +706,103 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     }
   }
 
+  Future<bool> _sanitizeProjectStemsIfNeeded(ProjectManifest project) async {
+    final checker = widget.dependencies.isCorruptedStemFile;
+    final asset = project.audioAsset;
+    if (checker == null || asset == null) return false;
+    final cleaned = LyricEditorAuditionFlow.sanitizeCorruptedStems(
+      asset,
+      checker,
+    );
+    if (cleaned == null) return false;
+    final updated = project.copyWith(
+      audioAsset: cleaned,
+      updatedAt: DateTime.now(),
+    );
+    try {
+      final saved = await _repository.updateProjectIfUnchanged(
+        updated,
+        expectedRevision: project.revision,
+      );
+      if (!mounted) return true;
+      setState(() {
+        _save.projectRevision = saved.revision;
+        _projectFuture = Future.value(saved);
+        if (cleaned.vocalPath == null) {
+          _auditionSource = AudioSourceType.original;
+        }
+      });
+      if (_playbackSession.currentState.currentItem?.projectId == project.id &&
+          cleaned.vocalPath == null) {
+        await _audio.switchAuditionSource(saved, AudioSourceType.original);
+      }
+      _showEditHint('检测到损坏的分轨音频，已自动切回原曲并清理失效绑定。');
+    } catch (_) {
+      if (mounted) {
+        setState(() => _auditionSource = AudioSourceType.original);
+        _showEditHint('检测到损坏的分轨音频，已自动切回原曲试听。');
+      }
+    }
+    return true;
+  }
+
+  Future<void> _switchAuditionSource(
+    ProjectManifest project,
+    AudioSourceType source,
+  ) async {
+    if (source == AudioSourceType.vocals) {
+      final cleaned = await _sanitizeProjectStemsIfNeeded(project);
+      if (cleaned) return;
+    }
+    if (!mounted) return;
+    setState(() => _auditionSource = source);
+    await _audio.switchAuditionSource(project, source);
+  }
+
+  Future<void> _replaceWithOnlineLyrics(ProjectManifest project) async {
+    final picker = widget.dependencies.pickOnlineLyrics;
+    if (picker == null) return;
+    final hasExistingLines = _editingDocument?.lines.isNotEmpty ?? false;
+    final canFallback =
+        widget.dependencies.retranscriber != null &&
+        project.audioAsset != null &&
+        !_isRetranscribing;
+    final selection = await picker(
+      context,
+      project,
+      hasExistingLines: hasExistingLines,
+      canFallbackToLocalAsr: canFallback,
+    );
+    if (selection == null || !mounted) return;
+    switch (selection.action) {
+      case OnlineLyricsEditorAction.replaceDocument:
+        final doc = selection.document;
+        if (doc == null) return;
+        final result = _editor.replaceWithBackup(doc, label: '联网替换整首歌词');
+        if (result.clearsAudition) _audition.clear();
+        _showEditHint('已替换为在线歌词（可点击顶部撤销按钮恢复，记得保存修改）。');
+      case OnlineLyricsEditorAction.alignToLocalTimeline:
+        final document = _editingDocument;
+        final plainText = selection.plainText?.trim() ?? '';
+        if (document == null || document.lines.isEmpty || plainText.isEmpty) {
+          return;
+        }
+        final input = _referenceParser.parsePasted(
+          plainText,
+          title: selection.title ?? project.name,
+          artist: selection.artist ?? project.artist,
+        );
+        await _proofreading.reviewReferenceAlignment(
+          project: project,
+          document: document,
+          revision: _editor.documentRevision,
+          input: input,
+        );
+      case OnlineLyricsEditorAction.fallbackToLocalAsr:
+        await _retranscribe(project);
+    }
+  }
+
   Future<void> _clearCurrentLyrics() async {
     final document = _editingDocument;
     if (document == null || document.lines.isEmpty) return;
@@ -702,21 +818,26 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     }
     _audition.clear();
     final capturedRevision = _editor.documentRevision;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('已清空当前歌词（尚未写入磁盘）'),
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: '撤销',
-          onPressed: () {
-            if (!mounted || _editor.documentRevision != capturedRevision) {
-              return;
-            }
-            _undo();
-          },
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('已清空当前歌词（尚未写入磁盘）'),
+          duration: const Duration(seconds: 3),
+          persist: false,
+          behavior: SnackBarBehavior.floating,
+          showCloseIcon: true,
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () {
+              if (!mounted || _editor.documentRevision != capturedRevision) {
+                return;
+              }
+              _undo();
+            },
+          ),
         ),
-      ),
-    );
+      );
   }
 
   @override
@@ -812,6 +933,12 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           smartProofreadRunning: _proofreadPassRunning,
                           alignment: editorState.alignmentSnapshot,
                           canRestore: canRestore,
+                          replaceOnlineLyrics:
+                              widget.dependencies.pickOnlineLyrics == null
+                              ? null
+                              : () => unawaited(
+                                  _replaceWithOnlineLyrics(project),
+                                ),
                           referenceAlignment: () =>
                               _openReferenceAlignment(project),
                           smartProofread: () => _openSmartProofread(project),
@@ -838,6 +965,13 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                               playbackBelongsToProject && playback.isPlaying,
                           loopCurrentLine: _audition.loopEnabled,
                           onLoopCurrentLineChanged: _setLoopCurrentLine,
+                          auditionSource: _auditionSource,
+                          onAuditionSourceChanged:
+                              project.audioAsset?.vocalPath == null
+                              ? null
+                              : (source) => unawaited(
+                                  _switchAuditionSource(project, source),
+                                ),
                         ),
                         onExport: () => _exportLyrics(project),
                         onRetranscribe:

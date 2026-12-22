@@ -157,7 +157,12 @@ class LyricAutoProofreadFlow {
         query = untried.removeAt(0);
         continue;
       }
-      if (_asksForFallback(outcome.lyricStatus)) {
+      final bestCandidate = outcome.bestCandidate;
+      final canDirectAdoptRejected =
+          outcome.lyricStatus == AutoProofreadLyricStatus.rejected &&
+          bestCandidate != null &&
+          RegExp(r'\[\d+:\d+').hasMatch(bestCandidate.candidate.lyricText);
+      if (_asksForFallback(outcome.lyricStatus) || canDirectAdoptRejected) {
         final choice = await showAutoProofreadFallbackDialog(
           context,
           outcome: outcome,

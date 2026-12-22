@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../controllers/lyric_editor_document_controller.dart';
 import 'lyric_batch_text_edit.dart';
@@ -51,6 +52,7 @@ class LyricProofreadActions {
   const LyricProofreadActions({
     this.onAutoProofread,
     this.autoProofreadRunning = false,
+    this.onReplaceOnlineLyrics,
     this.onReferenceAlignment,
     this.onSmartProofread,
     this.onAgentWorkbench,
@@ -74,6 +76,7 @@ class LyricProofreadActions {
     bool smartProofreadRunning = false,
     LyricEditorSnapshot? alignment,
     bool canRestore = false,
+    VoidCallback? replaceOnlineLyrics,
     required VoidCallback referenceAlignment,
     required VoidCallback smartProofread,
     VoidCallback? autoProofread,
@@ -90,6 +93,7 @@ class LyricProofreadActions {
           ? autoProofread
           : null,
       autoProofreadRunning: smartProofreadRunning,
+      onReplaceOnlineLyrics: replaceOnlineLyrics,
       onReferenceAlignment: hasLines ? referenceAlignment : null,
       onSmartProofread: hasLines && !smartProofreadRunning
           ? smartProofread
@@ -109,6 +113,9 @@ class LyricProofreadActions {
   /// A proofreading pass is running; the toolbar shows progress instead of
   /// the 一键校对 button.
   final bool autoProofreadRunning;
+
+  /// Searches and previews an online timed lyric to replace the whole document.
+  final VoidCallback? onReplaceOnlineLyrics;
 
   final VoidCallback? onReferenceAlignment;
 
@@ -176,6 +183,8 @@ class LyricAuditionControls {
     this.playing = false,
     this.loopCurrentLine = false,
     required this.onLoopCurrentLineChanged,
+    this.auditionSource,
+    this.onAuditionSourceChanged,
   });
 
   final ValueChanged<int> onPreviewLine;
@@ -189,4 +198,11 @@ class LyricAuditionControls {
   /// Repeat the auditioned row until the user moves on.
   final bool loopCurrentLine;
   final ValueChanged<bool> onLoopCurrentLineChanged;
+
+  /// Currently selected audition audio source (`original` or `vocals`).
+  final AudioSourceType? auditionSource;
+
+  /// Called when the user toggles between original and vocal audition; null
+  /// hides the toggle (e.g., when no healthy vocal stem exists).
+  final ValueChanged<AudioSourceType>? onAuditionSourceChanged;
 }

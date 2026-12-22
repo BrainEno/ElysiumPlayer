@@ -6,6 +6,7 @@ import 'package:lyric_forge_ktv/features/lyrics/domain/models/lyric_review_queue
 import 'package:lyric_forge_ktv/features/lyrics/domain/models/recognition_review_summary.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/lyric_draft_health_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/project_lyric_retranscription.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_alignment_restore_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/controllers/lyric_editor_document_controller.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/controllers/lyric_editor_retranscribe_flow.dart';
 import 'package:lyric_forge_ktv/features/lyrics/presentation/widgets/auto_proofread_dialogs.dart';
@@ -364,5 +365,308 @@ void main() {
     await tester.tap(find.text('清空歌词'));
     await tester.pumpAndSettle();
     expect(result, isTrue);
+  });
+
+  test('replaceDocument 替换文档、保存备份并支持撤销恢复', () {
+    final controller = LyricEditorDocumentController();
+    controller.load(_sampleDocument());
+
+    const replacement = LyricDocument(
+      language: 'en',
+      lines: [
+        LyricLine(
+          text: 'Keep your eyes on the road',
+          startTime: Duration(seconds: 12),
+          endTime: Duration(seconds: 16),
+        ),
+        LyricLine(
+          text: 'Your hand upon the wheel',
+          startTime: Duration(seconds: 16),
+          endTime: Duration(seconds: 20),
+        ),
+      ],
+      metadata: {'onlineSource': 'lrclib'},
+    );
+
+    final res = controller.replaceWithBackup(replacement, label: '联网替换整首歌词');
+    expect(res.applied, isTrue);
+    expect(res.clearsAudition, isTrue);
+    expect(controller.hasChanges, isTrue);
+    expect(controller.document!.lines, hasLength(2));
+    expect(controller.document!.lines.first.id, isNotNull);
+    expect(
+      controller.document!.metadata.containsKey(kReferenceAlignmentBackupKey),
+      isTrue,
+    );
+
+    final probe = const ReferenceAlignmentRestoreService().probeBackup(
+      controller.document!,
+    );
+    expect(probe, isA<ReferenceAlignmentBackupAvailable>());
+
+    final undone = controller.undo();
+    expect(undone.applied, isTrue);
+    expect(controller.document!.lines, hasLength(3));
+  });
+
+  testWidgets('工具栏支持原曲/人声一键切换与联网换词并避免校对菜单重复', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final switched = <AudioSourceType>[];
+    var replacedOnline = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LyricEditorToolbar(
+            document: _sampleDocument(),
+            player: LyricPlaybackControls(
+              state: const PlaybackState.idle(),
+              belongsToProject: false,
+              onSeek: (_) {},
+              onToggle: () {},
+            ),
+            review: LyricReviewControls(
+              queue: LyricReviewQueue.empty,
+              priorityByIndex: const {},
+              filter: LyricReviewFilter.all,
+              selectedLineIndex: 0,
+              followPlayback: true,
+              onFilterChanged: (_) {},
+              onFollowPlaybackChanged: (_) {},
+              onSelectLine: (_) {},
+              onDecision: (_, _) {},
+            ),
+            onUpdateOffset: (_) {},
+            audition: LyricAuditionControls(
+              onPreviewLine: (_) {},
+              onLoopCurrentLineChanged: (_) {},
+              auditionSource: AudioSourceType.original,
+              onAuditionSourceChanged: switched.add,
+            ),
+            proofread: LyricProofreadActions.forDocument(
+              hasLines: true,
+              replaceOnlineLyrics: () => replacedOnline++,
+              referenceAlignment: () {},
+              smartProofread: () {},
+              autoProofread: () {},
+              agentWorkbench: () {},
+              undoAlignment: () {},
+              viewComparison: () {},
+              restoreAlignment: () {},
+              batchTextTool: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('原曲试听'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('lyric_editor_audition_source_toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(switched, [AudioSourceType.vocals]);
+
+    expect(find.text('联网换词'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('lyric_editor_online_replace_action')),
+    );
+    await tester.pumpAndSettle();
+    expect(replacedOnline, 1);
+
+    await tester.tap(find.text('校对'));
+    await tester.pumpAndSettle();
+    expect(find.text('联网替换整首歌词'), findsNothing);
+    expect(find.text(AutoProofreadStrings.actionTitle), findsOneWidget);
+    expect(find.text('本地代理校对（MCP）'), findsNothing);
+  });
+
+  testWidgets('空歌词页把联网一键配词作为主操作按钮', (tester) async {
+    var onlineClicks = 0;
+    var retranscribeClicks = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LyricEditorContent(
+          project: _project(),
+          document: const LyricDocument(language: 'zh', lines: []),
+          hasChanges: false,
+          onSave: () async => true,
+          player: LyricPlaybackControls(
+            state: const PlaybackState.idle(),
+            belongsToProject: false,
+            onSeek: (_) {},
+            onToggle: () {},
+          ),
+          review: LyricReviewControls(
+            queue: LyricReviewQueue.empty,
+            priorityByIndex: const {},
+            filter: LyricReviewFilter.all,
+            selectedLineIndex: null,
+            followPlayback: true,
+            onFilterChanged: (_) {},
+            onFollowPlaybackChanged: (_) {},
+            onSelectLine: (_) {},
+            onDecision: (_, _) {},
+          ),
+          history: LyricUndoRedoControls(onUndo: () {}, onRedo: () {}),
+          proofread: LyricProofreadActions.forDocument(
+            hasLines: false,
+            replaceOnlineLyrics: () => onlineClicks++,
+            referenceAlignment: () {},
+            smartProofread: () {},
+            undoAlignment: () {},
+            viewComparison: () {},
+            restoreAlignment: () {},
+            batchTextTool: (_) {},
+          ),
+          edits: LyricLineEditActions(
+            onAddLine: () {},
+            onInsertAtPlayback: () {},
+            onUpdateLine: (_, _) {},
+            onDeleteLine: (_) {},
+            onUpdateOffset: (_) {},
+            onSetStartFromPlayback: (_) {},
+            onSetEndFromPlayback: (_) {},
+          ),
+          audition: LyricAuditionControls(
+            onPreviewLine: (_) {},
+            onLoopCurrentLineChanged: (_) {},
+          ),
+          onExport: () {},
+          onRetranscribe: () => retranscribeClicks++,
+          focusRequestId: 0,
+          focusLineIndex: null,
+        ),
+      ),
+    );
+
+    expect(
+      find.byKey(const ValueKey('lyric_editor_empty_online_lyrics')),
+      findsOneWidget,
+    );
+    expect(find.text('联网一键配词'), findsOneWidget);
+    expect(find.text('本地识别歌词'), findsOneWidget);
+    expect(find.text('添加第一行'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('lyric_editor_empty_online_lyrics')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('lyric_editor_empty_retranscribe')),
+    );
+    expect(onlineClicks, 1);
+    expect(retranscribeClicks, 1);
+  });
+
+  testWidgets('顶部栏提供常驻撤销与重做按钮且上方进度条精确到百分之一秒', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var undoCalls = 0;
+    var redoCalls = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LyricEditorContent(
+          project: _project(),
+          document: _sampleDocument(),
+          hasChanges: true,
+          onSave: () async => true,
+          player: LyricPlaybackControls(
+            state: const PlaybackState.idle().copyWith(
+              position: const Duration(
+                minutes: 3,
+                seconds: 47,
+                milliseconds: 250,
+              ),
+              duration: const Duration(
+                minutes: 4,
+                seconds: 4,
+                milliseconds: 870,
+              ),
+              isPlaying: true,
+            ),
+            belongsToProject: true,
+            onSeek: (_) {},
+            onToggle: () {},
+          ),
+          review: LyricReviewControls(
+            queue: LyricReviewQueue.empty,
+            priorityByIndex: const {},
+            filter: LyricReviewFilter.all,
+            selectedLineIndex: 0,
+            followPlayback: true,
+            onFilterChanged: (_) {},
+            onFollowPlaybackChanged: (_) {},
+            onSelectLine: (_) {},
+            onDecision: (_, _) {},
+          ),
+          history: LyricUndoRedoControls(
+            onUndo: () => undoCalls++,
+            onRedo: () => redoCalls++,
+            canUndo: true,
+            canRedo: false,
+            undoLabel: '删除第 19 行',
+          ),
+          proofread: LyricProofreadActions.forDocument(
+            hasLines: true,
+            replaceOnlineLyrics: () {},
+            referenceAlignment: () {},
+            smartProofread: () {},
+            autoProofread: () {},
+            agentWorkbench: () {},
+            undoAlignment: () {},
+            viewComparison: () {},
+            restoreAlignment: () {},
+            batchTextTool: (_) {},
+          ),
+          edits: LyricLineEditActions(
+            onAddLine: () {},
+            onInsertAtPlayback: () {},
+            onUpdateLine: (_, _) {},
+            onDeleteLine: (_) {},
+            onUpdateOffset: (_) {},
+            onSetStartFromPlayback: (_) {},
+            onSetEndFromPlayback: (_) {},
+          ),
+          audition: LyricAuditionControls(
+            onPreviewLine: (_) {},
+            onLoopCurrentLineChanged: (_) {},
+          ),
+          onExport: () {},
+          focusRequestId: 0,
+          focusLineIndex: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final undoButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('lyric_editor_appbar_undo')),
+    );
+    final redoButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('lyric_editor_appbar_redo')),
+    );
+    expect(undoButton.onPressed, isNotNull);
+    expect(redoButton.onPressed, isNull);
+    expect(find.text('03:47.25'), findsOneWidget);
+    expect(find.text('04:04.87'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('lyric_editor_appbar_undo')));
+    await tester.pumpAndSettle();
+    expect(undoCalls, 1);
+    expect(redoCalls, 0);
+
+    await tester.tap(find.text('校对'));
+    await tester.pumpAndSettle();
+    expect(find.text('智能校对'), findsNothing);
+    expect(find.text('单项检查'), findsNothing);
+    expect(find.text('粘贴参考歌词校对'), findsOneWidget);
   });
 }

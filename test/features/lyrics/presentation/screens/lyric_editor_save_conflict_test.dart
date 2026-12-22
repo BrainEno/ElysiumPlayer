@@ -49,6 +49,8 @@ void main() {
         }, vocalPath: '/managed/vocals.wav');
         await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
         await tester.pumpAndSettle();
+        await tester.tap(find.text('更多工具'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('智能校对'));
         await tester.pumpAndSettle();
         if (mode != 'no reference') {
@@ -113,6 +115,8 @@ void main() {
         return [];
       });
       await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更多工具'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('智能校对'));
       await tester.pumpAndSettle();
@@ -524,6 +528,8 @@ void main() {
       );
       await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('更多工具'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('智能校对'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('参考歌词优先'));
@@ -632,6 +638,8 @@ void main() {
       );
       await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('更多工具'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('智能校对'));
       await tester.pumpAndSettle();
       final toggle = find.byKey(const ValueKey('project_asr_evidence_toggle'));
@@ -678,6 +686,8 @@ void main() {
               }) => pending.future,
         );
         await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('更多工具'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('智能校对'));
         await tester.pumpAndSettle();
@@ -772,6 +782,8 @@ void main() {
             }) => pending.future,
       );
       await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更多工具'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('智能校对'));
       await tester.pumpAndSettle();
@@ -874,6 +886,8 @@ void main() {
         );
         await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
         await tester.pumpAndSettle();
+        await tester.tap(find.text('更多工具'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('智能校对'));
         await tester.pumpAndSettle();
 
@@ -931,6 +945,8 @@ void main() {
             }) => pending.future,
       );
       await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更多工具'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('智能校对'));
       await tester.pumpAndSettle();
@@ -1384,6 +1400,8 @@ void main() {
     });
     await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('更多工具'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('智能校对'));
     await tester.pumpAndSettle();
     editor.setLineReviewed(0, reviewed: true);
@@ -1399,6 +1417,8 @@ void main() {
   ) async {
     final editor = await _openEditor(tester, _emptyAlignment);
     await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更多工具'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('智能校对'));
     await tester.pumpAndSettle();
@@ -1493,6 +1513,8 @@ void main() {
     );
     await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('更多工具'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('智能校对'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('参考歌词优先'));
@@ -1583,6 +1605,8 @@ void main() {
       });
       await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('更多工具'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('智能校对'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('识别结果优先'));
@@ -1649,6 +1673,8 @@ void main() {
     );
     await _settleAndAssertNoFrameworkException(tester, 'initial render');
     await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更多工具'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('智能校对'));
     await tester.pumpAndSettle();
@@ -1773,6 +1799,8 @@ Future<void> _openReferenceEvidenceReview(
 ) async {
   await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
   await tester.pumpAndSettle();
+  await tester.tap(find.text('更多工具'));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('智能校对'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('参考歌词优先'));
@@ -1790,6 +1818,8 @@ Future<void> _openReferenceEvidenceReview(
 
 Future<void> _selectProjectEvidence(WidgetTester tester) async {
   await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('更多工具'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('智能校对'));
   await tester.pumpAndSettle();
@@ -1877,6 +1907,8 @@ Future<LyricEditorDocumentController> _openEditor(
 
 Future<void> _startAlignment(WidgetTester tester) async {
   await tester.tap(find.byIcon(Icons.spellcheck_rounded).first);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('更多工具'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('智能校对'));
   await tester.pumpAndSettle();

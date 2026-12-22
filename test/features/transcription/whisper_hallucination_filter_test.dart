@@ -69,4 +69,33 @@ void main() {
       expect(res.lines, hasLength(3));
     },
   );
+
+  test('removes 30s ultra-low-density instrumental solo hallucination', () {
+    final res = filter.filter([
+      line('Gotta love your man, yeah', 122940, 125380),
+      line('Thank you', 146860, 176860),
+      line("I'm a man of my word", 176860, 206860),
+      line('Riders on the storm', 206860, 210780),
+    ], audioDuration: const Duration(milliseconds: 244872));
+
+    expect(res.removedCount, 2);
+    expect(res.lines.map((l) => l.text).toList(), [
+      'Gotta love your man, yeah',
+      'Riders on the storm',
+    ]);
+  });
+
+  test('preserves normal dense long lyric line', () {
+    final res = filter.filter([
+      line('First line', 0, 4000),
+      line(
+        'This is a genuinely sung verse spanning many words across the bridge tonight',
+        10000,
+        38000,
+      ),
+    ]);
+
+    expect(res.removedCount, 0);
+    expect(res.lines, hasLength(2));
+  });
 }

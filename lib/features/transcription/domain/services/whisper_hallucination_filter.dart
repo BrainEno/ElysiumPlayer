@@ -14,6 +14,9 @@ class WhisperHallucinationFilter {
   const WhisperHallucinationFilter();
 
   static const Duration anomalousDurationThreshold = Duration(seconds: 12);
+  static const Duration fullWindowHallucinationThreshold = Duration(
+    seconds: 26,
+  );
   static const Duration pastAudioTolerance = Duration(seconds: 2);
   static const Duration nearEndTolerance = Duration(seconds: 1);
 
@@ -58,13 +61,37 @@ class WhisperHallucinationFilter {
     final text = line.text.trim();
     if (text.isEmpty) return false;
     if (_explicitBoilerplate.hasMatch(text)) return true;
-    if (!_genericOutroPhrase.hasMatch(text)) return false;
     final lineDuration = line.endTime - line.startTime;
+    if (_isFullWindowInstrumentalHallucination(text, lineDuration)) {
+      return true;
+    }
+    if (!_genericOutroPhrase.hasMatch(text)) return false;
     if (lineDuration >= anomalousDurationThreshold) return true;
     if (audioDuration != null && audioDuration > Duration.zero) {
       if (line.endTime > audioDuration + pastAudioTolerance) return true;
       if (line.startTime >= audioDuration - nearEndTolerance) return true;
     }
     return false;
+  }
+
+  /// Detects Whisper's classic 30 s solo/instrumental hallucination where a
+  /// handful of words (e.g., "Thank you", "I'm a man of my word") gets
+  /// stretched across an entire 26–30 s decoding window.
+  static bool _isFullWindowInstrumentalHallucination(
+    String text,
+    Duration lineDuration,
+  ) {
+    if (lineDuration < fullWindowHallucinationThreshold) return false;
+    final seconds = lineDuration.inMilliseconds / 1000.0;
+    if (seconds <= 0) return false;
+    final compactLen = text.replaceAll(RegExp(r'\s+'), '').runes.length;
+    final words = text
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .length;
+    return compactLen <= 25 &&
+        words <= 6 &&
+        (words / seconds) < 0.25 &&
+        (compactLen / seconds) < 1.2;
   }
 }

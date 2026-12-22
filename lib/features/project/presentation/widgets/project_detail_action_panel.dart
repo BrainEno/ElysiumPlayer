@@ -34,6 +34,12 @@ class ProjectDetailActionPanel extends StatelessWidget {
   /// button.
   final VoidCallback? onExport;
 
+  /// First-class online-lyrics match & preview when the project has no lyrics.
+  final VoidCallback? onFetchOnlineLyrics;
+
+  /// Imports a local lyric file (LRC/TXT/etc.) when the project has no lyrics.
+  final VoidCallback? onImportLyricsFile;
+
   /// 重跑识别 engine buttons (round 68): run one engine, review a candidate.
   /// Null hides both.
   final VoidCallback? onRerunQwen;
@@ -60,6 +66,8 @@ class ProjectDetailActionPanel extends StatelessWidget {
     required this.onConfigureTranscription,
     required this.onOpenEditor,
     this.onExport,
+    this.onFetchOnlineLyrics,
+    this.onImportLyricsFile,
     this.onRerunQwen,
     this.onRerunWhisper,
     this.rerunCandidateCount = 0,
@@ -100,7 +108,58 @@ class ProjectDetailActionPanel extends StatelessWidget {
               icon: const Icon(Icons.edit_note_rounded),
               label: const Text('校对歌词'),
             )
-          else if (isDesktop)
+          else if (onFetchOnlineLyrics != null) ...[
+            FilledButton.icon(
+              key: const ValueKey('project_detail_fetch_online_lyrics'),
+              style: buttonStyle,
+              onPressed:
+                  isTranscribing ||
+                      isImportingStem ||
+                      generation.running ||
+                      project.audioAsset == null
+                  ? null
+                  : onFetchOnlineLyrics,
+              icon: const Icon(Icons.travel_explore_rounded),
+              label: const Text('联网一键配词'),
+            ),
+            if (onImportLyricsFile != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                key: const ValueKey('project_detail_import_lyrics_file'),
+                style: outlinedStyle,
+                onPressed: isTranscribing || isImportingStem
+                    ? null
+                    : onImportLyricsFile,
+                icon: const Icon(Icons.file_open_outlined),
+                label: const Text('导入歌词文件（LRC/TXT）'),
+              ),
+            ],
+            if (isDesktop) ...[
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                key: const ValueKey('project_detail_local_asr_button'),
+                style: outlinedStyle,
+                onPressed:
+                    isTranscribing ||
+                        isImportingStem ||
+                        generation.running ||
+                        project.audioAsset == null
+                    ? null
+                    : onTranscribe,
+                icon: isTranscribing
+                    ? const AppButtonSpinner()
+                    : const Icon(Icons.auto_awesome),
+                label: Text(isTranscribing ? '正在生成歌词…' : '本地语音识别（按需）'),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                '网上搜不到、仅有纯文本，或 MV / Live / 翻唱版本对不上时再使用本地识别',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: AppColors.textTertiary),
+              ),
+            ],
+          ] else if (isDesktop)
             FilledButton.icon(
               style: buttonStyle,
               onPressed:
@@ -241,7 +300,11 @@ class ProjectDetailActionPanel extends StatelessWidget {
   }
 
   String _nextStepText(ProjectManifest project) {
-    if (!project.hasLyrics) return '先生成歌词草稿，再进入逐行校对。';
+    if (!project.hasLyrics) {
+      return onFetchOnlineLyrics != null
+          ? '推荐先联网一键配词，命中带时间轴歌词即可秒开同步歌词与 KTV；找不到时再用本地识别。'
+          : '先生成歌词草稿，再进入逐行校对。';
+    }
     if (project.currentStage.index < ProcessingStage.lyricsEdited.index) {
       return '识别已经完成，建议先校对时间轴和文本。';
     }

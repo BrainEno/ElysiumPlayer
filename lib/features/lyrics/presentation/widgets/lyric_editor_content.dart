@@ -420,8 +420,30 @@ class LyricEditorContent extends StatelessWidget {
               ],
             ),
             actions: [
+              if (!spec.isCompact) ...[
+                IconButton(
+                  key: const ValueKey('lyric_editor_appbar_undo'),
+                  tooltip: history.canUndo
+                      ? '撤销：${history.availableUndoLabel ?? '上一步修改'}（Ctrl+Z）'
+                      : '没有可撤销的修改',
+                  onPressed: history.undoOrNull,
+                  icon: const Icon(Icons.undo_rounded),
+                ),
+                IconButton(
+                  key: const ValueKey('lyric_editor_appbar_redo'),
+                  tooltip: history.canRedo
+                      ? '重做：${history.availableRedoLabel ?? '上一步撤销'}（Ctrl+Shift+Z）'
+                      : '没有可重做的修改',
+                  onPressed: history.redoOrNull,
+                  icon: const Icon(Icons.redo_rounded),
+                ),
+              ],
               if (spec.isCompactOrMedium || spec.isShort)
-                LyricProofreadMenuButton.forActions(proofread, compact: true),
+                LyricProofreadMenuButton.forActions(
+                  proofread,
+                  compact: true,
+                  simplifiedMenu: true,
+                ),
               LyricEditorOverflowMenu(
                 onUndo: history.undoOrNull,
                 onRedo: history.redoOrNull,
@@ -500,6 +522,8 @@ class LyricEditorContent extends StatelessWidget {
                       ? _EmptyLyricsState(
                           onAddLine: edits.onAddLine,
                           onRetranscribe: onRetranscribe,
+                          onReplaceOnlineLyrics:
+                              proofread.onReplaceOnlineLyrics,
                         )
                       : LayoutBuilder(
                           builder: (context, constraints) {
@@ -779,33 +803,59 @@ class _BottomBar extends StatelessWidget {
 class _EmptyLyricsState extends StatelessWidget {
   final VoidCallback onAddLine;
   final VoidCallback? onRetranscribe;
+  final VoidCallback? onReplaceOnlineLyrics;
 
-  const _EmptyLyricsState({required this.onAddLine, this.onRetranscribe});
+  const _EmptyLyricsState({
+    required this.onAddLine,
+    this.onRetranscribe,
+    this.onReplaceOnlineLyrics,
+  });
 
   @override
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
     final retranscribe = onRetranscribe;
+    final onlineLyrics = onReplaceOnlineLyrics;
     final minSize = Size(
       spec.minimumInteractiveExtent,
       spec.minimumInteractiveExtent,
     );
+    final hasOnline = onlineLyrics != null;
+    final hasRetranscribe = retranscribe != null;
     return AppEmptyState(
       icon: Icons.lyrics_outlined,
       title: '这个工程还没有歌词',
-      message: retranscribe != null
+      message: hasOnline
+          ? '可以直接联网一键配词（优先带时间轴），也可以本地识别或手动建立第一行歌词。'
+          : hasRetranscribe
           ? '可以直接在这里重新识别整首歌词，或手动建立第一行歌词。'
           : '可以先返回工程页运行自动识别，也可以从这里手动建立第一行歌词。',
       actions: [
-        if (retranscribe != null)
+        if (hasOnline)
           FilledButton.icon(
-            key: const ValueKey('lyric_editor_empty_retranscribe'),
-            onPressed: retranscribe,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('重新识别歌词'),
+            key: const ValueKey('lyric_editor_empty_online_lyrics'),
+            onPressed: onlineLyrics,
+            icon: const Icon(Icons.travel_explore_rounded),
+            label: const Text('联网一键配词'),
             style: FilledButton.styleFrom(minimumSize: minSize),
           ),
-        if (retranscribe != null)
+        if (hasRetranscribe)
+          hasOnline
+              ? OutlinedButton.icon(
+                  key: const ValueKey('lyric_editor_empty_retranscribe'),
+                  onPressed: retranscribe,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('本地识别歌词'),
+                  style: OutlinedButton.styleFrom(minimumSize: minSize),
+                )
+              : FilledButton.icon(
+                  key: const ValueKey('lyric_editor_empty_retranscribe'),
+                  onPressed: retranscribe,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('重新识别歌词'),
+                  style: FilledButton.styleFrom(minimumSize: minSize),
+                ),
+        if (hasOnline || hasRetranscribe)
           OutlinedButton.icon(
             onPressed: onAddLine,
             icon: const Icon(Icons.add_rounded),

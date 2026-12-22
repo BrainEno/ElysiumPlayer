@@ -1,7 +1,11 @@
 import '../features/import/presentation/transcription_import_dependencies.dart';
+import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
 import '../features/lyrics/domain/models/lyric_review_queue.dart';
 import '../features/lyrics/presentation/controllers/lyric_export_coordinator.dart';
 import '../features/player/domain/services/playback_session_service.dart';
+import '../features/player/presentation/widgets/lyrics_source_sheet.dart';
+import '../features/player/presentation/widgets/song_lyrics_acquisition.dart';
+import '../features/player/presentation/widgets/song_lyrics_preview_dialog.dart';
 import '../features/project/data/services/file_project_accompaniment_importer.dart';
 import '../features/project/domain/models/lyric_review_overview.dart';
 import '../features/project/domain/models/project_manifest.dart';
@@ -10,6 +14,7 @@ import '../features/project/presentation/project_detail_dependencies.dart';
 import '../features/project/presentation/project_list_dependencies.dart';
 import '../features/transcription/data/services/independent_project_rerun_workflow.dart';
 import 'app_services.dart';
+import 'lyric_editor_assembly.dart';
 import 'transcription_assembly.dart';
 
 /// Builds dependencies for screens outside the playback and library surfaces.
@@ -50,6 +55,41 @@ ProjectDetailDependencies assembleProjectDetailDependencies(
         document: project.lyricDocument,
       );
     },
+    fetchOnlineLyrics: (context, project, {onFallbackToLocalAsr}) =>
+        addLyricsToProject(
+          context,
+          project: project,
+          repository: services.projectRepository,
+          importer: services.lyricFileImportService,
+          lookup: buildSongLyricsLookup(services),
+          choice: LyricsSourceChoice.online,
+          tagReader: readAudioFileSongTags,
+          onFallbackToLocalAsr: onFallbackToLocalAsr,
+          playback: SongLyricsPreviewPlayback(
+            positionStream: services.audioPlayerService.positionStream,
+            currentPosition: () =>
+                services.audioPlayerService.currentState.position,
+            isCurrentSong: () =>
+                services
+                    .playbackSessionService
+                    .currentState
+                    .currentItem
+                    ?.projectId ==
+                project.id,
+            seek: services.playbackSessionService.seek,
+            togglePlayPause: services.playbackSessionService.togglePlayPause,
+          ),
+        ),
+    importLyricsFile: (context, project, {onFallbackToLocalAsr}) =>
+        addLyricsToProject(
+          context,
+          project: project,
+          repository: services.projectRepository,
+          importer: services.lyricFileImportService,
+          lookup: buildSongLyricsLookup(services),
+          choice: LyricsSourceChoice.file,
+          tagReader: readAudioFileSongTags,
+        ),
   );
 }
 

@@ -1,0 +1,39 @@
+# [2026-12-22 21:46] Filter 30s hallucinations, add centisecond timeline and AppBar undo/redo, unify online lookup, and simplify proofread menu
+
+- Scope: Addressed five lyric-editor usability and accuracy issues found during manual review: filtered 30s ultra-low-density instrumental hallucinations in both Whisper filtering and one-click cleanup (leaving instrumental gaps empty without stretching neighboring timestamps); upgraded the top editor seek bar to centisecond precision (`mm:ss.cc`) with stronger visual contrast; added persistent AppBar undo/redo buttons and converted deletion/edit SnackBars to floating, closable, non-sticky notices; unified online lyric lookup with duration-matched fallback retries, zero-paste alignment against the local timeline, plain-text (non-scrolling) import, and local-ASR fallback actions; and simplified the real editor's `校对` menu by hiding micro-check clutter while tucking `智能校对` inside `更多工具` to keep advanced evidence-routing workflows reachable.
+- Files:
+  - `lib/features/transcription/domain/services/whisper_hallucination_filter.dart`
+  - `lib/features/lyrics/domain/services/lyric_text_cleanup_service.dart`
+  - `lib/features/player/presentation/widgets/seekable_progress_bar.dart`
+  - `lib/core/widgets/undo_snack_bar.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_toolbar.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_content.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_proofread_menu_button.dart`
+  - `lib/features/lyrics/presentation/lyric_editor_dependencies.dart`
+  - `lib/features/lyrics/presentation/screens/lyric_editor_screen.dart`
+  - `lib/app/lyric_editor_assembly.dart`
+  - `lib/features/player/presentation/widgets/song_lyrics_preview_dialog.dart`
+  - `lib/features/player/presentation/widgets/song_lyrics_acquisition.dart`
+  - `lib/features/project/presentation/project_detail_dependencies.dart`
+  - `lib/features/project/presentation/screens/project_detail_screen.dart`
+  - `lib/app/screen_assembly.dart`
+  - `test/features/transcription/whisper_hallucination_filter_test.dart`
+  - `test/features/lyrics/domain/services/lyric_instrumental_hallucination_cleanup_test.dart`
+  - `test/features/player/presentation/widgets/song_lyrics_preview_dialog_duration_test.dart`
+  - `test/features/lyrics/presentation/widgets/lyric_editor_toolbar_test.dart`
+  - `test/features/lyrics/presentation/widgets/lyric_editor_menus_and_actions_test.dart`
+  - `test/features/lyrics/presentation/screens/chunk_project_editor_review_integration_test.dart`
+  - `test/features/lyrics/presentation/screens/lyric_editor_save_conflict_test.dart`
+  - `docs/log/entries/2026-12-22-2146-lyric-editor-hallucination-precision-undo-unified-online.md`
+  - `docs/work_log.md`
+  - `docs/work_log_archive.md`
+- Validation:
+  - `dart format --output=none --set-exit-if-changed` (32 changed/new Dart files) => passed, 0 remaining diffs.
+  - `flutter analyze --no-pub --no-fatal-infos lib test tool` => exit 0 (0 errors, 0 warnings; 202 pre-existing info lints).
+  - `flutter test --no-pub test` in `packages/just_audio_media_kit` => 5/5 passed.
+  - `flutter test --no-pub test/architecture_layer_imports_contract_test.dart test/architecture/feature_dependency_graph_test.dart test/architecture/screen_size_budget_test.dart test/architecture/proofread_naming_test.dart test/docs/docs_index_test.dart test/core/widgets/undo_snack_bar_test.dart test/features/lyrics/ test/features/project/presentation/ test/features/player/presentation/widgets/ test/features/transcription/whisper_hallucination_filter_test.dart test/high_quality_transcription_service_test.dart` => 2454/2454 passed.
+- Notes:
+  - Moving `智能校对` into `更多工具` when `simplifiedMenu: true` keeps the top-level `校对` menu uncluttered for everyday users while preserving the verified evidence-routing, forced-alignment, and chunk-audit workflows (and their integration tests).
+  - Deleting hallucinated instrumental rows leaves the instrumental gap empty without altering surrounding sung timestamps.
+  - Manual visual checks across the `AGENTS.md` responsive matrix (`390x844` to `2560x1440`), live audition playback, and real online duration-retry matching remain pending user verification.
+- Commit: Promote online-first lyrics, filter 30s hallucinations, and polish lyric editor UX

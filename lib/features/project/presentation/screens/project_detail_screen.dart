@@ -147,6 +147,26 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     if (mounted) await _refreshProject();
   }
 
+  Future<void> _fetchOnlineLyrics(ProjectManifest project) async {
+    final fetch = widget.dependencies.fetchOnlineLyrics;
+    if (fetch == null) return;
+    final saved = await fetch(
+      context,
+      project,
+      onFallbackToLocalAsr: _isDesktop && !_busy && project.audioAsset != null
+          ? () => unawaited(_startTranscription(project))
+          : null,
+    );
+    if (mounted && saved != null) await _refreshProject();
+  }
+
+  Future<void> _importLyricsFile(ProjectManifest project) async {
+    final importFile = widget.dependencies.importLyricsFile;
+    if (importFile == null) return;
+    final saved = await importFile(context, project);
+    if (mounted && saved != null) await _refreshProject();
+  }
+
   Future<void> _refreshProject() async {
     setState(_loadProject);
   }
@@ -681,6 +701,12 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             onExport: widget.dependencies.exportLyrics == null
                 ? null
                 : () => _exportLyrics(project),
+            onFetchOnlineLyrics: widget.dependencies.fetchOnlineLyrics == null
+                ? null
+                : () => _fetchOnlineLyrics(project),
+            onImportLyricsFile: widget.dependencies.importLyricsFile == null
+                ? null
+                : () => _importLyricsFile(project),
             onRerunQwen: widget.dependencies.independentRerun == null
                 ? null
                 : () => _openIndependentRerun(project),

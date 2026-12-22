@@ -714,7 +714,7 @@ void main() {
     expect(calls, contains('undo'));
   });
 
-  testWidgets('宽屏工具栏的校对下拉不再重复外层已有的入口', (tester) async {
+  testWidgets('宽屏工具栏的校对下拉简化菜单且不再重复外层已有的入口', (tester) async {
     await pumpAt(
       tester,
       buildToolbar(
@@ -723,6 +723,7 @@ void main() {
           onAgentWorkbench: _noop,
           onSmartProofread: _noop,
           onReferenceAlignment: _noop,
+          onBatchTextTool: (_) {},
         ),
       ),
       const Size(1280, 900),
@@ -736,8 +737,12 @@ void main() {
 
     expect(find.text(AutoProofreadStrings.actionTitle), findsOneWidget);
     expect(find.text('本地代理校对（MCP）'), findsNothing);
-    expect(find.text('智能校对'), findsOneWidget);
+    expect(find.text('智能校对'), findsNothing);
+    expect(find.text('单项检查'), findsNothing);
     expect(find.text('粘贴参考歌词校对'), findsOneWidget);
+    expect(find.text('批量查找替换'), findsOneWidget);
+    expect(find.text('整理断行'), findsOneWidget);
+    expect(find.text('更多工具'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

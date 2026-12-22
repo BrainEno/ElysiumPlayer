@@ -31,4 +31,4 @@
   - `clearLines()` preserves `alignmentBackup` in document metadata while stripping stale recognition/candidate diagnostics, and supports full `Ctrl+Z` / snackbar undo.
   - Visual verification on the live desktop/mobile app across the `AGENTS.md` responsive viewport matrix (`390×844` through `2560×1440`) remains a manual follow-up check.
   - Branch also contains uncommitted Round 2 ASR changes (`2026-12-22-1835`); keep commits separated or commit together intentionally.
-- Commit: `Polish lyric editor menus and add retranscribe and clear actions`
+- Commit: Polish lyric editor menus and add retranscribe and clear actions

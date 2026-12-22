@@ -30,6 +30,7 @@ import 'reference_alignment_dialog.dart';
 /// expert checks) sit in one collapsed submenu (D-053).
 enum LyricProofreadAction {
   autoProofread(LyricProofreadGroup.correction),
+  replaceOnlineLyrics(LyricProofreadGroup.correction),
   smartProofread(LyricProofreadGroup.correction),
   referenceAlignment(LyricProofreadGroup.correction),
   agentWorkbench(LyricProofreadGroup.correction),
@@ -103,6 +104,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
   const LyricProofreadMenuButton({
     super.key,
     this.onAutoProofread,
+    this.onReplaceOnlineLyrics,
     this.onSmartProofread,
     this.onReferenceAlignment,
     this.onAgentWorkbench,
@@ -126,6 +128,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
     this.onRestoreBackup,
     this.compact = false,
     this.excludePromotedToolbarActions = false,
+    this.simplifiedMenu = false,
   });
 
   /// The menu for the editor's [actions] group.
@@ -139,6 +142,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
     Key? key,
     bool compact = false,
     bool excludePromotedToolbarActions = false,
+    bool simplifiedMenu = false,
   }) {
     final open = actions.onBatchTextTool;
     VoidCallback? tool(LyricBatchTextTool value) =>
@@ -147,7 +151,9 @@ class LyricProofreadMenuButton extends StatelessWidget {
       key: key,
       compact: compact,
       excludePromotedToolbarActions: excludePromotedToolbarActions,
+      simplifiedMenu: simplifiedMenu,
       onAutoProofread: actions.onAutoProofread,
+      onReplaceOnlineLyrics: actions.onReplaceOnlineLyrics,
       onSmartProofread: actions.onSmartProofread,
       onReferenceAlignment: actions.onReferenceAlignment,
       onAgentWorkbench: actions.onAgentWorkbench,
@@ -174,6 +180,9 @@ class LyricProofreadMenuButton extends StatelessWidget {
 
   /// 一键校对: finds the lyric online and applies every safe correction.
   final VoidCallback? onAutoProofread;
+
+  /// 联网替换整首歌词: picks and applies a timed online lyric directly.
+  final VoidCallback? onReplaceOnlineLyrics;
 
   /// 智能校对: builds a proposal from the ASR evidence without writing it.
   final VoidCallback? onSmartProofread;
@@ -241,6 +250,12 @@ class LyricProofreadMenuButton extends StatelessWidget {
   /// Omits `一键校对` and `本地代理校对（MCP）` when the wide toolbar already
   /// renders them right beside this menu, avoiding duplicate entries.
   final bool excludePromotedToolbarActions;
+
+  /// Places `智能校对` inside `更多工具` and hides redundant / technical entries
+  /// (`单项检查` micro-tools, vocal-gap micro-actions, and duplicate undo) in
+  /// the real editor so users see a clean, understandable menu while legacy
+  /// callers keep the full API.
+  final bool simplifiedMenu;
 
   static const String label = '校对';
 
@@ -350,6 +365,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
   List<(LyricProofreadGroup, List<_ProofreadMenuItem>)> _groups() {
     final actions = <LyricProofreadAction, VoidCallback?>{
       LyricProofreadAction.autoProofread: onAutoProofread,
+      LyricProofreadAction.replaceOnlineLyrics: onReplaceOnlineLyrics,
       LyricProofreadAction.smartProofread: onSmartProofread,
       LyricProofreadAction.referenceAlignment: onReferenceAlignment,
       LyricProofreadAction.agentWorkbench: onAgentWorkbench,
@@ -379,11 +395,19 @@ class LyricProofreadMenuButton extends StatelessWidget {
       for (final action in LyricProofreadAction.values) {
         if (excludePromotedToolbarActions &&
             (action == LyricProofreadAction.autoProofread ||
+                action == LyricProofreadAction.replaceOnlineLyrics ||
                 action == LyricProofreadAction.agentWorkbench)) {
           continue;
         }
+        if (simplifiedMenu && _isHiddenInSimplifiedMenu(action)) {
+          continue;
+        }
         final callback = actions[action];
-        if (callback == null || action.group != group) continue;
+        final effectiveGroup =
+            simplifiedMenu && action == LyricProofreadAction.smartProofread
+            ? LyricProofreadGroup.more
+            : action.group;
+        if (callback == null || effectiveGroup != group) continue;
         final text = _textFor(action);
         items.add(
           _ProofreadMenuItem(
@@ -399,12 +423,22 @@ class LyricProofreadMenuButton extends StatelessWidget {
     return groups;
   }
 
+  static bool _isHiddenInSimplifiedMenu(LyricProofreadAction action) =>
+      action == LyricProofreadAction.vocalGapRecognition ||
+      action == LyricProofreadAction.restoreRemovedLines ||
+      action == LyricProofreadAction.undoAlignment ||
+      action.group == LyricProofreadGroup.checks;
+
   /// Title plus the one-line explanation that distinguishes the strategies.
   static (String, String?) _textFor(LyricProofreadAction action) {
     return switch (action) {
       LyricProofreadAction.autoProofread => (
         AutoProofreadStrings.actionTitle,
         AutoProofreadStrings.actionDetail,
+      ),
+      LyricProofreadAction.replaceOnlineLyrics => (
+        '联网替换整首歌词',
+        '搜索并预览在线带时间轴歌词直接替换，保留撤销点',
       ),
       LyricProofreadAction.smartProofread => (
         smartProofreadTitle,
@@ -487,6 +521,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
   static IconData _iconFor(LyricProofreadAction action) {
     return switch (action) {
       LyricProofreadAction.autoProofread => Icons.bolt_rounded,
+      LyricProofreadAction.replaceOnlineLyrics => Icons.travel_explore_rounded,
       LyricProofreadAction.smartProofread => Icons.auto_awesome_rounded,
       LyricProofreadAction.referenceAlignment => Icons.auto_fix_high_rounded,
       LyricProofreadAction.agentWorkbench => Icons.smart_toy_outlined,

@@ -24,4 +24,4 @@
   - Every single benchmarked song improved in Raw CER, Raw WER, MCP CER, MCP WER, MCP F1, and Raw/MCP timeline issues; all 5 songs ended with `0` MCP timeline issues and `100.0%` auditionable ratio.
   - Follow-up PR candidate: restructure the player/library/new-project workflow to be online-lyrics-first (`SongLyricsLookup` / `联网一键配词` as the primary CTA, local ASR on-demand fallback) and allow toggling `DirectML` off or pinning `cpu` in separation settings.
   - Manual desktop re-test required on the user's real *Roadhouse Blues* project (expected: rejects corrupted 2026-12-09 `dml` stem, re-separates via CPU or falls back to original mix, no white-noise playback).
-- Commit: `Audit reused vocal stems with mix fallback, deduplicate secondary fusion rows, and filter Whisper hallucinations`
+- Commit: Audit reused vocal stems with mix fallback, deduplicate secondary fusion rows, and filter Whisper hallucinations
