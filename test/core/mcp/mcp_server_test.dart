@@ -200,4 +200,45 @@ void main() {
     });
     expect(bad['status'], HttpStatus.notFound);
   });
+
+  test('支持多会话重连与 prompts/resources 空列表', () async {
+    final init1 = await _post(handle, '', <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'initialize',
+    });
+    final init2 = await _post(handle, '', <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 2,
+      'method': 'initialize',
+    });
+    final s1 = init1['sessionId'] as String;
+    final s2 = init2['sessionId'] as String;
+    expect(s1, isNot(s2));
+
+    final prompts = await _post(handle, s1, <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 3,
+      'method': 'prompts/list',
+    });
+    expect((prompts['body']['result'] as Map)['prompts'], isEmpty);
+
+    final resources = await _post(handle, s2, <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 4,
+      'method': 'resources/list',
+    });
+    expect((resources['body']['result'] as Map)['resources'], isEmpty);
+  });
+
+  test('首选端口被占用时可自动回退到随机端口', () async {
+    final second = await McpServer.start(
+      tools: const [],
+      port: handle.port,
+      fallbackToEphemeral: true,
+    );
+    addTearDown(second.close);
+    expect(second.port, greaterThan(0));
+    expect(second.port, isNot(handle.port));
+  });
 }

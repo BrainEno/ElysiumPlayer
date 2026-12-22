@@ -20,6 +20,7 @@ abstract final class SuggestionBatchStrings {
   static const String correctionTag = '改词';
   static const String insertionTag = '补词';
   static const String appendLabel = '补在末尾';
+  static const String conflictRiskTag = '时间轴可能冲突（建议改为手动替换）';
 
   static String subtitle(int count) =>
       '以下 $count 条差异默认全部应用。可逐条取消勾选否决；'
@@ -69,9 +70,10 @@ class _SuggestionBatchDialogState extends State<_SuggestionBatchDialog> {
   @override
   void initState() {
     super.initState();
-    // 默认全选: one tap on 接受并保存 confirms everything.
+    // 默认勾选改词和无时间轴冲突风险的补行；可能冲突的补行不预选。
     _checked = {
-      for (final suggestion in widget.suggestions.suggestions) suggestion.key,
+      for (final suggestion in widget.suggestions.suggestions)
+        if (!suggestion.hasTimelineConflictRisk) suggestion.key,
     };
   }
 
@@ -168,6 +170,8 @@ class _SuggestionRow extends StatelessWidget {
       isCorrection
           ? SuggestionBatchStrings.correctionTag
           : SuggestionBatchStrings.insertionTag,
+      if (suggestion.hasTimelineConflictRisk)
+        SuggestionBatchStrings.conflictRiskTag,
       if (suggestion.startTime != null) _mmss(suggestion.startTime!),
     ];
     return CheckboxListTile(

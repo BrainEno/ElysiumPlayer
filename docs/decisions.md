@@ -1974,3 +1974,17 @@
   非认证 true-peak 表；若未来预算收紧（如 −3 dBFS），改常量与夹具基线
   即可，链翻译与测量不变。
 - 来源：[2026-12-18 15:00 条目](log/entries/2026-12-18-1500-ktv-export-peak-safety.md)
+
+## D-100 试听稳态守卫、时间锚定原位替换、OpenCode MCP 全自动校对与三阶段基准流
+
+- 日期：2026-12-22
+- 背景：实测反馈一键校对后试听无声、单行编辑后试听易失效、一键校对向冲突时间轴插入新行导致混乱、编辑页缺少常驻保存按钮；同时用户希望由本地 OpenCode 经 MCP 全自动完成歌词校对与落盘，并在现有模型（Whisper `large-v3` + Qwen3-ASR 1.7B + ForcedAligner 0.6B）上继续提准、补充下一代模型选型并建立可复现的歌词识别基准工作流。
+- 决定：
+  1. **试听与播放稳态**：`just_audio_media_kit` 在 `seek()` 且已打开媒体处于 `completed` 状态时重置为 `ready` 并清除过期 `_setPosition`；`JustAudioPlayerService` 在 `play()`/`seek()` 后立即同步状态并在伴奏/人声分轨缺失或加载失败时回退原曲；`LineAuditionController` 增加 `900ms` seek-settle 守卫（仅在 `targetEnd != null && preSeekPosition >= targetEnd` 时启用），忽略旧位置回调；`LyricEditorAuditionFlow._prepare()` 透传 `resumeFrom`。
+  2. **时间锚定原位替换**：新增纯 Dart `ReferenceSlotReplacementResolver`，在保护手动编辑行的前提下，按时间锚点执行 `splitReplace`（1→2/3）、`mergeReplace`（2/3→1）与 1:1 `replace`，并对仍与草稿重叠 `> 50ms` 的插入项打上 `hasTimelineConflictRisk`（批量对话默认不勾选），阻止冲突插入破坏时间轴。
+  3. **OpenCode 2.x MCP 全自动校对**：`McpServer` 支持多会话（上限 16）、`notifications/*`→202、`prompts/list` & `resources/list` 空集及首选端口占用回退；`AgentMcpService` 固定首选端口 `38471` 并提供 `projectUpdatedStream` 与 OpenCode 2.x 配置生成器 `opencodeConfigJson()`（供工作台委托调用，守住中文界面契约）；`AgentAdjudicationTools` 扩展至 9 个工具（新增 `evaluate_reference_lyrics` 与 `auto_proofread_project`，支持 `split_replace`/`merge_replace`、自动执行 `LyricTimelineRepairPlanner` + `LyricTimelineValidator` 并推送编辑器热刷新）。
+  4. **现有模型提准与模型选型**：Whisper 歌词档位升级为 `whisper-lyrics-v3`（在本地 `whisper-cli.exe` 支持时启用 `--split-on-word`）；`HighQualityTranscriptionService` 允许无模型置信度的 Qwen 文本（`confidenceSource != model`）在 Whisper 重复循环或低置信度（`<= 45`）时以启发式置信度 `65` 实施救援；`QwenTimestampParser` 剥离分块边界连续 `!` 噪声而不改动词级时间戳；候选模型路线记录于 `docs/asr_model_selection.md`。
+  5. **可复现基准与 CLI**：新增纯 Dart CLI `tool/lyric_benchmark_workflow.dart`（配合 `console_output_stub.dart` / `console_output_flutter.dart` 条件导入使 `app_logger.dart` 不依赖 `dart:ui`），串联 Raw ASR、一键校对与本机回环 HTTP MCP `auto_proofread_project` 三阶段评估，说明见 `docs/lyric_benchmark_workflow.md`。
+- 影响：试听链路不再被 `completed` 状态与过期 tick 卡死；编辑页常驻保存按钮与 `AI 代理校对` 入口；MCP 可直接闭环校对并留撤销点。真实 5 曲 GPU 基准揭示下一步最高收益项为：收紧 Qwen `secondaryOnly` 重复候选注入（本轮 5 曲均 `fallbackAppliedCount=0`，但重复行引发了大部分原始重叠并拉高 *Riders*/*Roadhouse* CER 6–13 pp）、引入 Silero VAD / 字幕幻觉过滤与语言提示。
+- 状态：已实施并通过单测与 `D:\music` 5 曲端到端基准验证；新模型替换暂缓，待基准门禁评估。
+- 来源：[2026-12-22 16:58 条目](log/entries/2026-12-22-1658-proofread-audition-mcp-asr-benchmark.md)

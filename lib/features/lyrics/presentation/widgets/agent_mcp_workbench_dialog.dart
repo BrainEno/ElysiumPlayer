@@ -14,24 +14,34 @@ import '../../domain/proofreading/agent_mcp_service.dart';
 /// cannot do before connecting one.
 abstract final class AgentMcpToolCatalogue {
   static const List<(String, String)> tools = [
-    ('list_projects', '列出工程：找到要核对的那首歌'),
-    ('get_draft', '读取当前歌词草稿：逐行文本与行号'),
-    ('search_online_lyrics', '搜索网上候选歌词：找参考原文'),
-    ('evaluate_candidate', '评估候选原文：和当前歌词比对适配度'),
-    ('get_row_diff', '查看逐行差异：改动前先看清楚'),
-    ('propose_corrections', '提交修改建议：此时还什么都不改'),
-    ('apply_proposal', '应用建议：带版本核对，一次写入留一个撤销点'),
+    ('list_projects', '列出工程：找到要核对的那首歌与当前 revision'),
+    ('get_draft', '读取草稿：逐行文本、时间戳、健康诊断与双引擎候选'),
+    ('search_online_lyrics', '搜索网上候选歌词（LRCLIB / 网易云 / 酷狗）'),
+    ('evaluate_candidate', '评估已搜索候选：比对覆盖度与逐行匹配'),
+    ('evaluate_reference_lyrics', '导入网页/外部查到的参考歌词并计算原位替换方案'),
+    ('get_row_diff', '查看逐行字符级差异与双方时间轴'),
+    ('auto_proofread_project', '全自动一键校对并落盘（原位替换、修时间轴、留撤销点）'),
+    (
+      'propose_corrections',
+      '提交逐行决策（支持 replace/split_replace/merge_replace/keep/insert/delete）',
+    ),
+    ('apply_proposal', '带版本核对应用建议，并自动检验时间轴无冲突'),
   ];
 
-  /// A ready-to-paste brief that tells a fresh agent how to do a job.
+  /// Ready-to-paste OpenCode 2.x `opencode.json` MCP server snippet.
+  static String opencodeConfigJson(String endpoint, String token) =>
+      AgentMcpService.opencodeConfigJson(endpoint, token);
+
+  /// A ready-to-paste brief that tells OpenCode how to proofread a project end-to-end.
   static String brief(String endpoint, String token) {
-    return '请连接 MCP 服务 $endpoint，用令牌 $token 认证（仅本机）。'
-        '任务：替我核对校对歌词。步骤：1) list_projects 找到目标工程；'
-        '2) get_draft 读取当前歌词；3) 需要参考时 search_online_lyrics '
-        '与 evaluate_candidate 找可信原文；4) get_row_diff 看清差异；'
-        '5) propose_corrections 提交逐行建议（含理由，不动时间轴，'
-        '不改我手动编辑过的行）；6) 我确认后 apply_proposal 应用。'
-        '每次写入前核对 expectedRevision；有拿不准的行先留着问我。';
+    return '请连接 LyricForgeKTV MCP 服务 $endpoint，用令牌 Bearer $token 认证（仅本机 127.0.0.1）。'
+        '任务：全自动校对歌词并直接产出可用版本（每次写入自动留撤销备份，不改手动编辑行、不手写时间戳）。'
+        '步骤：1) list_projects 找到目标工程与 revision；'
+        '2) get_draft 查看歌词、双引擎备选与健康诊断；'
+        '3) search_online_lyrics 找在线歌词；如未命中或在线版本疑似错词（如 LRCLIB 与识别结果冲突），请自行联网搜索该曲官方歌词原文；'
+        '4) 先调用 evaluate_reference_lyrics 或 auto_proofread_project(apply: false) 预览 changes[]，确认无误后再用 apply: true（传 referenceText 或 candidateKey 与 expectedRevision）完成清理、原位替换、拆分合并替换与时间轴修复；'
+        '5) 对 remainingUncertainRows 中拿得准的行（及明显的间奏幻觉如 Thank you），使用 propose_corrections（优先 replace / split_replace / merge_replace / delete，禁止传时间戳）+ apply_proposal 应用；'
+        '6) 确认返回结果 timelineIssueCount == 0 并向我汇报改动摘要。';
   }
 }
 
@@ -112,223 +122,303 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
     final theme = Theme.of(context);
     final running = widget.service.isRunning;
     final endpoint = widget.service.endpoint;
+    final viewport = MediaQuery.sizeOf(context);
+    final dialogWidth = (viewport.width - 64).clamp(280.0, 640.0);
+    final maxDialogHeight = (viewport.height - 210).clamp(150.0, 620.0);
+    final toolNameWidth = dialogWidth < 460 ? 128.0 : 168.0;
+    final logEntries = widget.service.activityLog;
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       title: const Text('本地代理校对工作台'),
       content: SizedBox(
-        width: 640,
-        height: 580,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '本地 AI 代理通过 MCP 连接本应用，替你执行核对校对：读取工程与歌词、'
-              '比对参考歌词、提交修改建议，并在应用时留下撤销点与来源记录。'
-              '你在这里看它的状态和它做过的一切。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            // Status and connection.
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(AppSpacing.md),
-              decoration: BoxDecoration(
-                color: AppColors.bgBase,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
-                border: Border.all(color: AppColors.borderMuted),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+        width: dialogWidth,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxDialogHeight),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '本地 AI 代理通过 MCP 连接本应用，替你执行核对校对：读取工程与歌词、'
+                  '比对参考歌词、提交修改建议，并在应用时留下撤销点与来源记录。'
+                  '你在这里看它的状态和它做过的一切。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                // Status and connection.
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.bgBase,
+                    borderRadius: BorderRadius.circular(
+                      AppSpacing.radiusMedium,
+                    ),
+                    border: Border.all(color: AppColors.borderMuted),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(
-                        running
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 18,
-                        color: running
-                            ? AppColors.accent
-                            : AppColors.textTertiary,
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      Text(
-                        running ? 'MCP 服务运行中' : 'MCP 服务未启动',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const Spacer(),
-                      FilledButton.tonalIcon(
-                        onPressed: _busy ? null : _toggle,
-                        icon: _busy
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Icon(
-                                running
-                                    ? Icons.stop_rounded
-                                    : Icons.play_arrow_rounded,
-                              ),
-                        label: Text(running ? '停止' : '启动服务'),
-                      ),
-                    ],
-                  ),
-                  if (endpoint != null) ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    _ConnectionRow(
-                      label: '连接地址',
-                      value: endpoint.endpoint.toString(),
-                      onCopy: () {
-                        final live = widget.service.endpoint;
-                        if (live == null) return;
-                        _copy('连接地址', live.endpoint.toString());
-                      },
-                    ),
-                    _ConnectionRow(
-                      label: '一次性令牌',
-                      value: endpoint.token,
-                      onCopy: () {
-                        final live = widget.service.endpoint;
-                        if (live == null) return;
-                        _copy('令牌', live.token);
-                      },
-                    ),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(_error!, style: TextStyle(color: AppColors.errorText)),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            // How to hand the work to an agent, and exactly what it can do.
-            Theme(
-              data: theme.copyWith(
-                dividerColor: Colors.transparent,
-                listTileTheme: const ListTileThemeData(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              child: ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                title: Text(
-                  '怎么让本地代理开始干活',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                children: [
-                  Text(
-                    '1) 点「启动服务」；2) 把连接地址和令牌填进你的 MCP 客户端；'
-                    '3) 把下面的任务说明交给它。它会先提建议，你确认后才写入。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: endpoint == null
-                          ? null
-                          : () {
-                              // Re-read the live endpoint inside the callback:
-                              // the copy must reflect what the server shows now.
-                              final live = widget.service.endpoint;
-                              if (live == null) return;
-                              _copy(
-                                '任务说明',
-                                AgentMcpToolCatalogue.brief(
-                                  live.endpoint.toString(),
-                                  live.token,
-                                ),
-                              );
-                            },
-                      icon: const Icon(Icons.copy_all_outlined, size: 16),
-                      label: const Text('复制任务说明'),
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  for (final (name, detail) in AgentMcpToolCatalogue.tools)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
                         children: [
-                          SizedBox(
-                            width: 168,
-                            child: Text(
-                              name,
-                              style: AppTypography.applyMonospace(
-                                theme.textTheme.labelSmall!.copyWith(
-                                  color: AppColors.accent,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                running
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked_rounded,
+                                size: 18,
+                                color: running
+                                    ? AppColors.accent
+                                    : AppColors.textTertiary,
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              Text(
+                                running ? 'MCP 服务运行中' : 'MCP 服务未启动',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                          Expanded(
-                            child: Text(
-                              detail,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
+                          FilledButton.tonalIcon(
+                            onPressed: _busy ? null : _toggle,
+                            icon: _busy
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Icon(
+                                    running
+                                        ? Icons.stop_rounded
+                                        : Icons.play_arrow_rounded,
+                                  ),
+                            label: Text(running ? '停止' : '启动服务'),
                           ),
                         ],
                       ),
-                    ),
-                ],
-              ),
-            ),
-            const Divider(height: AppSpacing.md),
-            Row(
-              children: [
-                Text(
-                  '代理操作记录',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+                      if (endpoint != null) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        _ConnectionRow(
+                          label: '连接地址',
+                          value: endpoint.endpoint.toString(),
+                          onCopy: () {
+                            final live = widget.service.endpoint;
+                            if (live == null) return;
+                            _copy('连接地址', live.endpoint.toString());
+                          },
+                        ),
+                        _ConnectionRow(
+                          label: '一次性令牌',
+                          value: endpoint.token,
+                          onCopy: () {
+                            final live = widget.service.endpoint;
+                            if (live == null) return;
+                            _copy('令牌', live.token);
+                          },
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          _error!,
+                          style: TextStyle(color: AppColors.errorText),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Text(
-                  '最近 ${widget.service.activityLog.length} 条 · 最新在上',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: AppColors.textTertiary,
+                const SizedBox(height: AppSpacing.sm),
+                // How to hand the work to an agent, and exactly what it can do.
+                Theme(
+                  data: theme.copyWith(
+                    dividerColor: Colors.transparent,
+                    listTileTheme: const ListTileThemeData(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
                   ),
+                  child: ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(
+                      bottom: AppSpacing.sm,
+                    ),
+                    title: Text(
+                      '怎么让本地代理开始干活',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    children: [
+                      Text(
+                        '1) 点「启动服务」；2) 点击「复制 OpenCode 配置」粘贴到你的 opencode.json；'
+                        '3) 把「复制任务说明」交给 OpenCode，它会自动搜歌词、原位替换错词、修时间轴并直接生成可用版本。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const ValueKey(
+                              'agent_mcp_copy_opencode_config',
+                            ),
+                            onPressed: endpoint == null
+                                ? null
+                                : () {
+                                    final live = widget.service.endpoint;
+                                    if (live == null) return;
+                                    _copy(
+                                      'OpenCode 配置',
+                                      AgentMcpToolCatalogue.opencodeConfigJson(
+                                        live.endpoint.toString(),
+                                        live.token,
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.code_rounded, size: 16),
+                            label: const Text('复制 OpenCode 配置'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: endpoint == null
+                                ? null
+                                : () {
+                                    // Re-read the live endpoint inside the callback:
+                                    // the copy must reflect what the server shows now.
+                                    final live = widget.service.endpoint;
+                                    if (live == null) return;
+                                    _copy(
+                                      '任务说明',
+                                      AgentMcpToolCatalogue.brief(
+                                        live.endpoint.toString(),
+                                        live.token,
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.copy_all_outlined, size: 16),
+                            label: const Text('复制任务说明'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      for (final (name, detail) in AgentMcpToolCatalogue.tools)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: toolNameWidth,
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.applyMonospace(
+                                    theme.textTheme.labelSmall!.copyWith(
+                                      color: AppColors.accent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  detail,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const Divider(height: AppSpacing.md),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    Text(
+                      '代理操作记录',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '最近 ${logEntries.length} 条 · 最新在上',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Container(
+                  width: double.infinity,
+                  constraints: const BoxConstraints(
+                    minHeight: 88,
+                    maxHeight: 200,
+                  ),
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: AppColors.bgBase,
+                    borderRadius: BorderRadius.circular(
+                      AppSpacing.radiusMedium,
+                    ),
+                    border: Border.all(color: AppColors.borderMuted),
+                  ),
+                  child: logEntries.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: AppSpacing.md,
+                            ),
+                            child: Text(
+                              '还没有记录。代理连接并开始处理核对后，'
+                              '它的每一步都会出现在这里。',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppColors.textTertiary,
+                              ),
+                            ),
+                          ),
+                        )
+                      : logEntries.length <= 6
+                      ? ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: logEntries.length,
+                          itemBuilder: (context, index) =>
+                              _ActivityRow(record: logEntries[index]),
+                        )
+                      : SizedBox(
+                          height: 180,
+                          child: ListView.builder(
+                            itemCount: logEntries.length,
+                            itemBuilder: (context, index) =>
+                                _ActivityRow(record: logEntries[index]),
+                          ),
+                        ),
                 ),
               ],
             ),
-            const SizedBox(height: AppSpacing.xs),
-            Expanded(
-              child: widget.service.activityLog.isEmpty
-                  ? Center(
-                      child: Text(
-                        '还没有记录。代理连接并开始处理核对后，'
-                        '它的每一步都会出现在这里。',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: AppColors.textTertiary,
-                        ),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: widget.service.activityLog.length,
-                      itemBuilder: (context, index) {
-                        final record = widget.service.activityLog[index];
-                        return _ActivityRow(record: record);
-                      },
-                    ),
-            ),
-          ],
+          ),
         ),
       ),
       actions: [

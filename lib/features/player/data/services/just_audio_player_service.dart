@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:just_audio/just_audio.dart';
 
@@ -174,15 +175,27 @@ class JustAudioPlayerService
       });
       return;
     }
-    if (uri != null && uri.scheme == 'file') {
-      await _runLoad(() async {
-        await _player.setFilePath(uri.toFilePath());
-      });
+    final localPath = uri != null && uri.scheme == 'file'
+        ? uri.toFilePath()
+        : path;
+    if (source != AudioSourceType.original &&
+        _currentAsset!.hasSource(AudioSourceType.original) &&
+        !File(localPath).existsSync()) {
+      await _loadProjectSource(AudioSourceType.original);
       return;
     }
-    await _runLoad(() async {
-      await _player.setFilePath(path);
-    });
+    try {
+      await _runLoad(() async {
+        await _player.setFilePath(localPath);
+      });
+    } catch (_) {
+      if (source != AudioSourceType.original &&
+          _currentAsset!.hasSource(AudioSourceType.original)) {
+        await _loadProjectSource(AudioSourceType.original);
+        return;
+      }
+      rethrow;
+    }
   }
 
   /// Whether the app should call the song playing (D-059).
@@ -225,6 +238,7 @@ class JustAudioPlayerService
         await _player.seek(Duration.zero);
       }
       await untilStarted(_player.play(), _player.playerStateStream);
+      _updateState();
     } catch (error) {
       _lastError = _friendlyPlaybackError(error);
       _updateState();
@@ -239,7 +253,10 @@ class JustAudioPlayerService
   Future<void> stop() => _player.stop();
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    await _player.seek(position);
+    _updateState();
+  }
 
   @override
   Future<void> switchSource(AudioSourceType source) async {

@@ -585,7 +585,8 @@ class QwenTimestampParser {
     void flush() {
       if (buffer.isEmpty) return;
 
-      final text = _joinTokens([for (final token in buffer) token.text]);
+      final rawText = _joinTokens([for (final token in buffer) token.text]);
+      final text = _stripBoundaryPunctuationArtifacts(rawText);
       if (text.isEmpty) {
         buffer.clear();
         return;
@@ -682,6 +683,16 @@ class QwenTimestampParser {
 
   bool _endsPhrase(String text) {
     return RegExp(r'[。！？!?；;]$').hasMatch(text.trim());
+  }
+
+  /// Trims stray chunk-boundary exclamation artifacts emitted by qwen3-asr-rs
+  /// (e.g. `!He asked her...!!!`) without altering legitimate single trailing
+  /// exclamation marks or word-level timestamps.
+  static String _stripBoundaryPunctuationArtifacts(String text) {
+    var result = text.trim();
+    result = result.replaceFirst(RegExp(r'^[!！]+\s*'), '');
+    result = result.replaceFirst(RegExp(r'[!！]{2,}$'), '');
+    return result.trim();
   }
 
   static double? _readSeconds(dynamic value) {

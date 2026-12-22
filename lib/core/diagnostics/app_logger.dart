@@ -1,7 +1,7 @@
 import 'dart:collection';
 
-import 'package:flutter/foundation.dart';
-
+import 'console_output_stub.dart'
+    if (dart.library.ui) 'console_output_flutter.dart';
 import 'log_record.dart';
 import 'log_redactor.dart';
 
@@ -42,8 +42,7 @@ class ConsoleLogSink implements LogSink {
 
   @override
   void write(LogRecord record) {
-    if (!kDebugMode) return;
-    debugPrint(record.format(includeStackTrace: true));
+    writeConsoleLog(record.format(includeStackTrace: true));
   }
 
   @override

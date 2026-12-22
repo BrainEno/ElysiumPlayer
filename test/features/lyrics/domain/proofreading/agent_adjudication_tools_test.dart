@@ -1,272 +1,280 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/lyrics/data/services/local_lyric_file_import_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_candidate.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_matcher.dart';
-import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/agent_mcp_service.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/agent_adjudication_tools.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/proofread_proposal.dart';
-import 'package:lyric_forge_ktv/features/lyrics/domain/services/lyric_manual_edit_marker_service.dart';
-import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_alignment_restore_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_lyric_text_parser.dart';
 import 'package:lyric_forge_ktv/features/project/data/repositories/memory_project_repository.dart';
-
-import '../online/online_lyric_test_support.dart';
+import 'package:lyric_forge_ktv/features/project/domain/models/audio_asset.dart';
+import 'package:lyric_forge_ktv/features/project/domain/models/lyric_document.dart';
+import 'package:lyric_forge_ktv/features/project/domain/models/project_manifest.dart';
 
 void main() {
-  late MemoryProjectRepository repository;
-  late AgentMcpService service;
-  late AgentMcpEndpoint endpoint;
-  late String projectId;
-  late String manualLineId;
-  var session = '';
-
-  Future<Map<String, dynamic>> call(
-    String method, [
-    Map<String, dynamic>? params,
-  ]) async {
-    final client = HttpClient();
-    try {
-      final request = await client.postUrl(endpoint.endpoint);
-      request.headers.set('Authorization', 'Bearer ${endpoint.token}');
-      request.headers.set('Mcp-Session-Id', session);
-      request.headers.contentType = ContentType.json;
-      request.write(
-        jsonEncode(<String, dynamic>{
-          'jsonrpc': '2.0',
-          'id': 1,
-          'method': method,
-          if (params != null) 'params': params,
-        }),
-      );
-      final response = await request.close();
-      final text = await response.transform(utf8.decoder).join();
-      return jsonDecode(text) as Map<String, dynamic>;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  /// Returns the tool's decoded payload; throws when the tool reported an
-  /// error so failures read as test failures.
-  Future<Map<String, dynamic>> tool(
-    String name, [
-    Map<String, dynamic>? arguments,
-  ]) async {
-    final reply = await call('tools/call', <String, dynamic>{
-      'name': name,
-      if (arguments != null) 'arguments': arguments,
-    });
-    final result = reply['result'] as Map<String, dynamic>;
-    final content = (result['content'] as List).first as Map;
-    final payload = jsonDecode(content['text'] as String);
-    if (result['isError'] == true) {
-      fail('tool $name failed: $payload');
-    }
-    return payload as Map<String, dynamic>;
-  }
+  late MemoryProjectRepository repo;
+  late List<String> updatedProjects;
+  late AgentAdjudicationTools tools;
+  final now = DateTime.utc(2026, 12, 22, 10, 0);
 
   setUp(() async {
-    repository = MemoryProjectRepository();
-    final created = await repository.createProject(name: '夜航', artist: '林小雨');
-    projectId = created.id;
-    final withIds = const LyricManualEditMarkerService().assignMissingLineIds(
-      greyNightFlightDraft(),
+    repo = MemoryProjectRepository();
+    updatedProjects = <String>[];
+    final matcher = OnlineLyricMatcher(
+      parser: ReferenceLyricTextParser(LocalLyricFileImportService()),
     );
-    manualLineId = withIds.lines.first.id!;
-    final marked = withIds.copyWith(
-      metadata: Map<String, dynamic>.from(withIds.metadata)
-        ..[LyricManualEditMarkerService.manuallyEditedLineIdsKey] = [
-          manualLineId,
-        ],
+    tools = AgentAdjudicationTools(
+      repository: repo,
+      search: OnlineLyricSearchService(sources: const []),
+      matcher: matcher,
+      proofreadApplier: const ProofreadProposalApplier(),
+      onProjectUpdated: updatedProjects.add,
+      clock: () => now,
     );
-    await repository.updateProject(created.copyWith(lyricDocument: marked));
-    service = AgentMcpService(
-      repository: repository,
-      search: OnlineLyricSearchService(
-        sources: [
-          FakeLyricSource(
-            OnlineLyricSourceKind.netease,
-            results: [candidate()],
-          ),
-        ],
+
+    await repo.restoreProject(
+      ProjectManifest(
+        id: 'p1',
+        name: 'Test Song',
+        artist: 'Test Artist',
+        createdAt: now,
+        updatedAt: now,
+        audioAsset: const AudioAsset(
+          originalPath: '/tmp/test.mp3',
+          format: 'mp3',
+          duration: Duration(seconds: 30),
+        ),
+        lyricDocument: const LyricDocument(
+          language: 'en',
+          lines: [
+            LyricLine(
+              id: 'l1',
+              text: 'My wild love went riding she rode all the day',
+              startTime: Duration(seconds: 0),
+              endTime: Duration(seconds: 8),
+              confidence: 65,
+            ),
+            LyricLine(
+              id: 'l2',
+              text: 'She rode to the devil and asked him to pay',
+              startTime: Duration(seconds: 9),
+              endTime: Duration(seconds: 16),
+              confidence: 80,
+            ),
+          ],
+        ),
       ),
-      matcher: OnlineLyricMatcher(
-        parser: ReferenceLyricTextParser(LocalLyricFileImportService()),
-      ),
-      clock: () => DateTime.utc(2026, 12, 13),
     );
-    endpoint = await service.start();
-    final client = HttpClient();
-    try {
-      final request = await client.postUrl(endpoint.endpoint);
-      request.headers.set('Authorization', 'Bearer ${endpoint.token}');
-      request.write(
-        jsonEncode(<String, dynamic>{
-          'jsonrpc': '2.0',
-          'id': 1,
-          'method': 'initialize',
-        }),
+  });
+
+  Future<Map<String, dynamic>> callTool(
+    String name,
+    Map<String, dynamic> args,
+  ) async {
+    final tool = tools.tools().firstWhere((t) => t.name == name);
+    return tool.handler(args);
+  }
+
+  test('get_draft includes health and metadata fields', () async {
+    final draft = await callTool('get_draft', {'projectId': 'p1'});
+    expect(draft['name'], 'Test Song');
+    expect(draft['artist'], 'Test Artist');
+    expect(draft['audioDurationMs'], 30000);
+    expect(draft['health'], isA<Map>());
+    expect(draft['rows'], hasLength(2));
+  });
+
+  test('evaluate_reference_lyrics detects splitReplace slot action', () async {
+    final eval = await callTool('evaluate_reference_lyrics', {
+      'projectId': 'p1',
+      'referenceText':
+          '[00:00.00]My wild love went riding\n'
+          '[00:04.00]she rode all the day\n'
+          '[00:09.00]She rode to the devil and asked him to pay',
+      'source': 'web-search',
+    });
+    expect(eval['candidateKey'], 'c0');
+    final actions = eval['slotActions'] as List;
+    expect(actions, hasLength(1));
+    expect((actions.first as Map)['kind'], 'splitReplace');
+    expect((actions.first as Map)['safeForAutoApply'], isTrue);
+  });
+
+  test(
+    'auto_proofread_project applies splitReplace, repairs timeline, and notifies',
+    () async {
+      final before = await repo.getProjectById('p1');
+      final res = await callTool('auto_proofread_project', {
+        'projectId': 'p1',
+        'actor': 'mcp:opencode',
+        'expectedRevision': before!.revision,
+        'allowLowCoverageReplace': true,
+        'referenceText':
+            '[00:00.00]My wild love went riding\n'
+            '[00:04.00]she rode all the day\n'
+            '[00:09.00]She rode to the devil and asked him to pay',
+      });
+      expect(res['changed'], isTrue);
+      expect(res['applied'], isTrue);
+      expect(res['timelineIssueCount'], 0);
+      expect(updatedProjects, ['p1']);
+
+      final after = await repo.getProjectById('p1');
+      expect(after!.lyricDocument!.lines, hasLength(3));
+      expect(after.lyricDocument!.lines[0].text, 'My wild love went riding');
+      expect(after.lyricDocument!.lines[1].text, 'she rode all the day');
+      expect(
+        after.lyricDocument!.lines[0].endTime,
+        after.lyricDocument!.lines[1].startTime,
       );
-      final response = await request.close();
-      await response.transform(utf8.decoder).join();
-      session = response.headers.value('mcp-session-id')!;
-    } finally {
-      client.close(force: true);
-    }
-  });
+    },
+  );
 
-  tearDown(() async {
-    await service.stop();
-  });
+  test(
+    'propose_corrections and apply_proposal support split_replace and merge_replace',
+    () async {
+      final before = await repo.getProjectById('p1');
+      final proposal = await callTool('propose_corrections', {
+        'projectId': 'p1',
+        'actor': 'mcp:opencode',
+        'decisions': [
+          {
+            'kind': 'split_replace',
+            'lineId': 'l1',
+            'texts': ['My wild love went riding', 'she rode all the day'],
+            'reason': 'ASR merged two lines',
+          },
+        ],
+      });
+      final applied = await callTool('apply_proposal', {
+        'projectId': 'p1',
+        'proposalId': proposal['proposalId'],
+        'expectedRevision': before!.revision,
+      });
+      expect(applied['changed'], isTrue);
+      expect(applied['appliedCount'], 1);
+      expect(applied['timelineIssueCount'], 0);
 
-  test('list_projects 与 get_draft 暴露草稿与手动行', () async {
-    final projects = await tool('list_projects');
-    final list = projects['projects'] as List;
-    expect(list, hasLength(1));
-    expect((list.first as Map)['projectId'], projectId);
-    expect((list.first as Map)['hasDraft'], isTrue);
+      final afterSplit = await repo.getProjectById('p1');
+      final lines = afterSplit!.lyricDocument!.lines;
+      expect(lines, hasLength(3));
 
-    final draft = await tool('get_draft', <String, dynamic>{
-      'projectId': projectId,
-    });
-    final rows = draft['rows'] as List;
-    expect(rows, hasLength(9));
-    expect((rows.first as Map)['isManual'], isTrue);
-    expect((rows.first as Map)['lineId'], manualLineId);
-    expect((rows[1] as Map)['isManual'], isFalse);
-  });
+      final mergeProposal = await callTool('propose_corrections', {
+        'projectId': 'p1',
+        'actor': 'mcp:opencode',
+        'decisions': [
+          {
+            'kind': 'merge_replace',
+            'lineIds': [lines[0].id, lines[1].id],
+            'text': 'My wild love went riding, she rode all the day',
+            'reason': 'merge back',
+          },
+        ],
+      });
+      final merged = await callTool('apply_proposal', {
+        'projectId': 'p1',
+        'proposalId': mergeProposal['proposalId'],
+        'expectedRevision': afterSplit.revision,
+      });
+      expect(merged['changed'], isTrue);
+      expect(merged['appliedCount'], 1);
+      expect(
+        (await repo.getProjectById('p1'))!.lyricDocument!.lines,
+        hasLength(2),
+      );
+    },
+  );
 
-  test('搜索、评估、行差构成证据面', () async {
-    final search = await tool('search_online_lyrics', <String, dynamic>{
-      'projectId': projectId,
-    });
-    final candidates = search['candidates'] as List;
-    expect(candidates, hasLength(1));
-    expect((candidates.first as Map)['candidateKey'], 'c0');
-    expect((candidates.first as Map)['timed'], isTrue);
+  test(
+    'get_draft emits deterministic lineIds when project lines lack ids',
+    () async {
+      final now = DateTime.utc(2026, 12, 22);
+      await repo.restoreProject(
+        ProjectManifest(
+          id: 'no-ids',
+          name: 'Test',
+          createdAt: now,
+          updatedAt: now,
+          lyricDocument: const LyricDocument(
+            language: 'en',
+            lines: [
+              LyricLine(
+                text: 'First line',
+                startTime: Duration.zero,
+                endTime: Duration(seconds: 3),
+              ),
+              LyricLine(
+                text: 'Second line',
+                startTime: Duration(seconds: 3),
+                endTime: Duration(seconds: 6),
+              ),
+            ],
+          ),
+        ),
+      );
 
-    final evaluation = await tool('evaluate_candidate', <String, dynamic>{
-      'projectId': projectId,
-      'candidateKey': 'c0',
-    });
-    expect(evaluation['accepted'], isTrue);
-    final rows = evaluation['rows'] as List;
-    expect(rows, isNotEmpty);
-    expect((rows.first as Map)['referenceIndex'], 0);
+      final first = await callTool('get_draft', {'projectId': 'no-ids'});
+      final second = await callTool('get_draft', {'projectId': 'no-ids'});
+      final firstIds = (first['rows'] as List).map((r) => r['lineId']).toList();
+      final secondIds = (second['rows'] as List)
+          .map((r) => r['lineId'])
+          .toList();
+      expect(firstIds, ['mcp-no-ids-0', 'mcp-no-ids-1']);
+      expect(secondIds, firstIds);
 
-    final diff = await tool('get_row_diff', <String, dynamic>{
-      'projectId': projectId,
-      'candidateKey': 'c0',
-      'referenceIndex': 0,
-    });
-    expect((diff['similarity'] as double), greaterThan(0.8));
-    expect(diff['segments'], isA<List>());
-    expect((diff['segments'] as List), isNotEmpty);
-    expect((diff['draft'] as Map)['lineId'], manualLineId);
-  });
+      final list = await callTool('list_projects', {});
+      final updatedAt = (list['projects'] as List).first['updatedAt'] as String;
+      expect(updatedAt, endsWith('Z'));
+    },
+  );
 
-  test('propose 校验手动行，apply 走修订号守护写入', () async {
-    final draft = await tool('get_draft', <String, dynamic>{
-      'projectId': projectId,
-    });
-    final rows = draft['rows'] as List;
-    final revision = draft['revision'] as int;
-    final secondRow = rows[1] as Map;
-    final anchorRow = rows[4] as Map;
-    final lastRow = rows[8] as Map;
+  test(
+    'auto_proofread_project dry-run exposes changes preview and preserves custom referenceSource',
+    () async {
+      final evalRes = await callTool('evaluate_reference_lyrics', {
+        'projectId': 'p1',
+        'referenceText':
+            'My wild love went riding\nshe rode all the day\nShe rode to the devil',
+        'source': 'official-liner-notes-web',
+      });
+      final preview = await callTool('auto_proofread_project', {
+        'projectId': 'p1',
+        'actor': 'mcp:reviewer',
+        'expectedRevision': 0,
+        'candidateKey': evalRes['candidateKey'],
+        'apply': false,
+        'allowLowCoverageReplace': true,
+      });
 
-    final proposal = await tool('propose_corrections', <String, dynamic>{
-      'projectId': projectId,
-      'actor': 'mcp:test-agent',
-      'evidence': 'c0',
+      expect(preview['applied'], isFalse);
+      expect(preview['changed'], isTrue);
+      expect(preview['referenceSource'], 'official-liner-notes-web');
+      final changes = preview['changes'] as List;
+      expect(changes, isNotEmpty);
+      expect(
+        changes.any((c) => c['afterText'] == 'she rode all the day'),
+        isTrue,
+      );
+    },
+  );
+
+  test('propose_corrections rejects forbidden timing fields', () async {
+    final res = await callTool('propose_corrections', {
+      'projectId': 'p1',
+      'actor': 'mcp:reviewer',
       'decisions': [
-        <String, dynamic>{
+        {
           'kind': 'replace',
-          'lineId': manualLineId,
-          'text': '不该写进去',
-          'reason': '手动行测试',
-        },
-        <String, dynamic>{
-          'kind': 'replace',
-          'lineId': secondRow['lineId'],
-          'text': '我还在等你的回答',
-          'reason': '对齐候选第 2 行',
-        },
-        <String, dynamic>{
-          'kind': 'insert',
-          'anchorLineId': anchorRow['lineId'],
-          'text': '我们说好不再分离',
-          'reason': '候选第 5 行缺失',
-        },
-        <String, dynamic>{
-          'kind': 'delete',
-          'lineId': lastRow['lineId'],
-          'reason': '器乐尾注',
+          'lineId': 'l1',
+          'text': 'Updated line',
+          'startTimeMs': 1000,
+          'reason': 'should reject timing',
         },
       ],
     });
-    final validation = proposal['validation'] as List;
-    expect((validation.first as Map)['error'], 'manual-edit');
-    expect((validation[1] as Map).containsKey('error'), isFalse);
-    final proposalId = proposal['proposalId'] as String;
-
-    final bad = await call('tools/call', <String, dynamic>{
-      'name': 'apply_proposal',
-      'arguments': <String, dynamic>{
-        'projectId': projectId,
-        'proposalId': proposalId,
-        'expectedRevision': revision + 99,
-      },
-    });
-    final badResult = bad['result'] as Map<String, dynamic>;
-    expect(badResult['isError'], isTrue);
-    final badText =
-        ((badResult['content'] as List).first as Map)['text'] as String;
-    expect(badText, contains('revision-conflict'));
-
-    final applied = await tool('apply_proposal', <String, dynamic>{
-      'projectId': projectId,
-      'proposalId': proposalId,
-      'expectedRevision': revision,
-    });
-    expect(applied['changed'], isTrue);
-    expect(applied['newRevision'], revision + 1);
-    expect(applied['appliedCount'], 3);
-    expect(applied['backupKey'], kReferenceAlignmentBackupKey);
-    expect(applied['provenanceKey'], kProofreadProposalProvenanceKey);
-
-    final saved = await repository.getProjectById(projectId);
-    final document = saved!.lyricDocument!;
-    expect(document.lines, hasLength(9));
-    expect(document.lines.first.text, '窗外的雨停了又夏');
-    expect(document.lines.any((line) => line.text == '我们说好不再分离'), isTrue);
-    expect(document.lines.any((line) => line.text == '谢谢观看'), isFalse);
+    expect(res['rejected'], hasLength(1));
     expect(
-      document.metadata[kProofreadProposalProvenanceKey],
-      isA<Map<String, dynamic>>(),
+      (res['rejected'] as List).first['error'],
+      contains('must not carry timing fields'),
     );
-    final probe = const ReferenceAlignmentRestoreService().probeBackup(
-      document,
-    );
-    expect(probe, isA<ReferenceAlignmentBackupAvailable>());
-    final restored = const ReferenceAlignmentRestoreService().restore(document);
-    expect(restored, isA<ReferenceAlignmentRestoreSuccess>());
-  });
-
-  test('提案号不存在就报错', () async {
-    final reply = await call('tools/call', <String, dynamic>{
-      'name': 'apply_proposal',
-      'arguments': <String, dynamic>{
-        'projectId': projectId,
-        'proposalId': 'ghost',
-        'expectedRevision': 0,
-      },
-    });
-    final result = reply['result'] as Map<String, dynamic>;
-    expect(result['isError'], isTrue);
-    final text = ((result['content'] as List).first as Map)['text'] as String;
-    expect(text, contains('unknown proposal'));
   });
 }

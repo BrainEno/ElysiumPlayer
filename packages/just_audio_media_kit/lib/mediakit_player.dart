@@ -329,12 +329,17 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       var nativePosition = position;
       if (start != null) nativePosition += start;
       if (_player.state.duration.inSeconds > 0) {
+        _setPosition = null;
         await _player.seek(nativePosition);
       } else {
         _setPosition = nativePosition;
       }
     } else {
       _position = Duration.zero;
+    }
+
+    if (_mediaOpened && _processingState == ProcessingStateMessage.completed) {
+      _processingState = ProcessingStateMessage.ready;
     }
 
     // reset position on seek

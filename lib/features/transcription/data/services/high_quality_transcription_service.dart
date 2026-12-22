@@ -1050,32 +1050,43 @@ class HighQualityTranscriptionService implements TranscriptionService {
     final whisperSuspicious = _hasSuspiciousRepetition(whisperLine.text);
     final qwenSuspicious = _hasSuspiciousRepetition(qwenText);
     final timingCompatible = durationRatio >= 0.55 && durationRatio <= 1.80;
-    final modelConfidenceComparable =
-        whisperLine.confidenceSource == LyricConfidenceSource.model &&
+    final hasUsableQwenText = qwenText.trim().isNotEmpty;
+    final qwenHasModelConfidence =
         qwenConfidenceSource == LyricConfidenceSource.model;
 
-    if (modelConfidenceComparable &&
-        timingCompatible &&
+    // qwen3-asr-rs normally returns unscored lines (no calibrated token
+    // probabilities). Do not block Qwen from rescuing a clearly looping or
+    // low-confidence Whisper segment just because Qwen lacks a model score;
+    // when Qwen is unscored, keep the rescued row heuristic (65) so it stays
+    // visible for review rather than claiming certainty.
+    if (timingCompatible &&
         whisperSuspicious &&
         !qwenSuspicious &&
-        qwenConfidence >= 55 &&
-        similarity < 0.82) {
+        hasUsableQwenText &&
+        similarity < 0.82 &&
+        (!qwenHasModelConfidence || qwenConfidence >= 55)) {
       return _AlternativeDecision(
         useAlternative: true,
-        outputConfidence: qwenConfidence.clamp(55, 85).toInt(),
+        outputConfidence: qwenHasModelConfidence
+            ? qwenConfidence.clamp(55, 85).toInt()
+            : 65,
         reason: 'whisper_repetition',
       );
     }
 
-    if (modelConfidenceComparable &&
+    if (whisperLine.confidenceSource == LyricConfidenceSource.model &&
         timingCompatible &&
         whisperLine.confidence <= 45 &&
         !qwenSuspicious &&
-        qwenConfidence >= whisperLine.confidence + 12 &&
-        similarity < 0.75) {
+        hasUsableQwenText &&
+        similarity < 0.75 &&
+        (!qwenHasModelConfidence ||
+            qwenConfidence >= whisperLine.confidence + 12)) {
       return _AlternativeDecision(
         useAlternative: true,
-        outputConfidence: qwenConfidence.clamp(50, 85).toInt(),
+        outputConfidence: qwenHasModelConfidence
+            ? qwenConfidence.clamp(50, 85).toInt()
+            : 65,
         reason: 'qwen_materially_stronger',
       );
     }

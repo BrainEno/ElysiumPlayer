@@ -1,0 +1,26 @@
+# [2026-12-22 17:47] Fix MCP workbench overflow, catch truncated merged lyric errors, and refine MCP from independent review
+
+- Scope: Fix the 13px bottom overflow in the `本地代理校对工作台` dialog when the 9-tool guide is expanded (and compact/short viewport layout issues); upgrade `ReferenceSlotReplacementResolver` with semi-global substring `splitReplace` (with per-member evidence guard) and unequal-gap unambiguous 1:1 replacement so truncated merged lines such as *Riders On The Storm* Line 2 are automatically caught and replaced without conflicting insertions; run a live loopback MCP test driven end-to-end by an independent Anti-Gravity `self` subagent (standing in for OpenCode); and immediately implement the subagent's highest-impact DX, safety, and accuracy findings.
+- Files:
+  - `lib/features/lyrics/presentation/widgets/agent_mcp_workbench_dialog.dart`
+  - `lib/features/lyrics/domain/services/reference_slot_replacement_resolver.dart`
+  - `lib/features/lyrics/domain/proofreading/agent_adjudication_tools.dart`
+  - `lib/features/lyrics/domain/proofreading/proofread_proposal.dart`
+  - `lib/core/mcp/mcp_server.dart`
+  - `test/features/lyrics/presentation/widgets/agent_mcp_workbench_dialog_test.dart`
+  - `test/features/lyrics/domain/services/reference_slot_replacement_resolver_test.dart`
+  - `test/features/lyrics/domain/proofreading/agent_adjudication_tools_test.dart`
+  - `docs/log/entries/2026-12-22-1747-mcp-workbench-overflow-slot-split-and-subagent-review.md`, `docs/work_log.md`, `docs/work_log_index.md`, `docs/work_log_archive.md`
+- Validation:
+  - `dart format` (8 touched Dart files) => 3 formatted, exit 0
+  - `dart analyze` (8 touched Dart files) => 0 errors, 0 warnings (4 existing/minor `use_null_aware_elements` infos in `agent_adjudication_tools.dart`)
+  - `dart analyze test/features/lyrics/domain/proofreading/agent_adjudication_tools_test.dart` => No issues found
+  - `flutter test test/features/lyrics/presentation/widgets/agent_mcp_workbench_dialog_test.dart` => 4/4 passed (`1280x800`, `844x390`, `390x844`, and 11 activity log entries)
+  - `flutter test test/core/mcp/ test/architecture_layer_imports_contract_test.dart test/architecture/ test/features/lyrics/presentation/widgets/agent_mcp_workbench_dialog_test.dart test/features/lyrics/presentation/lyric_review_language_contract_test.dart test/features/lyrics/domain/services/reference_slot_replacement_resolver_test.dart test/features/lyrics/domain/proofreading/` => 450/450 passed (prior to fixing 2 stray `seedProject()` lines in `agent_adjudication_tools_test.dart`), then `agent_adjudication_tools_test.dart` => 7/7 passed
+  - `dart run tool/lyric_benchmark_workflow.dart eval-song` (`--reuse-asr` on *Riders On The Storm*) => Raw CER 24.4% / WER 30.4% / F1 86.4% -> Proofread & MCP CER 20.5% / WER 21.7% / F1 92.7%, `correctedLines: 10`, `insertedLines: 0`, `timelineIssues: 2 -> 0`, `auditionableRatio: 100.0%`
+  - Live loopback MCP review (`mcp_live_test_server.dart` outside repo on `http://127.0.0.1:11671/mcp`, stopped after review) via independent `self` subagent (`5342f22a-812f-4034-82d4-6cb197d8588e`) => end-to-end proofread *Riders On The Storm* (`rev=0->2`, Line 2 split into `"Like a dog without a bone"` / `"An actor out on loan"`, Verse 2 climax kept official `"Sweet family will die"`, 2 Whisper hallucinations deleted, `timelineIssueCount: 0`) and *My Wild Love* (`rev=0->2`, Verse-1->Verse-2 gap-fill removed, duplicate overlap `[22]` deleted, `"Ride, c'mon"` merged, `timelineIssueCount: 0`); maturity rating `6.8/10`
+- Notes:
+  - *Riders On The Storm* Line 9 (`"Sweet memory will die"` in user's screenshot) came from all 5 LRCLIB candidates carrying that community cover lyric instead of The Doors' official 1971 lyric `"Sweet family will die"` (which Whisper actually got right).
+  - Phase 3 fixes implemented immediately from the subagent review: deterministic `lineId`s on read (`mcp-$projectId-$i`), structured `changes[]` preview in `auto_proofread_project` (both dry-run and apply), preserved custom `referenceSource`, honest confidence scaling in `ReferenceSlotReplacementResolver` (`>= 0.85` -> `100`, otherwise clamped `55..90`), rejection of forbidden timing keys in `ProofreadRowDecision.tryParse`, exact-lyric dedupe + optional `includeLyrics` in `search_online_lyrics`, stripped `Bad state: ` prefix in `McpServer`, UTC ISO-8601 `updatedAt` in `list_projects`, 0-based `lineIndex` in `remainingUncertainRows`, richer `propose_corrections` schema docs, and updated workbench `brief`.
+  - Deferred follow-ups from review (not yet changed): guard cross-verse gap-fills on messy dual-engine overlaps (*My Wild Love* Verse 1 -> Verse 2 `[5]`), flag `conf<=50` duplicate overlap rows as delete candidates instead of trimming only `endTimeMs`, lower per-source online search timeout from 12s to ~4-5s, expose the workbench brief via `prompts/list`, and verify why `"Thank you"` / `"I'm a man of my word"` appeared `conf=100` in the live run.
+- Commit: `Fix MCP workbench overflow, catch truncated merged lyric errors, and refine MCP from independent review`

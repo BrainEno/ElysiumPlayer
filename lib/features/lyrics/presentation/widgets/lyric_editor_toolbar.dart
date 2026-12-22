@@ -181,6 +181,16 @@ class LyricEditorToolbar extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (proofread.onAgentWorkbench != null)
+                    Tooltip(
+                      message: '连接 OpenCode 等本地 AI 代理全自动校对歌词',
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('lyric_editor_agent_mcp_action'),
+                        onPressed: proofread.onAgentWorkbench,
+                        icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                        label: const Text('AI 代理校对'),
+                      ),
+                    ),
                   LyricProofreadMenuButton.forActions(proofread),
                 ]),
             ],
