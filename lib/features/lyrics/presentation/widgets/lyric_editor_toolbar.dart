@@ -10,6 +10,7 @@ import '../../domain/models/recognition_review_summary.dart';
 import '../lyric_review_strings.dart';
 import 'auto_proofread_dialogs.dart';
 import 'lyric_editor_actions.dart';
+import 'lyric_editor_menu_style.dart';
 import 'lyric_editor_review_controls.dart';
 import 'lyric_line_jump.dart';
 import 'lyric_proofread_menu_button.dart';
@@ -76,7 +77,18 @@ class LyricEditorToolbar extends StatelessWidget {
     final offset = document.globalOffset ?? Duration.zero;
     // Narrow layouts carry the proofreading menu in the app bar, so the strip
     // does not repeat it.
-    final showProofreadMenu = !(spec.isCompactOrMedium || spec.isShort);
+    final hasAnyProofreadControl =
+        proofread.autoProofreadRunning ||
+        proofread.onAutoProofread != null ||
+        proofread.onAgentWorkbench != null ||
+        proofread.onSmartProofread != null ||
+        proofread.onReferenceAlignment != null ||
+        proofread.onUndoReferenceAlignment != null ||
+        proofread.onViewAlignmentComparison != null ||
+        proofread.onRestoreAlignment != null ||
+        proofread.onBatchTextTool != null;
+    final showProofreadMenu =
+        !(spec.isCompactOrMedium || spec.isShort) && hasAnyProofreadControl;
     final horizontalPadding = spec.pageGutter.clamp(12, 24).toDouble();
 
     return Container(
@@ -98,7 +110,7 @@ class LyricEditorToolbar extends StatelessWidget {
             language: document.language,
             review: review.queue,
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.sm),
           Wrap(
             spacing: AppSpacing.md,
             runSpacing: AppSpacing.md,
@@ -160,7 +172,8 @@ class LyricEditorToolbar extends StatelessWidget {
               _OffsetMenu(offset: offset, onChanged: onUpdateOffset),
               // A static label while a pass runs: a spinner here would keep
               // the editor animating behind every proofreading dialog.
-              if (showProofreadMenu)
+              if (showProofreadMenu) ...[
+                Container(width: 1, height: 24, color: AppColors.borderSubtle),
                 _controlGroup([
                   if (proofread.autoProofreadRunning ||
                       proofread.onAutoProofread != null)
@@ -191,8 +204,12 @@ class LyricEditorToolbar extends StatelessWidget {
                         label: const Text('AI 代理校对'),
                       ),
                     ),
-                  LyricProofreadMenuButton.forActions(proofread),
+                  LyricProofreadMenuButton.forActions(
+                    proofread,
+                    excludePromotedToolbarActions: true,
+                  ),
                 ]),
+              ],
             ],
           ),
           if (player.belongsToProject) ...[
@@ -238,6 +255,12 @@ class LyricEditorOverflowMenu extends StatelessWidget {
   /// Opens 跳到行 (D-067); null leaves the entry out.
   final VoidCallback? onJumpToLine;
 
+  /// Re-runs full-song local recognition directly from the editor.
+  final VoidCallback? onRetranscribe;
+
+  /// Clears every line in the current lyric document (with confirmation).
+  final VoidCallback? onClearLyrics;
+
   const LyricEditorOverflowMenu({
     super.key,
     this.onUndo,
@@ -249,9 +272,16 @@ class LyricEditorOverflowMenu extends StatelessWidget {
     required this.onInsertAtPlayback,
     required this.onOpenPlayer,
     this.onJumpToLine,
+    this.onRetranscribe,
+    this.onClearLyrics,
   });
 
   static const jumpToLineKey = ValueKey('lyric_editor_jump_to_line');
+  static const retranscribeKey = ValueKey('lyric_editor_retranscribe');
+  static const clearLyricsKey = ValueKey('lyric_editor_clear_lyrics');
+
+  static const double _kMenuWidth = 336;
+  static const double _kContentWidth = _kMenuWidth - 32;
 
   @override
   Widget build(BuildContext context) {
@@ -259,67 +289,119 @@ class LyricEditorOverflowMenu extends StatelessWidget {
     final undo = onUndo;
     final redo = onRedo;
     final jumpToLine = onJumpToLine;
+    final retranscribe = onRetranscribe;
+    final clearLyrics = onClearLyrics;
+    final hasProjectSection =
+        retranscribe != null || canExport || openPlayer != null;
+    final itemStyle = lyricEditorMenuItemStyle(minWidth: _kMenuWidth);
+
     return MenuAnchor(
+      alignmentOffset: const Offset(0, 6),
+      style: lyricEditorMenuStyle(width: _kMenuWidth),
       menuChildren: [
-        if (jumpToLine != null) ...[
+        const LyricMenuSectionHeader('导航与编辑'),
+        if (jumpToLine != null)
           MenuItemButton(
             key: jumpToLineKey,
+            style: itemStyle,
             onPressed: jumpToLine,
-            leadingIcon: const Icon(
-              Icons.format_list_numbered_rounded,
-              size: 18,
-            ),
-            child: _OverflowLabel(
+            child: LyricMenuRowContent(
+              icon: Icons.format_list_numbered_rounded,
               title: LyricJumpStrings.title,
               detail: LyricJumpStrings.menuDetail(),
+              width: _kContentWidth,
             ),
           ),
-          const Divider(height: 1),
-        ],
         MenuItemButton(
+          style: itemStyle,
           onPressed: undo,
-          leadingIcon: const Icon(Icons.undo_rounded, size: 18),
-          child: _OverflowLabel(
+          child: LyricMenuRowContent(
+            icon: Icons.undo_rounded,
             title: '撤销',
             detail: undo == null
                 ? '没有可撤销的修改'
                 : '${undoLabel ?? '上一步修改'}（Ctrl/Cmd+Z）',
+            width: _kContentWidth,
+            enabled: undo != null,
           ),
         ),
         MenuItemButton(
+          style: itemStyle,
           onPressed: redo,
-          leadingIcon: const Icon(Icons.redo_rounded, size: 18),
-          child: _OverflowLabel(
+          child: LyricMenuRowContent(
+            icon: Icons.redo_rounded,
             title: '重做',
             detail: redo == null
                 ? '没有可重做的修改'
                 : '${redoLabel ?? '上一步撤销'}（Ctrl/Cmd+Shift+Z）',
+            width: _kContentWidth,
+            enabled: redo != null,
           ),
         ),
-        const Divider(height: 1),
         MenuItemButton(
+          style: itemStyle,
           onPressed: onInsertAtPlayback,
-          leadingIcon: const Icon(Icons.playlist_add_rounded, size: 18),
-          child: _OverflowLabel(
+          child: LyricMenuRowContent(
+            icon: Icons.playlist_add_rounded,
             title: '在播放位置插入',
             detail: onInsertAtPlayback == null ? '先试听本工程' : '在当前试听时间插入一行',
+            width: _kContentWidth,
+            enabled: onInsertAtPlayback != null,
           ),
         ),
-        if (canExport)
+        if (hasProjectSection) ...[
+          const LyricMenuDivider(),
+          const LyricMenuSectionHeader('工程与导出'),
+          if (retranscribe != null)
+            MenuItemButton(
+              key: retranscribeKey,
+              style: itemStyle,
+              onPressed: retranscribe,
+              child: const LyricMenuRowContent(
+                icon: Icons.refresh_rounded,
+                title: '重新识别整首歌词',
+                detail: '备份当前歌词并重新运行本地识别',
+                width: _kContentWidth,
+              ),
+            ),
+          if (canExport)
+            MenuItemButton(
+              style: itemStyle,
+              onPressed: onExport,
+              child: const LyricMenuRowContent(
+                icon: Icons.download_rounded,
+                title: '导出歌词',
+                detail: 'LRC、逐字 LRC、ASS 卡拉 OK、SRT、WebVTT 或纯文本',
+                width: _kContentWidth,
+              ),
+            ),
+          if (openPlayer != null)
+            MenuItemButton(
+              style: itemStyle,
+              onPressed: openPlayer,
+              child: const LyricMenuRowContent(
+                icon: Icons.open_in_full_rounded,
+                title: '完整播放器',
+                detail: '全屏播放并对照歌词',
+                width: _kContentWidth,
+              ),
+            ),
+        ],
+        if (clearLyrics != null) ...[
+          const LyricMenuDivider(),
           MenuItemButton(
-            onPressed: onExport,
-            leadingIcon: const Icon(Icons.download_rounded, size: 18),
-            child: const _OverflowLabel(
-              title: '导出歌词',
-              detail: 'LRC、逐字 LRC、ASS 卡拉 OK、SRT、WebVTT 或纯文本',
+            key: clearLyricsKey,
+            style: itemStyle,
+            onPressed: clearLyrics,
+            child: const LyricMenuRowContent(
+              icon: Icons.delete_sweep_outlined,
+              title: '清空当前歌词',
+              detail: '清空全部歌词行，可撤销或重新识别',
+              width: _kContentWidth,
+              destructive: true,
             ),
           ),
-        if (openPlayer != null)
-          MenuItemButton(
-            onPressed: openPlayer,
-            leadingIcon: const Icon(Icons.open_in_full_rounded, size: 18),
-            child: const _OverflowLabel(title: '完整播放器', detail: '全屏播放并对照歌词'),
-          ),
+        ],
       ],
       builder: (context, controller, child) {
         void open() {
@@ -452,30 +534,50 @@ class _OffsetMenu extends StatelessWidget {
 
   const _OffsetMenu({required this.offset, required this.onChanged});
 
+  static const double _kMenuWidth = 268;
+  static const double _kContentWidth = _kMenuWidth - 32;
+
   @override
   Widget build(BuildContext context) {
+    final itemStyle = lyricEditorMenuItemStyle(minWidth: _kMenuWidth);
     return MenuAnchor(
+      alignmentOffset: const Offset(0, 6),
+      style: lyricEditorMenuStyle(width: _kMenuWidth),
       menuChildren: [
         MenuItemButton(
+          style: itemStyle,
           onPressed: () =>
               onChanged(offset - const Duration(milliseconds: 100)),
-          leadingIcon: const Icon(Icons.remove_rounded, size: 18),
-          child: const _OverflowLabel(title: '提前 100ms', detail: '歌词整体早一点出现'),
+          child: const LyricMenuRowContent(
+            icon: Icons.remove_rounded,
+            title: '提前 100ms',
+            detail: '歌词整体早一点出现',
+            width: _kContentWidth,
+          ),
         ),
         MenuItemButton(
+          style: itemStyle,
           onPressed: () =>
               onChanged(offset + const Duration(milliseconds: 100)),
-          leadingIcon: const Icon(Icons.add_rounded, size: 18),
-          child: const _OverflowLabel(title: '延后 100ms', detail: '歌词整体晚一点出现'),
+          child: const LyricMenuRowContent(
+            icon: Icons.add_rounded,
+            title: '延后 100ms',
+            detail: '歌词整体晚一点出现',
+            width: _kContentWidth,
+          ),
         ),
+        const LyricMenuDivider(),
         MenuItemButton(
+          style: itemStyle,
           onPressed: offset == Duration.zero
               ? null
               : () => onChanged(Duration.zero),
-          leadingIcon: const Icon(Icons.restart_alt_rounded, size: 18),
-          child: _OverflowLabel(
+          child: LyricMenuRowContent(
+            icon: Icons.restart_alt_rounded,
             title: '归零',
             detail: offset == Duration.zero ? '当前无偏移' : '恢复为不偏移',
+            width: _kContentWidth,
+            enabled: offset != Duration.zero,
           ),
         ),
       ],
@@ -495,36 +597,6 @@ class _OffsetMenu extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _OverflowLabel extends StatelessWidget {
-  const _OverflowLabel({required this.title, this.detail});
-
-  final String title;
-  final String? detail;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final detail = this.detail;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(title, style: theme.textTheme.bodyMedium),
-        if (detail != null)
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xs),
-            child: Text(
-              detail,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: AppColors.textTertiary,
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

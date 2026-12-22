@@ -84,6 +84,8 @@
 
 <!-- BEGIN AUTO-GENERATED WORK LOG REFERENCES -->
 ## Additional archived entries (auto-generated)
+- [2026-12-17 07:47] Propose fragment merges for pause-cut lyric lines ([entry](log/entries/2026-12-17-0747-propose-fragment-merges-for-pause-cut-lyric-lines.md))
+- [2026-12-16 19:56] Transfer KTV recording takes with their projects ([entry](log/entries/2026-12-16-1956-transfer-ktv-recording-takes.md))
 - [2026-12-16 19:06] Adopt shared propose/apply in the grey-zone batch screen ([entry](log/entries/2026-12-16-1906-adopt-shared-propose-apply-in-the-grey-zone-batch-screen.md))
 - [2026-12-16 17:20] Transfer KTV projects over the Media Hub session ([entry](log/entries/2026-12-16-1720-transfer-ktv-projects-over-media-hub.md))
 - [2026-12-16 14:20] Add the MCP agent adjudication link and split propose from apply ([entry](log/entries/2026-12-16-1420-add-the-mcp-agent-adjudication-link-and-split-propose-apply.md))

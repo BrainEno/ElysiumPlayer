@@ -328,4 +328,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(fired, ['auto']);
   });
+
+  testWidgets('excludePromotedToolbarActions 隐藏外层已展示的一键校对和 MCP 代理入口', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        LyricProofreadMenuButton(
+          excludePromotedToolbarActions: true,
+          onAutoProofread: () {},
+          onAgentWorkbench: () {},
+          onSmartProofread: () {},
+          onReferenceAlignment: () {},
+          onFindReplace: () {},
+        ),
+      ),
+    );
+
+    await tester.tap(find.text(LyricProofreadMenuButton.label));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AutoProofreadStrings.actionTitle), findsNothing);
+    expect(find.text('本地代理校对（MCP）'), findsNothing);
+    expect(find.text('智能校对'), findsOneWidget);
+    expect(find.text('粘贴参考歌词校对'), findsOneWidget);
+    expect(find.text(LyricFindReplaceStrings.actionTitle), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('长副标题在菜单内自动换行且不溢出', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        LyricProofreadMenuButton(
+          onAutoProofread: () {},
+          onSmartProofread: () {},
+          onReferenceAlignment: () {},
+          onAgentWorkbench: () {},
+          onVocalGapRecognition: () {},
+          onRestoreRemovedLines: () {},
+          onFindReplace: () {},
+          onLineStructure: () {},
+          onTextCleanup: () {},
+          onTapSync: () {},
+        ),
+      ),
+    );
+
+    await tester.tap(find.text(LyricProofreadMenuButton.label));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final detailFinder = find.text(
+      LyricProofreadMenuButton.smartProofreadDetail,
+    );
+    expect(detailFinder, findsOneWidget);
+    final detailWidget = tester.widget<Text>(detailFinder);
+    expect(detailWidget.softWrap, isTrue);
+    expect(detailWidget.maxLines, 2);
+  });
 }

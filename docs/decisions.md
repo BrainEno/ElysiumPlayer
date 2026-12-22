@@ -1988,3 +1988,18 @@
 - 影响：试听链路不再被 `completed` 状态与过期 tick 卡死；编辑页常驻保存按钮与 `AI 代理校对` 入口；MCP 可直接闭环校对并留撤销点。真实 5 曲 GPU 基准揭示下一步最高收益项为：收紧 Qwen `secondaryOnly` 重复候选注入（本轮 5 曲均 `fallbackAppliedCount=0`，但重复行引发了大部分原始重叠并拉高 *Riders*/*Roadhouse* CER 6–13 pp）、引入 Silero VAD / 字幕幻觉过滤与语言提示。
 - 状态：已实施并通过单测与 `D:\music` 5 曲端到端基准验证；新模型替换暂缓，待基准门禁评估。
 - 来源：[2026-12-22 16:58 条目](log/entries/2026-12-22-1658-proofread-audition-mcp-asr-benchmark.md)
+
+## D-101 复用人声干声饱和审计、CPU 重试、原曲兜底与融合去重
+
+- 日期：2026-12-22
+- 背景：用户重跑 *Roadhouse Blues* 仍得到 8× `"Thank you."` + 2× `"Oh"` 的崩坏草稿。实测其 2026-12-09 由 DirectML（`dml`）生成并被复用的 `vocals.wav` 整轨削波饱和（`RMS = 0.999969`、`Peak = 0.999969`、`Crest factor = 1.0`），但复用路径未重测、`TranscriptSanity` 未识别重复幻觉主导草稿，导致未触发原曲兜底。同时 5 曲 GPU 基准表明 Qwen `secondaryOnly` 重复候选行造成了绝大多数原始时间轴重叠并拉高 CER 6–13 pp。
+- 决定：
+  1. **干声与伴奏饱和审计与复用拦截**：`VocalStemAuditor` 新增 `saturated_stem` / `saturated_accompaniment`（`rms >= 0.85` 或 `peak >= 0.98 && crest < 1.25`）及 `auditReusableVocalStem`；`LocalProjectVocalSeparator` 在复用缓存干声前重新测量人声与伴奏，发现静音或饱和即丢弃并重分。
+  2. **播放层坏分轨自动回退原曲**：新增纯 Dart `stem_audio_health_probe.dart`（`isCorruptedStemWavSync`，采样 RIFF PCM16/Float32 WAV 前 44,100 帧），接入 `JustAudioPlayerService._loadProjectSource`，避免把满幅削波噪音播给用户。
+  3. **DirectML 异常转 CPU 重试**：`LocalProjectVocalSeparator._run` 在非 CPU provider 输出 `invalidOutput`/`silentStem` 时保留 `input.wav` 并以 `--provider cpu` 重试一次，减少 GPU 异常直接污染干声的概率。
+  4. **原曲安全网兜底**：`TranscriptSanity` 新增 `loopDominated`（单句占比 `>= 60%` 或幻觉/字幕模板占比 `>= 50%` 或时长占比 `>= 50%`）并纳入 `suspect`；`LocalProjectTranscriptionWorkflow` 在干声识别结果 `suspect` 或 `vocalCheck.skipReason == unreliableProfile` 时自动改用原曲重跑一次，更健康时采纳并记录 `retriedOnOriginalMix: true`。
+  5. **保守融合去重与幻觉过滤**：`HighQualityTranscriptionService` 在严格子串包含之外增加 `_fuzzyPrimaryDuplicateCoverage`（单行内微碎片 `< 4` 字符去重，以及有真实时间重叠且词/二元组包含度 `>= 0.78` 的 substantial 重复候选归入 `segmentationOnly`，严格守住空白间隙漏行召回）；`WhisperHallucinationFilter` 移除显式字幕水印和超时异常礼貌尾音（`>= 12s` 或超音频末尾），但绝不把整首草稿清空。
+  6. **短低置信碎片跨段保护与「直接采用在线歌词」**：`ReferenceSlotReplacementResolver` 对 `confidence <= 50` 且 `< 1.5s` 的短碎片提高 1:1 空隙替换门槛至 `0.65`；`AutoProofreadService.buildDirectOnlineDocument` 与回退弹窗在低覆盖度且存在带时间轴在线 LRC 时提供「直接采用在线歌词」（保留撤销备份 `referenceAlignmentBackup`）。
+- 影响：阻止已损坏的历史 DirectML 干声继续毒化重跑与播放，在 `dml` 失真与异常草稿下形成多层自愈；5 曲 GPU 基准全面显著改善（`My Wild Love` Raw CER 19.4%→10.5%、`Riders On The Storm` MCP WER 44.2%→27.5%、`Passage Brady` Raw CER 76.3%→64.9%、全部 5 曲 MCP 时间轴问题归零）。
+- 状态：已实施并通过 520 项单测、真实损坏分轨探测验证及 5 曲 GPU 对比基准。
+- 来源：[2026-12-22 18:35 条目](log/entries/2026-12-22-1835-asr-stem-audit-fusion-dedup-and-hallucination-filter.md)

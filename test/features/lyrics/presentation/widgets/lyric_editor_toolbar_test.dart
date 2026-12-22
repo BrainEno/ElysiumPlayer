@@ -713,4 +713,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, contains('undo'));
   });
+
+  testWidgets('宽屏工具栏的校对下拉不再重复外层已有的入口', (tester) async {
+    await pumpAt(
+      tester,
+      buildToolbar(
+        proofread: LyricProofreadActions(
+          onAutoProofread: _noop,
+          onAgentWorkbench: _noop,
+          onSmartProofread: _noop,
+          onReferenceAlignment: _noop,
+        ),
+      ),
+      const Size(1280, 900),
+    );
+
+    expect(find.text(AutoProofreadStrings.actionTitle), findsOneWidget);
+    expect(find.text('AI 代理校对'), findsOneWidget);
+
+    await tester.tap(find.text('校对'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AutoProofreadStrings.actionTitle), findsOneWidget);
+    expect(find.text('本地代理校对（MCP）'), findsNothing);
+    expect(find.text('智能校对'), findsOneWidget);
+    expect(find.text('粘贴参考歌词校对'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('更多菜单展示重新识别整首歌词与清空当前歌词并触发回调', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(
+            actions: [
+              LyricEditorOverflowMenu(
+                canExport: true,
+                onExport: () => calls.add('export'),
+                onInsertAtPlayback: _noop,
+                onOpenPlayer: _noop,
+                onRetranscribe: () => calls.add('retranscribe'),
+                onClearLyrics: () => calls.add('clear'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('重新识别整首歌词'), findsOneWidget);
+    expect(find.text('清空当前歌词'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(LyricEditorOverflowMenu.retranscribeKey));
+    await tester.pumpAndSettle();
+    expect(calls, contains('retranscribe'));
+
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(LyricEditorOverflowMenu.clearLyricsKey));
+    await tester.pumpAndSettle();
+    expect(calls, contains('clear'));
+  });
 }

@@ -9,6 +9,7 @@ import '../../domain/models/stereo_downmix.dart';
 import '../../domain/models/transcription_models.dart';
 import '../../domain/models/whisper_decoding_policy.dart';
 import '../../domain/services/transcription_service.dart';
+import '../../domain/services/whisper_hallucination_filter.dart';
 import '../../domain/services/whisper_loop_recovery.dart';
 import 'asr_audio_normalization.dart';
 import 'asr_process_supervisor.dart';
@@ -793,17 +794,21 @@ class WhisperCppTranscriptionService
       // Every row was the prompt repeated back: nothing was recognised.
       throw const TranscriptionException.input('Whisper 没有识别到可用歌词片段');
     }
+    final filtered = const WhisperHallucinationFilter().filter(echo.lines);
     return TranscriptionResult(
       lyrics: parsed.document.copyWith(
-        lines: echo.lines,
+        lines: filtered.lines,
         metadata: {
           ...parsed.document.metadata,
-          if (echo.removedCount > 0) 'segmentCount': echo.lines.length,
+          if (echo.removedCount > 0 || filtered.removedCount > 0)
+            'segmentCount': filtered.lines.length,
           kWhisperDecodingMetadataKey: {
             ...outcome.plan.toMetadata(fallbackReason: outcome.fallbackReason),
             'promptTransport': ?outcome.promptTransport,
             if (echo.removedCount > 0)
               'promptEchoRemovedCount': echo.removedCount,
+            if (filtered.removedCount > 0)
+              'hallucinationRemovedCount': filtered.removedCount,
           },
         },
       ),

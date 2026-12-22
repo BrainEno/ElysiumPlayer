@@ -1751,6 +1751,17 @@ class HighQualityTranscriptionService implements TranscriptionService {
         });
         continue;
       }
+      final fuzzyCovering = _fuzzyPrimaryDuplicateCoverage(line, primaryLines);
+      if (fuzzyCovering != null) {
+        segmentationOnly.add({
+          'text': line.text,
+          'startMs': line.startTime.inMilliseconds,
+          'endMs': line.endTime.inMilliseconds,
+          'coveredByPrimaryLineIndices': fuzzyCovering.indices,
+          'reason': fuzzyCovering.reason,
+        });
+        continue;
+      }
       entries.add(
         _MergedTimelineEntry(
           line: line.copyWith(
@@ -1875,6 +1886,221 @@ class HighQualityTranscriptionService implements TranscriptionService {
         _normalizeForComparison(primaryLines[index].text),
     ].join();
     return joined.contains(fragment) ? List.unmodifiable(overlapping) : null;
+  }
+
+  /// Suppresses secondary-only rows that are tiny overlapping fragments (e.g.
+  /// `"I'm"`, `"on"`, `"Oh"`) or fuzzy duplicates of temporally overlapping
+  /// primary rows (e.g. Qwen `"Now my love is crazy She screams like a bird"`
+  /// overlapping Whisper `"Now our love is crazy"` + `"she screams like a bird"`).
+  ///
+  /// Genuine missing lines sitting in empty gaps with low lexical overlap are
+  /// untouched and remain as secondary-only review suggestions.
+  ({List<int> indices, String reason})? _fuzzyPrimaryDuplicateCoverage(
+    LyricLine secondary,
+    List<LyricLine> primaryLines,
+  ) {
+    final norm = _normalizeForComparison(secondary.text);
+    if (norm.isEmpty) return null;
+
+    // Require genuine temporal overlap (never swallow a missing chorus line
+    // sitting in an empty gap between verses).
+    final overlapping = <int>[
+      for (var i = 0; i < primaryLines.length; i++)
+        if (primaryLines[i].endTime > secondary.startTime &&
+            primaryLines[i].startTime < secondary.endTime)
+          i,
+    ];
+    if (overlapping.isEmpty) return null;
+
+    final secMs = (secondary.endTime - secondary.startTime).inMilliseconds;
+    if (secMs <= 0) return null;
+
+    // Tiny stub fragments ("I'm", "on", "Oh") are suppressed only when wholly
+    // contained inside a single overlapping primary row's normalized text
+    // (preserving cross-boundary contract tests like "wo" in "now|oh").
+    if (norm.runes.length < 4) {
+      for (final idx in overlapping) {
+        final priNorm = _normalizeForComparison(primaryLines[idx].text);
+        if (priNorm.contains(norm)) {
+          return (indices: [idx], reason: 'tiny_overlapping_fragment');
+        }
+      }
+      return null;
+    }
+
+    // Only apply fuzzy multi-row duplicate suppression to substantial rows
+    // (>= 5 tokens or >= 16 runes), so short grazing/re-cut review tests
+    // ("seven eight", "the line beneath neon") remain protected.
+    final secTokens = _comparisonTokens(secondary.text);
+    final isSubstantial = secTokens.length >= 5 || norm.runes.length >= 16;
+    if (!isSubstantial) return null;
+
+    // Require meaningful overlap across the matched span (>= 35% of secondary
+    // duration).
+    final overlapMsTotal = _unionOverlapMs(secondary, primaryLines, overlapping);
+    if (overlapMsTotal < secMs * 0.35) return null;
+
+    final joinedPrimaryText = [
+      for (final idx in overlapping) primaryLines[idx].text,
+    ].join(' ');
+    final priTokens = _comparisonTokens(joinedPrimaryText);
+    if (secTokens.isEmpty || priTokens.isEmpty) return null;
+
+    final tokenContainment = _fuzzyTokenContainment(secTokens, priTokens);
+    if (tokenContainment >= 0.78) {
+      return (
+        indices: List.unmodifiable(overlapping),
+        reason: 'fuzzy_overlapping_duplicate',
+      );
+    }
+
+    // For spaceless scripts (CJK), check normalized character bigram coverage.
+    if (_isMostlySpaceless(norm) && norm.runes.length >= 8) {
+      final priNorm = _normalizeForComparison(joinedPrimaryText);
+      final bigramContainment = _bigramContainment(norm, priNorm);
+      if (bigramContainment >= 0.78) {
+        return (
+          indices: List.unmodifiable(overlapping),
+          reason: 'fuzzy_overlapping_duplicate',
+        );
+      }
+    }
+    return null;
+  }
+
+  static int _unionOverlapMs(
+    LyricLine secondary,
+    List<LyricLine> primaryLines,
+    List<int> indices,
+  ) {
+    final s = secondary.startTime.inMilliseconds;
+    final e = secondary.endTime.inMilliseconds;
+    final spans = <(int, int)>[];
+    for (final i in indices) {
+      final start = primaryLines[i].startTime.inMilliseconds;
+      final end = primaryLines[i].endTime.inMilliseconds;
+      final os = start > s ? start : s;
+      final oe = end < e ? end : e;
+      if (oe > os) spans.add((os, oe));
+    }
+    if (spans.isEmpty) return 0;
+    spans.sort((a, b) => a.$1.compareTo(b.$1));
+    var total = 0;
+    var curS = spans.first.$1;
+    var curE = spans.first.$2;
+    for (var i = 1; i < spans.length; i++) {
+      final (ns, ne) = spans[i];
+      if (ns <= curE) {
+        if (ne > curE) curE = ne;
+      } else {
+        total += curE - curS;
+        curS = ns;
+        curE = ne;
+      }
+    }
+    total += curE - curS;
+    return total;
+  }
+
+  static List<String> _comparisonTokens(String text) {
+    final lower = text.toLowerCase();
+    final tokens = <String>[];
+    final wordMatches = RegExp(
+      r"[a-z0-9\u00C0-\u024F\u0400-\u04FF]+|[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]",
+    ).allMatches(lower);
+    for (final m in wordMatches) {
+      final token = m.group(0);
+      if (token != null && token.isNotEmpty) tokens.add(token);
+    }
+    return tokens;
+  }
+
+  static double _fuzzyTokenContainment(
+    List<String> secondary,
+    List<String> primary,
+  ) {
+    final remaining = List<String>.of(primary);
+    var matched = 0;
+    for (final sec in secondary) {
+      var foundAt = -1;
+      for (var i = 0; i < remaining.length; i++) {
+        final pri = remaining[i];
+        if (sec == pri) {
+          foundAt = i;
+          break;
+        }
+        if (sec.length >= 4 &&
+            pri.length >= 4 &&
+            (sec.length - pri.length).abs() <= 1 &&
+            _isEditDistanceAtMostOne(sec, pri)) {
+          foundAt = i;
+          break;
+        }
+      }
+      if (foundAt >= 0) {
+        matched++;
+        remaining.removeAt(foundAt);
+      }
+    }
+    return matched / secondary.length;
+  }
+
+  static bool _isEditDistanceAtMostOne(String a, String b) {
+    if (a == b) return true;
+    final lenDiff = a.length - b.length;
+    if (lenDiff.abs() > 1) return false;
+    var i = 0;
+    var j = 0;
+    var edits = 0;
+    while (i < a.length && j < b.length) {
+      if (a.codeUnitAt(i) == b.codeUnitAt(j)) {
+        i++;
+        j++;
+        continue;
+      }
+      edits++;
+      if (edits > 1) return false;
+      if (a.length > b.length) {
+        i++;
+      } else if (b.length > a.length) {
+        j++;
+      } else {
+        i++;
+        j++;
+      }
+    }
+    if (i < a.length || j < b.length) edits++;
+    return edits <= 1;
+  }
+
+  static bool _isMostlySpaceless(String normalized) {
+    var cjk = 0;
+    var total = 0;
+    for (final rune in normalized.runes) {
+      total++;
+      if ((rune >= 0x3040 && rune <= 0x30FF) ||
+          (rune >= 0x3400 && rune <= 0x9FFF) ||
+          (rune >= 0xAC00 && rune <= 0xD7AF)) {
+        cjk++;
+      }
+    }
+    return total > 0 && cjk / total >= 0.5;
+  }
+
+  static double _bigramContainment(String secondary, String primary) {
+    final secRunes = secondary.runes.toList(growable: false);
+    final priRunes = primary.runes.toList(growable: false);
+    if (secRunes.length < 2 || priRunes.length < 2) return 0;
+    final priBigrams = <String>{};
+    for (var i = 0; i < priRunes.length - 1; i++) {
+      priBigrams.add('${priRunes[i]}:${priRunes[i + 1]}');
+    }
+    var hits = 0;
+    final total = secRunes.length - 1;
+    for (var i = 0; i < total; i++) {
+      if (priBigrams.contains('${secRunes[i]}:${secRunes[i + 1]}')) hits++;
+    }
+    return hits / total;
   }
 
   List<Map<String, dynamic>> _remapCandidateIndices(

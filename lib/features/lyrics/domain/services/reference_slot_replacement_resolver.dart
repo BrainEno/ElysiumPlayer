@@ -448,11 +448,16 @@ class ReferenceSlotReplacementResolver {
       for (var i = 0; i < remRefs4.length; i++) {
         final ref = remRefs4[i];
         final idx = remAsr4[i];
+        final line = draft.lines[idx];
         final sim = LyricAlignmentService.lineSimilarity(
           ref.referenceText,
-          draft.lines[idx].text,
+          line.text,
         );
-        if (sim < _slotReplaceSimFloor) continue;
+        final isShortLowConfFragment =
+            line.confidence <= 50 &&
+            (line.endTime - line.startTime).inMilliseconds < 1500;
+        final floor = isShortLowConfFragment ? 0.65 : _slotReplaceSimFloor;
+        if (sim < floor) continue;
         consumedRefs.add(ref.referenceIndex);
         consumedAsr.add(idx);
         actions.add(
@@ -473,6 +478,11 @@ class ReferenceSlotReplacementResolver {
       var refCursor = 0;
       for (final idx in remAsr4) {
         if (consumedAsr.contains(idx)) continue;
+        final line = draft.lines[idx];
+        final isShortLowConfFragment =
+            line.confidence <= 50 &&
+            (line.endTime - line.startTime).inMilliseconds < 1500;
+        final floor = isShortLowConfFragment ? 0.65 : _unequalGapSimFloor;
         double bestSim = 0;
         double secondSim = 0;
         int? bestRi;
@@ -481,7 +491,7 @@ class ReferenceSlotReplacementResolver {
           if (consumedRefs.contains(ref.referenceIndex)) continue;
           final sim = LyricAlignmentService.lineSimilarity(
             ref.referenceText,
-            draft.lines[idx].text,
+            line.text,
           );
           if (sim > bestSim) {
             secondSim = bestSim;
@@ -492,7 +502,7 @@ class ReferenceSlotReplacementResolver {
           }
         }
         if (bestRi != null &&
-            bestSim >= _unequalGapSimFloor &&
+            bestSim >= floor &&
             bestSim - secondSim >= _unequalGapMargin) {
           final ref = remRefs4[bestRi];
           consumedRefs.add(ref.referenceIndex);

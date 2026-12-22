@@ -88,6 +88,16 @@ class VocalStemAuditor {
   /// separated.
   static const double maxGainRatio = 2.0;
 
+  /// Sustained RMS above this level (about −1.4 dBFS) across an entire song
+  /// indicates brick-wall clipped static (observed on corrupted DirectML
+  /// outputs), never singing.
+  static const double maxSustainedRms = 0.85;
+
+  /// A near-full-scale peak combined with a crest factor below
+  /// [minCrestFactor] means the waveform is flattened/saturated noise.
+  static const double saturatedPeakFloor = 0.98;
+  static const double minCrestFactor = 1.25;
+
   /// Accompaniment under 1 % of the mix means the "vocals" hold the whole
   /// signal; combined with a vocals/mix RMS match that is a copy of the mix
   /// (`check_stems.py` rejects the same shape of output).
@@ -138,6 +148,24 @@ class VocalStemAuditor {
         accompanimentRms: accRms,
       );
     }
+    if (_isSaturated(vocals)) {
+      return VocalStemAuditReport(
+        failure: VocalSeparationFailure.invalidOutput,
+        reason: 'saturated_stem',
+        vocalsRms: vocalsRms,
+        inputRms: inputRms,
+        accompanimentRms: accRms,
+      );
+    }
+    if (accompaniment != null && _isSaturated(accompaniment)) {
+      return VocalStemAuditReport(
+        failure: VocalSeparationFailure.invalidOutput,
+        reason: 'saturated_accompaniment',
+        vocalsRms: vocalsRms,
+        inputRms: inputRms,
+        accompanimentRms: accRms,
+      );
+    }
     if (inputRms > 0 && vocalsRms / inputRms > maxGainRatio) {
       return VocalStemAuditReport(
         failure: VocalSeparationFailure.invalidOutput,
@@ -166,6 +194,41 @@ class VocalStemAuditor {
       inputRms: inputRms,
       accompanimentRms: accRms,
     );
+  }
+
+  /// Standalone sanity check for a previously generated vocal stem before
+  /// reusing it (when the converted mix WAV is no longer on disk). Rejects
+  /// digital silence and brick-wall saturated/clipped DirectML garbage.
+  VocalStemAuditReport auditReusableVocalStem(StemMeasurement vocals) {
+    if (vocals.rms < absoluteSilentRms) {
+      return VocalStemAuditReport(
+        failure: VocalSeparationFailure.silentStem,
+        reason: 'silent_stem',
+        vocalsRms: vocals.rms,
+        inputRms: 0,
+      );
+    }
+    if (_isSaturated(vocals)) {
+      return VocalStemAuditReport(
+        failure: VocalSeparationFailure.invalidOutput,
+        reason: 'saturated_stem',
+        vocalsRms: vocals.rms,
+        inputRms: 0,
+      );
+    }
+    return VocalStemAuditReport(
+      failure: null,
+      reason: 'ok',
+      vocalsRms: vocals.rms,
+      inputRms: 0,
+    );
+  }
+
+  static bool _isSaturated(StemMeasurement vocals) {
+    if (vocals.rms >= maxSustainedRms) return true;
+    return vocals.peak >= saturatedPeakFloor &&
+        vocals.rms > 0 &&
+        (vocals.peak / vocals.rms) < minCrestFactor;
   }
 }
 

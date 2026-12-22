@@ -107,5 +107,26 @@ void main() {
       expect(json['audioDurationMs'], 245000);
       expect(TranscriptSanity.metadataKey, 'transcriptSanity');
     });
+
+    test('Roadhouse Blues 8x Thank you draft is flagged loopDominated', () {
+      final lines = [
+        for (var i = 0; i < 8; i++)
+          LyricLine(
+            text: 'Thank you.',
+            startTime: Duration(seconds: i * 30),
+            endTime: Duration(seconds: i * 30 + 29),
+            confidence: 70,
+          ),
+        line('Oh', 120),
+        line('Oh', 153),
+      ];
+      final assessment = sanity.assess(
+        lines: lines,
+        audioDuration: const Duration(seconds: 221),
+      );
+      expect(assessment.loopDominated, isTrue);
+      expect(assessment.suspect, isTrue);
+      expect(assessment.toJson()['loopDominated'], isTrue);
+    });
   });
 }

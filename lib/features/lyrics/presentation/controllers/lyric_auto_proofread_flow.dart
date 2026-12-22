@@ -197,6 +197,13 @@ class LyricAutoProofreadFlow {
               document,
               revision,
             );
+          case AutoProofreadAdoptOnline():
+            return _runDirectAdoptOnline(
+              messenger,
+              outcome,
+              document,
+              revision,
+            );
         }
       }
       if (!context.mounted) {
@@ -208,6 +215,56 @@ class LyricAutoProofreadFlow {
       }
       return _apply(context, messenger, outcome, document, revision);
     }
+  }
+
+  Future<ProofreadRunRecord> _runDirectAdoptOnline(
+    ScaffoldMessengerState messenger,
+    AutoProofreadOutcome outcome,
+    LyricDocument document,
+    int revision,
+  ) async {
+    final best = outcome.bestCandidate;
+    if (best == null || !host.proofreadIsCurrent(revision)) {
+      return _base(
+        landing: ProofreadRunLanding.nothingToDo,
+        status: outcome.lyricStatus,
+        outcome: outcome,
+      );
+    }
+    final adopted = service.buildDirectOnlineDocument(
+      draft: document,
+      candidate: best.candidate,
+      appliedAt: clock(),
+      audioDuration: outcome.query.duration,
+    );
+    if (adopted == null) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('这份在线歌词缺少可用时间轴，无法直接采用。'),
+          duration: Duration(seconds: 5),
+        ),
+      );
+      return _base(
+        landing: ProofreadRunLanding.nothingToDo,
+        status: outcome.lyricStatus,
+        outcome: outcome,
+      );
+    }
+    final summary =
+        '已直接采用${best.candidate.source.label}「${best.candidate.title}」'
+        '（${adopted.lines.length} 行），可随时撤销。';
+    host.applyProofreadDocument(
+      document: adopted,
+      label: AutoProofreadStrings.adoptOnlineLabel,
+      selectedLineIndex: 0,
+      isReferenceProofread: true,
+      message: summary,
+    );
+    return _base(
+      landing: ProofreadRunLanding.applied,
+      status: AutoProofreadLyricStatus.applied,
+      outcome: outcome,
+    );
   }
 
   /// The fallback choice that keeps only what the closest candidate proves

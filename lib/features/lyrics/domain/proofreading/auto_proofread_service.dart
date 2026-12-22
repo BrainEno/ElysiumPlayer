@@ -2,6 +2,8 @@ import '../../../project/domain/models/lyric_document.dart';
 import '../online/online_lyric_candidate.dart';
 import '../online/online_lyric_matcher.dart';
 import '../online/online_lyric_query.dart';
+import '../services/lyric_manual_edit_marker_service.dart';
+import '../services/reference_alignment_restore_service.dart';
 import 'one_click_proofread_suggestions.dart';
 import 'one_click_proofread_use_case.dart';
 import 'proofread_suggestion_batch_applier.dart';
@@ -227,5 +229,99 @@ class AutoProofreadService {
       appliedAt: appliedAt,
       evidence: evidence,
     );
+  }
+
+  /// Builds a full lyric document directly from a timed online LRC candidate,
+  /// bypassing a corrupted or mismatched local ASR draft while preserving an
+  /// undoable snapshot in [kReferenceAlignmentBackupKey].
+  ///
+  /// Returns null when the candidate lacks usable timestamps or has fewer than
+  /// two lyric rows.
+  LyricDocument? buildDirectOnlineDocument({
+    required LyricDocument draft,
+    required OnlineLyricCandidate candidate,
+    required DateTime appliedAt,
+    Duration? audioDuration,
+  }) {
+    final cleaned = matcher.sanitizer.sanitize(
+      candidate.lyricText,
+      title: candidate.title,
+      artist: candidate.artist,
+    );
+    if (cleaned.isEmpty) return null;
+    final parsed = matcher.parser.parsePasted(
+      cleaned,
+      title: candidate.title,
+      artist: candidate.artist,
+    );
+    if (!parsed.timed || parsed.lines.length < 2) return null;
+
+    final lines = <LyricLine>[];
+    for (var i = 0; i < parsed.lines.length; i++) {
+      final ref = parsed.lines[i];
+      final start = ref.startTime;
+      if (start == null) continue;
+      final nextStart = i + 1 < parsed.lines.length
+          ? parsed.lines[i + 1].startTime
+          : null;
+      var end =
+          ref.endTime ?? nextStart ?? (start + const Duration(seconds: 4));
+      if (audioDuration != null &&
+          audioDuration > start &&
+          end > audioDuration) {
+        end = audioDuration;
+      }
+      if (end <= start) {
+        end = start + const Duration(milliseconds: 200);
+      }
+      lines.add(
+        LyricLine(
+          text: ref.text,
+          startTime: start,
+          endTime: end,
+          confidence: 100,
+        ),
+      );
+    }
+    if (lines.length < 2) return null;
+
+    final backupMetadata = Map<String, dynamic>.from(draft.metadata)
+      ..remove(kReferenceAlignmentBackupKey);
+    final backupDoc = LyricDocument(
+      language: draft.language,
+      lines: draft.lines,
+      globalOffset: draft.globalOffset,
+      metadata: backupMetadata,
+    );
+    final withIds = const LyricManualEditMarkerService().assignMissingLineIds(
+      LyricDocument(
+        language: draft.language,
+        lines: lines,
+        globalOffset: Duration.zero,
+        metadata: {
+          ...backupMetadata,
+          kReferenceAlignmentBackupKey: <String, dynamic>{
+            'createdAt': appliedAt.toUtc().toIso8601String(),
+            'reason': 'direct-online-adopt',
+            'source': candidate.source.name,
+            'format': parsed.format,
+            'timed': true,
+            'referenceOffsetMs': 0,
+            'lineCount': backupDoc.lines.length,
+            'document': backupDoc.toJson(),
+          },
+          kOneClickProofreadMetadataKey: <String, dynamic>{
+            'appliedAt': appliedAt.toUtc().toIso8601String(),
+            'source': candidate.source.name,
+            'sourceId': candidate.sourceId,
+            'title': candidate.title,
+            'artist': candidate.artist,
+            'timed': true,
+            'directAdopted': true,
+          },
+        },
+      ),
+    );
+    return withIds;
   }
 }

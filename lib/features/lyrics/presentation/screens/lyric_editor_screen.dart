@@ -25,6 +25,7 @@ import '../controllers/line_audition_controller.dart';
 import '../controllers/lyric_editor_audition_flow.dart';
 import '../controllers/lyric_editor_document_controller.dart';
 import '../controllers/lyric_editor_proofreading_coordinator.dart';
+import '../controllers/lyric_editor_retranscribe_flow.dart';
 import '../controllers/lyric_batch_text_tools_coordinator.dart';
 import '../controllers/lyric_editor_save_flow.dart';
 import '../controllers/lyric_export_coordinator.dart';
@@ -84,6 +85,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   late final LyricEditorDocumentController _editor;
 
   bool _proofreadPassRunning = false;
+  bool _isRetranscribing = false;
   bool _followPlayback = true;
   LyricReviewFilter _filter = LyricReviewFilter.all;
 
@@ -651,6 +653,72 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     if (shouldPauseAudition) unawaited(_audioService.pause());
   }
 
+  Future<void> _retranscribe(ProjectManifest project) async {
+    final retranscriber = widget.dependencies.retranscriber;
+    if (retranscriber == null || _isRetranscribing) return;
+    setState(() => _isRetranscribing = true);
+    try {
+      await runLyricEditorRetranscribe(
+        context: context,
+        project: project,
+        hasLines: _editingDocument?.lines.isNotEmpty ?? false,
+        hasChanges: _editor.hasChanges,
+        retranscriber: retranscriber,
+        pauseAudio: () async {
+          _audition.clear();
+          await _audioService.pause();
+        },
+        onCompleted: () async {
+          final reloaded = await _repository.getProjectById(widget.projectId);
+          if (!mounted || reloaded == null) return;
+          setState(() {
+            _save.projectRevision = reloaded.revision;
+            _projectFuture = Future.value(reloaded);
+            _editor.load(
+              reloaded.lyricDocument ??
+                  const LyricDocument(language: 'zh', lines: <LyricLine>[]),
+            );
+            _audition.clear();
+          });
+        },
+      );
+    } finally {
+      if (mounted) setState(() => _isRetranscribing = false);
+    }
+  }
+
+  Future<void> _clearCurrentLyrics() async {
+    final document = _editingDocument;
+    if (document == null || document.lines.isEmpty) return;
+    final confirmed = await confirmClearCurrentLyrics(
+      context,
+      lineCount: document.lines.length,
+    );
+    if (!confirmed || !mounted) return;
+    final result = _editor.clearLines();
+    if (!result.applied) {
+      if (result.hint != null) _showEditHint(result.hint!);
+      return;
+    }
+    _audition.clear();
+    final capturedRevision = _editor.documentRevision;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('已清空当前歌词（尚未写入磁盘）'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () {
+            if (!mounted || _editor.documentRevision != capturedRevision) {
+              return;
+            }
+            _undo();
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<ProjectManifest?>(
@@ -772,6 +840,15 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           onLoopCurrentLineChanged: _setLoopCurrentLine,
                         ),
                         onExport: () => _exportLyrics(project),
+                        onRetranscribe:
+                            widget.dependencies.retranscriber == null ||
+                                project.audioAsset == null ||
+                                _isRetranscribing
+                            ? null
+                            : () => unawaited(_retranscribe(project)),
+                        onClearLyrics: document.lines.isEmpty
+                            ? null
+                            : () => unawaited(_clearCurrentLyrics()),
                         focusRequestId: _focusRequestId,
                         focusLineIndex: _focusLineIndex,
                         manuallyEditedLineIndices: _manuallyEditedLineIndices,

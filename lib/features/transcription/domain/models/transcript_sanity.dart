@@ -28,7 +28,9 @@ class TranscriptSanity {
   static final RegExp creditLikePattern = RegExp(
     r'(©|℗|\d{4}\s*(subtitles?|lyrics?)|'
     r'subtitles?\s*(by|from)|lyrics?\s+by|transcri(bed|ption)\s+by|'
-    r'字幕|版权|压制|作词[:：]|作曲[:：]|编曲[:：]|'
+    r'teksting\s+av|sous-?titres|amara\.org|'
+    r'^\s*thank\s+you[.!。！]*\s*$|thanks?\s+for\s+watching|'
+    r'字幕|版权|压制|作词[:：]|作曲[:：]|编曲[:：]|谢谢观看|请不吝点赞|'
     r'www\.|https?:)',
     caseSensitive: false,
   );
@@ -61,6 +63,38 @@ class TranscriptSanity {
         lines.length <= 2 &&
         lines.every((line) => creditLikePattern.hasMatch(line.text.trim()));
 
+    var loopDominated = false;
+    if (lines.length >= 3) {
+      final counts = <String, int>{};
+      var creditCount = 0;
+      var totalDurationMs = 0;
+      var creditDurationMs = 0;
+      for (final line in lines) {
+        final raw = line.text.trim();
+        final norm = raw.toLowerCase().replaceAll(
+          RegExp(r'[\s\p{P}]+', unicode: true),
+          '',
+        );
+        if (norm.isNotEmpty) {
+          counts[norm] = (counts[norm] ?? 0) + 1;
+        }
+        final durMs = (line.endTime - line.startTime).inMilliseconds;
+        final safeDur = durMs > 0 ? durMs : 0;
+        totalDurationMs += safeDur;
+        if (creditLikePattern.hasMatch(raw)) {
+          creditCount++;
+          creditDurationMs += safeDur;
+        }
+      }
+      final maxCount = counts.values.fold<int>(0, (a, b) => a > b ? a : b);
+      final singleTextDominates = maxCount / lines.length >= 0.60;
+      final creditLinesDominate = creditCount / lines.length >= 0.50;
+      final creditDurationDominates =
+          totalDurationMs > 0 && creditDurationMs / totalDurationMs >= 0.50;
+      loopDominated =
+          singleTextDominates || creditLinesDominate || creditDurationDominates;
+    }
+
     return TranscriptSanityAssessment(
       lineCount: lines.length,
       textRunes: textRunes,
@@ -68,6 +102,7 @@ class TranscriptSanity {
       sparseLines: sparseLines,
       sparseText: sparseText,
       creditLikeOnly: creditLike,
+      loopDominated: loopDominated,
     );
   }
 }
@@ -81,6 +116,7 @@ class TranscriptSanityAssessment {
     required this.sparseLines,
     required this.sparseText,
     required this.creditLikeOnly,
+    this.loopDominated = false,
   });
 
   final int lineCount;
@@ -96,8 +132,13 @@ class TranscriptSanityAssessment {
   /// Every line looks like a credit or subtitle stamp, not like lyrics.
   final bool creditLikeOnly;
 
+  /// Most lines or duration are dominated by one repeated phrase or
+  /// non-speech credit/hallucination stamps (e.g. 8x "Thank you.").
+  final bool loopDominated;
+
   /// Whether a human should look at the audio chain before trusting this.
-  bool get suspect => sparseLines || sparseText || creditLikeOnly;
+  bool get suspect =>
+      sparseLines || sparseText || creditLikeOnly || loopDominated;
 
   Map<String, Object?> toJson() => {
     'lineCount': lineCount,
@@ -106,6 +147,7 @@ class TranscriptSanityAssessment {
     'sparseLines': sparseLines,
     'sparseText': sparseText,
     'creditLikeOnly': creditLikeOnly,
+    'loopDominated': loopDominated,
     'suspect': suspect,
   };
 }

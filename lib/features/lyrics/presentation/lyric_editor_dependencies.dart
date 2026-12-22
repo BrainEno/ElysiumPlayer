@@ -11,6 +11,7 @@ import '../domain/proofreading/project_proofread_evidence.dart';
 import '../domain/services/lyric_file_export_service.dart';
 import '../domain/services/lyric_file_import_service.dart';
 import '../domain/services/lyric_span_rerecognition.dart';
+import '../domain/services/project_lyric_retranscription.dart';
 
 /// Everything `LyricEditorScreen` needs, decided outside of it.
 ///
@@ -65,6 +66,10 @@ class LyricEditorDependencies {
   /// menu (round 68); null hides the entry.
   final AgentMcpService? agentMcp;
 
+  /// Triggers a full-song local re-recognition directly from the lyric editor;
+  /// null hides the action (mobile or stripped test hosts).
+  final ProjectLyricRetranscriber? retranscriber;
+
   const LyricEditorDependencies({
     required this.projectRepository,
     required this.playbackSession,
@@ -80,5 +85,6 @@ class LyricEditorDependencies {
     this.songTagReader,
     this.outcomeJournal,
     this.agentMcp,
+    this.retranscriber,
   });
 }

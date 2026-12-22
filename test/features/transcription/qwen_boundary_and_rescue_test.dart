@@ -146,6 +146,75 @@ void main() {
         }
       },
     );
+
+    test(
+      'suppresses fuzzy overlapping duplicate and tiny fragment secondaryOnly lines',
+      () async {
+        final service = HighQualityTranscriptionService(
+          primary: _FakeEngine([
+            // My Wild Love real overlapping duplicate
+            const LyricLine(
+              text: 'Now my love is crazy She screams like a bird',
+              startTime: Duration(milliseconds: 106091),
+              endTime: Duration(milliseconds: 114411),
+              confidence: 0,
+              confidenceSource: LyricConfidenceSource.heuristic,
+            ),
+            // Passage Brady tiny stub
+            const LyricLine(
+              text: "I'm",
+              startTime: Duration(milliseconds: 145240),
+              endTime: Duration(milliseconds: 145400),
+              confidence: 0,
+              confidenceSource: LyricConfidenceSource.heuristic,
+            ),
+            // Genuine missing line in an empty gap — MUST be preserved!
+            const LyricLine(
+              text: 'Every silver cloud is turning dark',
+              startTime: Duration(milliseconds: 160000),
+              endTime: Duration(milliseconds: 163500),
+              confidence: 0,
+              confidenceSource: LyricConfidenceSource.heuristic,
+            ),
+          ]),
+          fallback: _FakeEngine([
+            const LyricLine(
+              text: 'Now our love is crazy',
+              startTime: Duration(milliseconds: 106020),
+              endTime: Duration(milliseconds: 110260),
+              confidence: 88,
+              confidenceSource: LyricConfidenceSource.model,
+            ),
+            const LyricLine(
+              text: 'she screams like a bird she moans like a cat',
+              startTime: Duration(milliseconds: 110260),
+              endTime: Duration(milliseconds: 116000),
+              confidence: 85,
+              confidenceSource: LyricConfidenceSource.model,
+            ),
+            const LyricLine(
+              text: "I'm falling into you",
+              startTime: Duration(milliseconds: 144500),
+              endTime: Duration(milliseconds: 148000),
+              confidence: 82,
+              confidenceSource: LyricConfidenceSource.model,
+            ),
+          ]),
+        );
+        try {
+          final result = await service.transcribe(buildRequest());
+          final texts = result.lyrics.lines.map((l) => l.text).toList();
+          expect(
+            texts,
+            isNot(contains('Now my love is crazy She screams like a bird')),
+          );
+          expect(texts, isNot(contains("I'm")));
+          expect(texts, contains('Every silver cloud is turning dark'));
+        } finally {
+          await service.dispose();
+        }
+      },
+    );
   });
 }
 

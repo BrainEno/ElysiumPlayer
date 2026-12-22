@@ -622,6 +622,72 @@ void main() {
       expect(workflow.isRunning, isFalse);
     });
   });
+
+  test(
+    'suspect loop-dominated stem transcript retries on original mix and adopts healthier result',
+    () async {
+      final fixture = await _Fixture.create();
+      final stem = await fixture.writeStem('run-bad');
+      fixture.separator.result = (project) => ProjectVocalSeparation(
+        VocalSeparationOutcome.reused(
+          vocalPath: stem.path,
+          provider: 'dml',
+          separatorRevision: 'htdemucs-ft-vocals-onnx-v1',
+        ),
+      );
+      final original = fixture.repository.project.audioAsset!.originalPath;
+      fixture.service.onTranscribe = (request) {
+        if (request.inputAudioPath == stem.path) {
+          return TranscriptionResult(
+            lyrics: LyricDocument(
+              language: 'en',
+              lines: [
+                for (var i = 0; i < 8; i++)
+                  LyricLine(
+                    text: 'Thank you.',
+                    startTime: Duration(seconds: i * 30),
+                    endTime: Duration(seconds: i * 30 + 29),
+                  ),
+                const LyricLine(
+                  text: 'Oh',
+                  startTime: Duration(seconds: 120),
+                  endTime: Duration(seconds: 121),
+                ),
+              ],
+            ),
+            normalizedAudioPath: 'stem_norm.wav',
+            rawJsonPath: 'stem.json',
+            detectedLanguage: 'en',
+          );
+        }
+        return TranscriptionResult(
+          lyrics: LyricDocument(
+            language: 'en',
+            lines: [
+              for (var i = 0; i < 12; i++)
+                LyricLine(
+                  text: 'Keep your eyes on the road verse line $i',
+                  startTime: Duration(seconds: i * 10),
+                  endTime: Duration(seconds: i * 10 + 4),
+                ),
+            ],
+          ),
+          normalizedAudioPath: 'mix_norm.wav',
+          rawJsonPath: 'mix.json',
+          detectedLanguage: 'en',
+        );
+      };
+
+      await fixture.workflow().transcribeProject('p');
+
+      expect(fixture.service.calledPaths, [stem.path, original]);
+      final saved = fixture.repository.project;
+      expect(saved.lyricDocument?.lines.length, 12);
+      final transcription = saved.metadata['transcription'] as Map;
+      expect(transcription['retriedOnOriginalMix'], isTrue);
+      expect(transcription['inputPath'], original);
+    },
+  );
 }
 
 class _Fixture {
@@ -821,11 +887,15 @@ class _Repository implements ProjectRepository {
 class _Service implements TranscriptionService {
   final _progress = StreamController<TranscriptionProgress>.broadcast();
   TranscriptionRequest? lastRequest;
+  final List<String> calledPaths = [];
+  TranscriptionResult Function(TranscriptionRequest request)? onTranscribe;
   int cancelCalls = 0;
 
   @override
   Future<TranscriptionResult> transcribe(TranscriptionRequest request) async {
     lastRequest = request;
+    calledPaths.add(request.inputAudioPath);
+    if (onTranscribe != null) return onTranscribe!(request);
     return const TranscriptionResult(
       lyrics: LyricDocument(
         language: 'en',

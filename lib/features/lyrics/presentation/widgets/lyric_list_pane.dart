@@ -628,6 +628,7 @@ class _LyricListPaneState extends State<LyricListPane> {
           : LyricFilteredEmptyState(onShowAllLines: widget.onShowAllLines);
       if (summary == null) return empty;
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           summary,
           Expanded(child: empty),
@@ -637,6 +638,7 @@ class _LyricListPaneState extends State<LyricListPane> {
 
     if (filtered.isEmpty && _searchQuery.isNotEmpty) {
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ?summary,
           searchField,
@@ -651,6 +653,7 @@ class _LyricListPaneState extends State<LyricListPane> {
           ? KeyEventResult.handled
           : KeyEventResult.ignored,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ?summary,
           if (_showsSearch) searchField,

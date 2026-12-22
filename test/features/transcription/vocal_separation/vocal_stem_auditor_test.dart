@@ -122,5 +122,49 @@ void main() {
       expect(json['accompanimentRms'], 0.15);
       expect(json, isNot(contains('failure')));
     });
+
+    test('brick-wall saturated DirectML output is rejected', () {
+      final report = auditor.audit(
+        input: measurement(rms: 0.55, peak: 1.0),
+        vocals: measurement(rms: 0.9999, peak: 1.0),
+      );
+      expect(report.ok, isFalse);
+      expect(report.failure, VocalSeparationFailure.invalidOutput);
+      expect(report.reason, 'saturated_stem');
+    });
+
+    test('brick-wall saturated accompaniment output is rejected', () {
+      final report = auditor.audit(
+        input: measurement(rms: 0.25, peak: 0.9),
+        vocals: measurement(rms: 0.10, peak: 0.7),
+        accompaniment: measurement(rms: 0.9999, peak: 1.0),
+      );
+      expect(report.ok, isFalse);
+      expect(report.failure, VocalSeparationFailure.invalidOutput);
+      expect(report.reason, 'saturated_accompaniment');
+    });
+
+    test(
+      'auditReusableVocalStem catches silent and saturated cached stems',
+      () {
+        final saturated = auditor.auditReusableVocalStem(
+          measurement(rms: 0.9999, peak: 1.0),
+        );
+        expect(saturated.ok, isFalse);
+        expect(saturated.reason, 'saturated_stem');
+
+        final silent = auditor.auditReusableVocalStem(
+          measurement(rms: 0.00001, peak: 0.0001),
+        );
+        expect(silent.ok, isFalse);
+        expect(silent.reason, 'silent_stem');
+
+        final healthy = auditor.auditReusableVocalStem(
+          measurement(rms: 0.12, peak: 0.85),
+        );
+        expect(healthy.ok, isTrue);
+        expect(healthy.reason, 'ok');
+      },
+    );
   });
 }

@@ -889,6 +889,32 @@ class LyricEditorDocumentController extends ChangeNotifier {
     return const LyricEditResult(clearsAudition: true);
   }
 
+  /// Clears all lyric lines in one undoable step, resetting the offset and
+  /// dropping stale recognition/candidate metadata while keeping any saved
+  /// alignment backup so the user can still recover it if desired.
+  LyricEditResult clearLines() {
+    final current = _document;
+    if (current == null || current.lines.isEmpty) {
+      return const LyricEditResult.notApplied(message: '当前没有可清空的歌词');
+    }
+    _recordEdit('清空当前歌词');
+    final metadata = <String, dynamic>{
+      if (current.metadata.containsKey('alignmentBackup'))
+        'alignmentBackup': current.metadata['alignmentBackup'],
+    };
+    _document = current.copyWith(
+      lines: const <LyricLine>[],
+      globalOffset: Duration.zero,
+      metadata: metadata,
+    );
+    _manuallyEditedLineIds.clear();
+    _clearBatch();
+    _selectedLineIndex = null;
+    _markEdited();
+    notifyListeners();
+    return const LyricEditResult(clearsAudition: true);
+  }
+
   /// Drops `fallbackCandidates` and its counts.
   ///
   /// Row edits now shift those entries with [LyricIndexedReviewMetadata]; this

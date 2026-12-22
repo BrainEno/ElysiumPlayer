@@ -6,14 +6,17 @@ import '../features/lyrics/data/services/online_lyrics/online_lyric_sources.dart
 import '../features/lyrics/domain/online/online_lyric_candidate.dart';
 import '../features/lyrics/domain/online/song_lyrics_lookup.dart';
 import '../features/lyrics/domain/proofreading/forced_alignment_proofread_service.dart';
+import '../features/lyrics/domain/services/project_lyric_retranscription.dart';
 import '../features/lyrics/presentation/lyric_editor_dependencies.dart';
 import 'online_lyric_diagnostics_assembly.dart';
 import '../features/transcription/data/services/asr_download_http_client_factory.dart';
 import '../features/transcription/data/services/project_proofread_evidence_loader.dart';
 import '../features/transcription/data/services/project_span_recognition_service.dart';
 import '../features/transcription/data/services/reference_alignment_audio_guard.dart';
+import '../features/transcription/domain/models/transcription_models.dart';
 import '../features/transcription/domain/services/asr_resource_coordinator.dart';
 import '../features/transcription/domain/services/asr_runtime_manager.dart';
+import '../features/transcription/domain/services/project_transcription_workflow.dart';
 import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
 
@@ -60,7 +63,85 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     songTagReader: readAudioFileSongTags,
     outcomeJournal: buildOnlineLyricDiagnostics().outcomeJournal,
     agentMcp: buildAgentMcpService(services),
+    retranscriber: (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
+        ? _AppProjectLyricRetranscriber(services)
+        : null,
   );
+}
+
+class _AppProjectLyricRetranscriber implements ProjectLyricRetranscriber {
+  _AppProjectLyricRetranscriber(this._services);
+
+  final AppServices _services;
+  ProjectTranscriptionWorkflow? _workflow;
+
+  ProjectTranscriptionWorkflow get _activeWorkflow =>
+      _workflow ??= _services.createProjectTranscriptionWorkflow();
+
+  @override
+  Stream<LyricRetranscriptionProgress> get progressStream =>
+      _activeWorkflow.progressStream.map(
+        (progress) => LyricRetranscriptionProgress(
+          fraction: progress.displayFraction,
+          stageLabel: _retranscribeStageLabel(progress.step, progress.stage),
+          message: progress.message,
+        ),
+      );
+
+  @override
+  Future<void> retranscribeProject(String projectId) async {
+    final config = await _services.transcriptionSettingsStore.load();
+    if (config == null) {
+      throw const LyricRetranscriptionUnavailableException(
+        '尚未配置本地转写运行时，请先到「设置 › 语音转写」完成配置。',
+      );
+    }
+    final status = await _services.asrRuntimeManager.inspect(config);
+    if (!status.isBaselineReady) {
+      throw const LyricRetranscriptionUnavailableException(
+        '本地语音识别环境尚未就绪，请先到「设置 › 语音转写」准备运行环境。',
+      );
+    }
+    try {
+      await _activeWorkflow.transcribeProject(projectId);
+    } on TranscriptionException catch (error) {
+      if (error.kind == TranscriptionFailureKind.cancelled) {
+        throw LyricRetranscriptionCancelledException(error.message);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> cancel() => _activeWorkflow.cancel();
+}
+
+String _retranscribeStageLabel(
+  TranscriptionRunStep? step,
+  TranscriptionStage stage,
+) {
+  if (step != null) {
+    return switch (step) {
+      TranscriptionRunStep.preparing => '准备识别环境',
+      TranscriptionRunStep.separating => '分离人声与伴奏',
+      TranscriptionRunStep.recognizing => '识别歌词与对齐时间',
+      TranscriptionRunStep.checking => '对照人声核查草稿',
+      TranscriptionRunStep.fillingGaps => '补全漏唱段落',
+      TranscriptionRunStep.saving => '保存识别草稿',
+    };
+  }
+  return switch (stage) {
+    TranscriptionStage.validating => '校验音频与环境',
+    TranscriptionStage.preprocessing => '预处理音频',
+    TranscriptionStage.loadingModel => '加载识别模型',
+    TranscriptionStage.transcribing => '识别歌词文本',
+    TranscriptionStage.aligning => '对齐逐字时间',
+    TranscriptionStage.fallback => '运行备选识别引擎',
+    TranscriptionStage.parsing => '整理歌词草稿',
+    TranscriptionStage.completed => '识别完成',
+    TranscriptionStage.cancelled => '已取消',
+    TranscriptionStage.failed => '识别失败',
+  };
 }
 
 /// The lyric sites 一键校对 searches. Requests honour the same system or

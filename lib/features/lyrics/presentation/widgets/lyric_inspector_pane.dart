@@ -479,6 +479,7 @@ class _LineInspectorState extends State<LineInspector> {
           if (widget.onReviewDecision != null &&
               widget.line.id?.isNotEmpty == true &&
               !(widget.secondarySuggestion != null && !widget.isReviewed)) ...[
+            const SizedBox(height: AppSpacing.md),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(

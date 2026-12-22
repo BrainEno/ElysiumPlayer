@@ -87,6 +87,8 @@ class LyricEditorContent extends StatelessWidget {
   final LyricLineEditActions edits;
   final LyricAuditionControls audition;
   final VoidCallback onExport;
+  final VoidCallback? onRetranscribe;
+  final VoidCallback? onClearLyrics;
   final int focusRequestId;
   final int? focusLineIndex;
   final Set<int> manuallyEditedLineIndices;
@@ -109,6 +111,8 @@ class LyricEditorContent extends StatelessWidget {
     required this.edits,
     required this.audition,
     required this.onExport,
+    this.onRetranscribe,
+    this.onClearLyrics,
     required this.focusRequestId,
     required this.focusLineIndex,
     this.manuallyEditedLineIndices = const {},
@@ -425,6 +429,8 @@ class LyricEditorContent extends StatelessWidget {
                 redoLabel: history.availableRedoLabel,
                 canExport: document.lines.isNotEmpty,
                 onExport: onExport,
+                onRetranscribe: onRetranscribe,
+                onClearLyrics: document.lines.isNotEmpty ? onClearLyrics : null,
                 onJumpToLine: jumpToLine,
                 onInsertAtPlayback: player.belongsToProject
                     ? edits.onInsertAtPlayback
@@ -491,7 +497,10 @@ class LyricEditorContent extends StatelessWidget {
                 ),
                 Expanded(
                   child: document.lines.isEmpty
-                      ? _EmptyLyricsState(onAddLine: edits.onAddLine)
+                      ? _EmptyLyricsState(
+                          onAddLine: edits.onAddLine,
+                          onRetranscribe: onRetranscribe,
+                        )
                       : LayoutBuilder(
                           builder: (context, constraints) {
                             final layout = AppResponsive.fromConstraints(
@@ -522,6 +531,9 @@ class LyricEditorContent extends StatelessWidget {
                                     onAutoProofread: proofread.onAutoProofread,
                                     onVocalCheckAction:
                                         proofread.onVocalCheckAction,
+                                    onRetranscribe: onRetranscribe,
+                                    showAutoProofreadButton:
+                                        spec.isCompactOrMedium || spec.isShort,
                                     // Through the unsaved-edits check.
                                     onBackToProject:
                                         Navigator.of(context).canPop()
@@ -766,28 +778,47 @@ class _BottomBar extends StatelessWidget {
 
 class _EmptyLyricsState extends StatelessWidget {
   final VoidCallback onAddLine;
+  final VoidCallback? onRetranscribe;
 
-  const _EmptyLyricsState({required this.onAddLine});
+  const _EmptyLyricsState({required this.onAddLine, this.onRetranscribe});
 
   @override
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
+    final retranscribe = onRetranscribe;
+    final minSize = Size(
+      spec.minimumInteractiveExtent,
+      spec.minimumInteractiveExtent,
+    );
     return AppEmptyState(
       icon: Icons.lyrics_outlined,
       title: '这个工程还没有歌词',
-      message: '可以先返回工程页运行自动识别，也可以从这里手动建立第一行歌词。',
+      message: retranscribe != null
+          ? '可以直接在这里重新识别整首歌词，或手动建立第一行歌词。'
+          : '可以先返回工程页运行自动识别，也可以从这里手动建立第一行歌词。',
       actions: [
-        FilledButton.icon(
-          onPressed: onAddLine,
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('添加第一行'),
-          style: FilledButton.styleFrom(
-            minimumSize: Size(
-              spec.minimumInteractiveExtent,
-              spec.minimumInteractiveExtent,
-            ),
+        if (retranscribe != null)
+          FilledButton.icon(
+            key: const ValueKey('lyric_editor_empty_retranscribe'),
+            onPressed: retranscribe,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('重新识别歌词'),
+            style: FilledButton.styleFrom(minimumSize: minSize),
           ),
-        ),
+        if (retranscribe != null)
+          OutlinedButton.icon(
+            onPressed: onAddLine,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('添加第一行'),
+            style: OutlinedButton.styleFrom(minimumSize: minSize),
+          )
+        else
+          FilledButton.icon(
+            onPressed: onAddLine,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('添加第一行'),
+            style: FilledButton.styleFrom(minimumSize: minSize),
+          ),
       ],
     );
   }

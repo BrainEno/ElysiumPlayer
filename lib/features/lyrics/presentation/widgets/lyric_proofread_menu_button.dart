@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/theme/color_tokens.dart';
 import 'auto_proofread_dialogs.dart';
 import 'lyric_asr_loop_dialog.dart';
 import 'lyric_batch_text_edit.dart';
 import 'lyric_editor_actions.dart';
+import 'lyric_editor_menu_style.dart';
 import 'lyric_find_replace_dialog.dart';
 import 'lyric_missed_repeat_dialog.dart';
 import 'lyric_pace_check_dialog.dart';
@@ -125,6 +125,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
     this.onUndoAlignment,
     this.onRestoreBackup,
     this.compact = false,
+    this.excludePromotedToolbarActions = false,
   });
 
   /// The menu for the editor's [actions] group.
@@ -137,6 +138,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
     LyricProofreadActions actions, {
     Key? key,
     bool compact = false,
+    bool excludePromotedToolbarActions = false,
   }) {
     final open = actions.onBatchTextTool;
     VoidCallback? tool(LyricBatchTextTool value) =>
@@ -144,6 +146,7 @@ class LyricProofreadMenuButton extends StatelessWidget {
     return LyricProofreadMenuButton(
       key: key,
       compact: compact,
+      excludePromotedToolbarActions: excludePromotedToolbarActions,
       onAutoProofread: actions.onAutoProofread,
       onSmartProofread: actions.onSmartProofread,
       onReferenceAlignment: actions.onReferenceAlignment,
@@ -235,6 +238,10 @@ class LyricProofreadMenuButton extends StatelessWidget {
   /// Icon-only variant for the app bar on narrow layouts.
   final bool compact;
 
+  /// Omits `一键校对` and `本地代理校对（MCP）` when the wide toolbar already
+  /// renders them right beside this menu, avoiding duplicate entries.
+  final bool excludePromotedToolbarActions;
+
   static const String label = '校对';
 
   /// Menu title of the no-reference proposal flow ([onSmartProofread]).
@@ -243,35 +250,52 @@ class LyricProofreadMenuButton extends StatelessWidget {
   /// Its menu subtitle: when to use it, in plain words.
   static const String smartProofreadDetail = '没有歌词原文时用；按识别结果给出逐行修改建议，确认后才应用';
 
+  static const double _kMenuWidth = 392;
+  static const double _kSubmenuWidth = 368;
+  static const double _kItemContentWidth = _kMenuWidth - 32;
+  static const double _kSubmenuTriggerContentWidth = _kMenuWidth - 68;
+  static const double _kSubmenuItemContentWidth = _kSubmenuWidth - 32;
+
   @override
   Widget build(BuildContext context) {
     final groups = _groups();
     if (groups.isEmpty) return const SizedBox.shrink();
 
     return MenuAnchor(
-      style: const MenuStyle(
-        minimumSize: WidgetStatePropertyAll(Size(372, 0)),
-        maximumSize: WidgetStatePropertyAll(Size(372, 560)),
-        visualDensity: VisualDensity.compact,
-      ),
+      alignmentOffset: const Offset(0, 6),
+      style: lyricEditorMenuStyle(width: _kMenuWidth),
       menuChildren: [
         for (final (index, group) in groups.indexed) ...[
-          if (index > 0) const Divider(height: 1),
+          if (index > 0) const LyricMenuDivider(),
           if (group.$1.collapsed)
             SubmenuButton(
-              style: _kRowButtonStyle,
-              menuChildren: [for (final item in group.$2) _menuItem(item)],
-              child: _MenuLabel(
+              style: lyricEditorMenuItemStyle(minWidth: _kMenuWidth),
+              menuStyle: lyricEditorMenuStyle(width: _kSubmenuWidth),
+              menuChildren: [
+                for (final item in group.$2)
+                  _menuItem(
+                    item,
+                    minWidth: _kSubmenuWidth,
+                    contentWidth: _kSubmenuItemContentWidth,
+                  ),
+              ],
+              child: LyricMenuRowContent(
                 icon: group.$1 == LyricProofreadGroup.checks
                     ? Icons.checklist_rounded
                     : Icons.explore_outlined,
                 title: group.$1.label,
                 detail: group.$1.detail,
+                width: _kSubmenuTriggerContentWidth,
               ),
             )
           else ...[
-            _GroupHeader(group.$1.label),
-            for (final item in group.$2) _menuItem(item),
+            LyricMenuSectionHeader(group.$1.label),
+            for (final item in group.$2)
+              _menuItem(
+                item,
+                minWidth: _kMenuWidth,
+                contentWidth: _kItemContentWidth,
+              ),
           ],
         ],
       ],
@@ -292,7 +316,9 @@ class LyricProofreadMenuButton extends StatelessWidget {
           );
         }
         return Tooltip(
-          message: '校对：一键校对、文本整理、单项检查与回滚',
+          message: excludePromotedToolbarActions
+              ? '更多校对工具：手动对齐、文本整理、单项检查与回滚'
+              : '校对：一键校对、文本整理、单项检查与回滚',
           child: FilledButton.tonalIcon(
             onPressed: open,
             icon: const Icon(Icons.spellcheck_rounded, size: 18),
@@ -303,13 +329,21 @@ class LyricProofreadMenuButton extends StatelessWidget {
     );
   }
 
-  /// One aligned row: a fixed-width icon column, then the title and the
-  /// one-line explanation, both left-aligned on the same edge and clipped to
-  /// one line so every row shares one height (round 68 layout pass).
-  static Widget _menuItem(_ProofreadMenuItem item) => MenuItemButton(
-    style: _kRowButtonStyle,
+  /// One aligned menu entry with a bounded content width so descriptions wrap
+  /// cleanly instead of clipping at the menu border.
+  static Widget _menuItem(
+    _ProofreadMenuItem item, {
+    required double minWidth,
+    required double contentWidth,
+  }) => MenuItemButton(
+    style: lyricEditorMenuItemStyle(minWidth: minWidth),
     onPressed: item.onPressed,
-    child: _MenuLabel(icon: item.icon, title: item.title, detail: item.detail),
+    child: LyricMenuRowContent(
+      icon: item.icon,
+      title: item.title,
+      detail: item.detail,
+      width: contentWidth,
+    ),
   );
 
   /// Available entries per group; groups without any entry are left out.
@@ -343,6 +377,11 @@ class LyricProofreadMenuButton extends StatelessWidget {
     for (final group in LyricProofreadGroup.values) {
       final items = <_ProofreadMenuItem>[];
       for (final action in LyricProofreadAction.values) {
+        if (excludePromotedToolbarActions &&
+            (action == LyricProofreadAction.autoProofread ||
+                action == LyricProofreadAction.agentWorkbench)) {
+          continue;
+        }
         final callback = actions[action];
         if (callback == null || action.group != group) continue;
         final text = _textFor(action);
@@ -477,15 +516,6 @@ class LyricProofreadMenuButton extends StatelessWidget {
   }
 }
 
-/// One button row: the same width and padding on every entry so the icon
-/// column and both text lines line up across sections and submenus.
-const ButtonStyle _kRowButtonStyle = ButtonStyle(
-  padding: WidgetStatePropertyAll(
-    EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-  ),
-  minimumSize: WidgetStatePropertyAll(Size(348, 0)),
-);
-
 class _ProofreadMenuItem {
   const _ProofreadMenuItem({
     required this.title,
@@ -498,102 +528,4 @@ class _ProofreadMenuItem {
   final String? detail;
   final IconData icon;
   final VoidCallback onPressed;
-}
-
-/// Non-interactive section title inside the menu, on the same grid as the
-/// rows: 22 px icon column + 10 px gap + label column.
-class _GroupHeader extends StatelessWidget {
-  const _GroupHeader(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Semantics(
-      header: true,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: SizedBox(
-          width: 324,
-          child: Row(
-            children: [
-              const SizedBox(width: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: AppColors.textSecondary,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The aligned content of a row or submenu entry: fixed icon column, then a
-/// single-line title over a single-line explanation. Both lines clip with an
-/// ellipsis instead of wrapping, so every row keeps one height and the menu
-/// reads as one grid (round 68 layout pass).
-class _MenuLabel extends StatelessWidget {
-  const _MenuLabel({
-    required this.title,
-    required this.detail,
-    this.icon = Icons.chevron_right_rounded,
-  });
-
-  final String title;
-  final String? detail;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        SizedBox(
-          width: 22,
-          child: Icon(icon, size: 18, color: AppColors.textSecondary),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (detail != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    detail!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: AppColors.textTertiary,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 }
