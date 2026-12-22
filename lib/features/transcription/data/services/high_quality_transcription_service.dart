@@ -1937,7 +1937,11 @@ class HighQualityTranscriptionService implements TranscriptionService {
 
     // Require meaningful overlap across the matched span (>= 35% of secondary
     // duration).
-    final overlapMsTotal = _unionOverlapMs(secondary, primaryLines, overlapping);
+    final overlapMsTotal = _unionOverlapMs(
+      secondary,
+      primaryLines,
+      overlapping,
+    );
     if (overlapMsTotal < secMs * 0.35) return null;
 
     final joinedPrimaryText = [

@@ -6,7 +6,10 @@ import '../../../../core/theme/spacing_tokens.dart';
 /// Shared rounded surface, elevation, border, and breathing room for lyric
 /// editor dropdown menus (`⋮`, `校对`, `偏移`) so they read as one polished
 /// system instead of cramped, unbordered Material defaults.
-MenuStyle lyricEditorMenuStyle({required double width, double maxHeight = 560}) {
+MenuStyle lyricEditorMenuStyle({
+  required double width,
+  double maxHeight = 560,
+}) {
   return MenuStyle(
     backgroundColor: WidgetStatePropertyAll(AppColors.bgElevated),
     surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
