@@ -1053,18 +1053,24 @@ class HighQualityTranscriptionService implements TranscriptionService {
     final hasUsableQwenText = qwenText.trim().isNotEmpty;
     final qwenHasModelConfidence =
         qwenConfidenceSource == LyricConfidenceSource.model;
+    final qwenCanRescueUnscored =
+        qwenConfidenceSource == LyricConfidenceSource.unscored ||
+        (qwenConfidenceSource == LyricConfidenceSource.heuristic &&
+            qwenConfidence <= 0);
 
     // qwen3-asr-rs normally returns unscored lines (no calibrated token
     // probabilities). Do not block Qwen from rescuing a clearly looping or
-    // low-confidence Whisper segment just because Qwen lacks a model score;
-    // when Qwen is unscored, keep the rescued row heuristic (65) so it stays
-    // visible for review rather than claiming certainty.
-    if (timingCompatible &&
+    // low-confidence model-scored Whisper segment just because Qwen lacks a
+    // model score; keep heuristic-scored fallbacks gated as before, and mark
+    // rescued rows heuristic (65) so they stay visible for review.
+    if (whisperLine.confidenceSource == LyricConfidenceSource.model &&
+        timingCompatible &&
         whisperSuspicious &&
         !qwenSuspicious &&
         hasUsableQwenText &&
         similarity < 0.82 &&
-        (!qwenHasModelConfidence || qwenConfidence >= 55)) {
+        (qwenCanRescueUnscored ||
+            (qwenHasModelConfidence && qwenConfidence >= 55))) {
       return _AlternativeDecision(
         useAlternative: true,
         outputConfidence: qwenHasModelConfidence
@@ -1080,8 +1086,9 @@ class HighQualityTranscriptionService implements TranscriptionService {
         !qwenSuspicious &&
         hasUsableQwenText &&
         similarity < 0.75 &&
-        (!qwenHasModelConfidence ||
-            qwenConfidence >= whisperLine.confidence + 12)) {
+        (qwenCanRescueUnscored ||
+            (qwenHasModelConfidence &&
+                qwenConfidence >= whisperLine.confidence + 12))) {
       return _AlternativeDecision(
         useAlternative: true,
         outputConfidence: qwenHasModelConfidence
