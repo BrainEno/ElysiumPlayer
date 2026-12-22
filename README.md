@@ -1,6 +1,26 @@
+<div align="center">
+
 # Elysium Player
 
-**A local-first music player, lyric workspace, and KTV production toolkit built with Flutter.**
+**A local-first music player, dual-engine ASR lyric workspace, KTV studio, and LAN Media Hub built with Flutter.**
+
+<p>
+  <img src="https://img.shields.io/badge/Flutter-3.47.7-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter 3.47.7" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-4B5563?style=flat-square" alt="Cross-platform" />
+  <img src="https://img.shields.io/badge/ASR-Whisper.cpp%20%2B%20Qwen3--ASR-412991?style=flat-square" alt="Whisper.cpp + Qwen3-ASR" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/BrainEno/ElysiumPlayer?style=flat-square&color=181717" alt="License" /></a>
+</p>
+
+<p>
+  <a href="#features">Features</a> ·
+  <a href="#platform-overview">Platforms</a> ·
+  <a href="#install-or-run">Install / Build</a> ·
+  <a href="#local-asr-requirements">Local ASR</a> ·
+  <a href="#media-hub-security">Media Hub Security</a> ·
+  <a href="#development-and-tests">Development</a>
+</p>
+
+</div>
 
 Elysium Player combines everyday local music playback with editable synchronized lyrics and desktop-first tools for transcription, alignment, and KTV recording. Your library and project files remain local; online access is needed only for tasks such as downloading runtimes or models.
 
@@ -34,8 +54,8 @@ If a release build for your platform is published, use the repository's **Releas
 3. Clone the repository and restore packages:
 
    ```bash
-   git clone https://github.com/BrainEno/lyric-forge-ktv.git
-   cd lyric-forge-ktv
+   git clone https://github.com/BrainEno/ElysiumPlayer.git
+   cd ElysiumPlayer
    flutter --version
    flutter pub get
    ```
