@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../lyrics/domain/services/chinese_script_unification_service.dart';
+import '../../../lyrics/domain/services/smart_lyric_line_splitter.dart';
 import '../../../player/domain/repositories/local_media_metadata_repository.dart';
 import '../../../player/domain/services/audio_path_canonicalizer.dart';
 import '../../../player/domain/services/playback_lyrics_project_linker.dart';
@@ -69,6 +70,7 @@ class LocalProjectTranscriptionWorkflow
   final PlaybackSessionService _playbackSession;
   final AudioPathCanonicalizer _pathCanonicalizer;
   final ChineseScriptUnificationService _scriptUnification;
+  final SmartLyricLineSplitter _lineSplitter;
 
   /// Optional lead-vocal separation before recognition (D-043). Null keeps
   /// the earlier behaviour: recognise the imported stem or the mix.
@@ -108,6 +110,7 @@ class LocalProjectTranscriptionWorkflow
     required AudioPathCanonicalizer pathCanonicalizer,
     ChineseScriptUnificationService scriptUnification =
         const ChineseScriptUnificationService(),
+    SmartLyricLineSplitter lineSplitter = const SmartLyricLineSplitter(),
     ProjectVocalSeparator? vocalSeparator,
     TranscriptionVocalCheck? vocalCheck,
     TranscriptionVocalGapFill? vocalGapFill,
@@ -122,6 +125,7 @@ class LocalProjectTranscriptionWorkflow
        _playbackSession = playbackSession,
        _pathCanonicalizer = pathCanonicalizer,
        _scriptUnification = scriptUnification,
+       _lineSplitter = lineSplitter,
        _vocalSeparator = vocalSeparator,
        _vocalCheck = vocalCheck,
        _vocalGapFill = vocalGapFill,
@@ -576,14 +580,18 @@ class LocalProjectTranscriptionWorkflow
           TranscriptSanity.metadataKey: sanity.toJson(),
         },
       );
+      // Split over-long multi-clause ASR lines using word timestamps without
+      // mutating the raw ASR artifact or independent evidence.
+      final splitResult = _lineSplitter.splitDocument(recognizedLyrics);
+      final splitLyrics = splitResult.document;
       // A fresh draft has no manual edits, so the script preference can be
       // applied here once. Only line text changes, and the conversion is
       // recorded so independent ASR evidence still matches the draft.
       final scriptPlan = _scriptUnification.plan(
-        recognizedLyrics,
+        splitLyrics,
         preference: runtimeConfig.chineseScriptPreference,
       );
-      final editableLyrics = scriptPlan.applyTo(recognizedLyrics);
+      final editableLyrics = scriptPlan.applyTo(splitLyrics);
       final latest = await _projectRepository.getProjectById(projectId);
       if (latest == null) {
         throw const TranscriptionException.input('识别完成，但工程已经不存在');
@@ -629,6 +637,11 @@ class LocalProjectTranscriptionWorkflow
               'vocalSeparation': separation?.toJson(),
               'vocalCheck': checked?.report.toJson(),
               'vocalGapFill': gapFill?.report.toJson(),
+              if (splitResult.changed)
+                'smartLineSplit': {
+                  'splitLineCount': splitResult.splitLineCount,
+                  'addedLineCount': splitResult.addedLineCount,
+                },
               'normalizedAudioPath': effectiveResult.normalizedAudioPath,
               'rawJsonPath': effectiveResult.rawJsonPath,
               'primaryModel':
