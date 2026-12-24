@@ -195,14 +195,39 @@ Future<void> _evalSong(Map<String, String> flags) async {
   );
 }
 
-Future<void> _abSong(Map<String, String> flags) async {
-  final abReport = await runAbBenchmark(flags: flags);
-  if (abReport == null) return;
+/// Executes the `ab-song` CLI workflow and returns the process exit code
+/// (`0` for a valid A/B run, `1` for an invalid A/B run, or the active
+/// non-zero error/cancellation code when [runAbBenchmark] returns `null`).
+Future<int> runAbSongCli({
+  required Map<String, String> flags,
+  BenchmarkPipelineDependencies dependencies =
+      const BenchmarkPipelineDependencies(),
+  void Function(String line)? logError,
+}) async {
+  final abReport = await runAbBenchmark(
+    flags: flags,
+    dependencies: dependencies,
+  );
+  if (abReport == null) {
+    return exitCode != 0 ? exitCode : 1;
+  }
   if (abReport['abValid'] != true) {
-    stderr.writeln(
-      'A/B run invalid: ${(abReport['invalidReasons'] as List?)?.join('; ')}',
-    );
-    exitCode = 1;
+    final msg =
+        'A/B run invalid: ${(abReport['invalidReasons'] as List?)?.join('; ')}';
+    if (logError != null) {
+      logError(msg);
+    } else {
+      stderr.writeln(msg);
+    }
+    return 1;
+  }
+  return 0;
+}
+
+Future<void> _abSong(Map<String, String> flags) async {
+  final code = await runAbSongCli(flags: flags);
+  if (code != 0) {
+    exitCode = code;
   }
 }
 
@@ -374,6 +399,7 @@ Future<Map<String, dynamic>?> runBenchmarkEvaluation({
   Map<String, dynamic>? smartSplitSummary;
   var retriedOnOriginalMix = false;
   var vocalSeparationSucceeded = false;
+  String? mixRetryReason;
 
   final reusePath = flags['reuse-asr'];
   if (reusePath != null) {
@@ -737,6 +763,16 @@ Future<Map<String, dynamic>?> runBenchmarkEvaluation({
             workingDoc = mixResult.lyrics;
             afterGapFillDoc = null;
             retriedOnOriginalMix = true;
+            final sanityReasons = <String>[
+              if (sanity.sparseLines) 'sparse_lines',
+              if (sanity.sparseText) 'sparse_text',
+              if (sanity.creditLikeOnly) 'credit_like_only',
+              if (sanity.loopDominated) 'loop_dominated',
+              if (vocalProfileUnreliable) 'unreliable_vocal_profile',
+            ];
+            mixRetryReason = sanityReasons.isEmpty
+                ? 'transcript_sanity_suspect'
+                : sanityReasons.join(',');
           }
         }
       }
@@ -1011,6 +1047,7 @@ Future<Map<String, dynamic>?> runBenchmarkEvaluation({
     'actualAsrEngines': engineTelemetry.actualAsrEngines,
     'actualSeparationProvider': separationOutcome?.provider,
     if (retriedOnOriginalMix) 'retriedOnOriginalMix': true,
+    'mixRetryReason': ?mixRetryReason,
     'vocalSeparation': separationOutcome?.toJson(),
     'vocalStemAudit': stemAuditReport?.toJson(),
     'spokenLanguage': spokenLanguage?.toJson(),

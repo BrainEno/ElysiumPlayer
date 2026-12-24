@@ -543,9 +543,10 @@ Directory resolveSeparatorRootDirectory({
 /// Path B (full vocal-separation pipeline) run reports.
 ///
 /// Validates that both paths share the exact same `audioSha256` and
-/// `referenceSha256`, and marks the comparison invalid when Path B vocal
-/// separation failed so a degraded fallback is never presented as a valid
-/// vocal-separation A/B success.
+/// `referenceSha256`, and that Path B's final ASR input was actually the
+/// separated vocal stem (`inputAudioKind == 'separated_vocal'`) without
+/// falling back to the original mix (`retriedOnOriginalMix != true`) or
+/// failing vocal separation (`vocalSeparationSucceeded != false`).
 Map<String, dynamic> buildAbComparisonReport({
   required String title,
   required String artist,
@@ -572,19 +573,35 @@ Map<String, dynamic> buildAbComparisonReport({
       referenceSha256 == null ||
       (pathA['referenceSha256'] == referenceSha256 &&
           pathB['referenceSha256'] == referenceSha256);
+  final pathBEffectiveInputAudioKind =
+      pathB['inputAudioKind']?.toString() ??
+      BenchmarkAudioInputKind.mix.wireName;
+  final pathBRetriedOnOriginalMix = pathB['retriedOnOriginalMix'] == true;
+  final pathBUsedSeparatedVocal =
+      pathBEffectiveInputAudioKind ==
+      BenchmarkAudioInputKind.separatedVocal.wireName;
+  final pathBSeparationFailed = pathB['vocalSeparationSucceeded'] == false;
   final pathBSepOk =
-      pathB['vocalSeparationSucceeded'] == true ||
-      pathB['inputAudioKind'] ==
-          BenchmarkAudioInputKind.separatedVocal.wireName;
+      pathBUsedSeparatedVocal &&
+      !pathBRetriedOnOriginalMix &&
+      !pathBSeparationFailed;
 
   final invalidReasons = <String>[
     if (!sameAudio) 'Path A and Path B audio SHA-256 mismatch',
     if (!sameRef) 'Path A and Path B reference lyric SHA-256 mismatch',
-    if (!pathBSepOk)
+    if (pathBRetriedOnOriginalMix)
+      'Path B fell back to original mix via safety-net retry '
+          '(retriedOnOriginalMix=true, final inputAudioKind=$pathBEffectiveInputAudioKind'
+          '${pathB['mixRetryReason'] != null ? ', reason=${pathB['mixRetryReason']}' : ''})'
+    else if (!pathBUsedSeparatedVocal)
+      'Path B final ASR input was "$pathBEffectiveInputAudioKind" instead of '
+          '"${BenchmarkAudioInputKind.separatedVocal.wireName}" '
+          '(${(pathB['vocalSeparation'] as Map?)?['failure'] ?? (pathB['vocalSeparation'] as Map?)?['status'] ?? pathB['status'] ?? 'unknown'})'
+    else if (pathBSeparationFailed)
       'Path B vocal separation did not produce a usable vocal stem '
           '(${(pathB['vocalSeparation'] as Map?)?['failure'] ?? (pathB['vocalSeparation'] as Map?)?['status'] ?? 'unknown'})',
   ];
-  final abValid = invalidReasons.isEmpty;
+  final abValid = invalidReasons.isEmpty && pathBSepOk;
 
   double? delta(Object? bVal, Object? aVal) {
     if (!abValid || bVal is! num || aVal is! num) return null;
@@ -602,6 +619,18 @@ Map<String, dynamic> buildAbComparisonReport({
     'status': abValid ? 'ok' : 'invalid_ab_run',
     'abValid': abValid,
     if (invalidReasons.isNotEmpty) 'invalidReasons': invalidReasons,
+    'validityDiagnostics': <String, dynamic>{
+      'sameAudioSha256': sameAudio,
+      'sameReferenceSha256': sameRef,
+      'pathBVocalSeparationSucceeded': pathB['vocalSeparationSucceeded'],
+      'pathBEffectiveInputAudioKind': pathBEffectiveInputAudioKind,
+      'pathBUsedSeparatedVocal': pathBUsedSeparatedVocal,
+      'pathBRetriedOnOriginalMix': pathBRetriedOnOriginalMix,
+      if (pathB['mixRetryReason'] != null)
+        'pathBMixRetryReason': pathB['mixRetryReason'],
+      'pathBStatus': pathB['status'],
+      'pathBSeparationProvider': pathB['actualSeparationProvider'],
+    },
     'title': title,
     'artist': artist,
     'language': language,
@@ -663,8 +692,13 @@ String renderAbComparisonMarkdown(List<Map<String, dynamic>> abReports) {
     ..writeln('# LyricForgeKTV A/B Vocal Separation Benchmark')
     ..writeln();
 
+  final validReports = <Map<String, dynamic>>[];
+  final invalidReports = <Map<String, dynamic>>[];
   for (final report in abReports) {
-    if (report['abValid'] == false) {
+    if (report['abValid'] == true) {
+      validReports.add(report);
+    } else {
+      invalidReports.add(report);
       final reasons = (report['invalidReasons'] as List?)?.join('; ') ?? '';
       buf.writeln(
         '> **WARNING (${report['title']})**: Invalid A/B comparison — $reasons',
@@ -673,13 +707,15 @@ String renderAbComparisonMarkdown(List<Map<String, dynamic>> abReports) {
     }
   }
 
-  buf
-    ..writeln(
-      '| Song | Path | Status | Input | Provider | Engines | Raw CER/WER | GapFill CER/WER | SmartSplit CER/WER | Final CER/WER | Lines (Raw→Split→Final) | Split Events | Missing / Extra | Timeline Issues (Raw→Final) | Sep Time | Stem Measure / Audit | ASR Inference | Total Time | Cache (Stem/ASR) |',
-    )
-    ..writeln(
-      '| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | :---: | ---: | :---: | :---: | ---: | :---: | ---: | ---: | :---: |',
-    );
+  void writeTableHeader() {
+    buf
+      ..writeln(
+        '| Song | Path | Status | Input | Provider | Engines | Raw CER/WER | GapFill CER/WER | SmartSplit CER/WER | Final CER/WER | Lines (Raw→Split→Final) | Split Events | Missing / Extra | Timeline Issues (Raw→Final) | Sep Time | Stem Measure / Audit | ASR Inference | Total Time | Cache (Stem/ASR) |',
+      )
+      ..writeln(
+        '| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | :---: | ---: | :---: | :---: | ---: | :---: | ---: | ---: | :---: |',
+      );
+  }
 
   void writeRow(String song, String label, Map<String, dynamic> run) {
     final stages = run['stages'] as Map<String, dynamic>;
@@ -730,10 +766,32 @@ String renderAbComparisonMarkdown(List<Map<String, dynamic>> abReports) {
     );
   }
 
-  for (final report in abReports) {
-    final title = report['title']?.toString() ?? 'Unknown';
-    writeRow(title, 'A (Mix)', report['pathA'] as Map<String, dynamic>);
-    writeRow(title, 'B (Vocal Sep)', report['pathB'] as Map<String, dynamic>);
+  if (validReports.isNotEmpty) {
+    writeTableHeader();
+    for (final report in validReports) {
+      final title = report['title']?.toString() ?? 'Unknown';
+      writeRow(title, 'A (Mix)', report['pathA'] as Map<String, dynamic>);
+      writeRow(title, 'B (Vocal Sep)', report['pathB'] as Map<String, dynamic>);
+    }
+  }
+
+  if (invalidReports.isNotEmpty) {
+    if (validReports.isNotEmpty) {
+      buf.writeln();
+    }
+    buf
+      ..writeln('## Invalid A/B Runs (Excluded from Vocal Separation Stats)')
+      ..writeln();
+    writeTableHeader();
+    for (final report in invalidReports) {
+      final title = report['title']?.toString() ?? 'Unknown';
+      final pathB = report['pathB'] as Map<String, dynamic>;
+      final pathBLabel = pathB['retriedOnOriginalMix'] == true
+          ? 'B (Invalid: Mix Retry)'
+          : 'B (Invalid)';
+      writeRow(title, 'A (Mix)', report['pathA'] as Map<String, dynamic>);
+      writeRow(title, pathBLabel, pathB);
+    }
   }
   return buf.toString();
 }

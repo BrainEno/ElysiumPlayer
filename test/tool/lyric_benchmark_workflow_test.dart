@@ -1647,5 +1647,230 @@ void main() {
         }
       },
     );
+
+    // Round 3 P1 regression: vocal separation succeeds, but TranscriptSanity
+    // triggers production safety-net retry on original mix -> invalid A/B run.
+    test(
+      '12: vocal separation succeeds then TranscriptSanity retries on original mix -> invalid A/B, null deltas, warning MD, non-zero CLI exit',
+      () async {
+        final fixture = await _createBenchmarkFixture(
+          referenceLyrics:
+              'Keep your eyes on the road\nYour hands upon the wheel\n',
+        );
+        try {
+          final sepProcs = _FakeSeparatorProcesses();
+          final asr = _RecordingTranscriptionService(
+            onTranscribe: (req) {
+              // Separated vocal stem produces a credit-like suspect transcript
+              // that triggers real TranscriptSanity.creditLikePattern.
+              if (req.inputAudioPath.contains('vocals')) {
+                return _makeDocWithWords(
+                  lines: [
+                    LyricLine(
+                      startTime: const Duration(seconds: 1),
+                      endTime: const Duration(seconds: 3),
+                      text: 'Subtitles by Amara.org',
+                    ),
+                  ],
+                );
+              }
+              return _makeDocWithWords(
+                lines: [
+                  LyricLine(
+                    startTime: const Duration(seconds: 1),
+                    endTime: const Duration(seconds: 4),
+                    text: 'Keep your eyes on the road',
+                  ),
+                  LyricLine(
+                    startTime: const Duration(seconds: 5),
+                    endTime: const Duration(seconds: 8),
+                    text: 'Your hands upon the wheel',
+                  ),
+                ],
+              );
+            },
+          );
+          final deps = BenchmarkPipelineDependencies(
+            createSeparatorRuntime: (_) => _FakeRuntime(),
+            createSeparator:
+                ({required runtime, required auditor, required statsReader}) =>
+                    LocalProjectVocalSeparator(
+                      runtime: runtime,
+                      auditor: auditor,
+                      statsReader: statsReader,
+                      startProcess: sepProcs.start,
+                    ),
+            createLanguageDetector: _FakeLanguageDetector.new,
+            createTranscriptionServices: () => (service: asr, sharedQwen: null),
+            createVocalCheck: () => _FakeVocalCheck(
+              reportBuilder: (_) => alignedCheckReport(fixture.audioPath),
+            ),
+            inspectRuntimeStatus: (cfg, root) async =>
+                _readyRuntimeStatus(cfg, root),
+            probeDuration: (_, _) async => const Duration(seconds: 12),
+            runMcpRoundTrip: false,
+            log: (_) {},
+          );
+
+          final outDir = '${fixture.dir.path}${Platform.pathSeparator}out';
+          final cliErrors = <String>[];
+          final code = await runAbSongCli(
+            flags: {
+              'audio': fixture.audioPath,
+              'ref': fixture.refPath,
+              'settings': fixture.settingsPath,
+              'title': 'Mix Retry Song',
+              'artist': 'The Doors',
+              'out': outDir,
+            },
+            dependencies: deps,
+            logError: cliErrors.add,
+          );
+
+          // CLI must exit non-zero and log the invalid A/B reason.
+          expect(code, 1);
+          expect(cliErrors, isNotEmpty);
+          expect(cliErrors.first, contains('A/B run invalid'));
+
+          // ASR invocations: Path A (mix), Path B attempt 1 (vocals), Path B
+          // safety-net retry (original mix).
+          expect(asr.requests.length, 3);
+          expect(asr.requests[0].inputAudioPath, fixture.audioPath);
+          expect(asr.requests[1].inputAudioPath, contains('vocals'));
+          expect(asr.requests[2].inputAudioPath, fixture.audioPath);
+
+          final abJsonFile = File(
+            '$outDir${Platform.pathSeparator}mix_retry_song'
+            '${Platform.pathSeparator}mix_retry_song.ab.benchmark.json',
+          );
+          expect(await abJsonFile.exists(), isTrue);
+          final ab =
+              jsonDecode(await abJsonFile.readAsString())
+                  as Map<String, dynamic>;
+
+          // A/B validity must fail cleanly without falsifying separation status.
+          expect(ab['abValid'], isFalse);
+          expect(ab['status'], 'invalid_ab_run');
+          final reasons = (ab['invalidReasons'] as List).cast<String>();
+          expect(reasons, isNotEmpty);
+          expect(reasons.join(' '), contains('retriedOnOriginalMix=true'));
+
+          final pathB = ab['pathB'] as Map<String, dynamic>;
+          expect(pathB['vocalSeparationSucceeded'], isTrue);
+          expect(pathB['actualSeparationProvider'], 'dml');
+          expect(pathB['inputAudioKind'], 'mix');
+          expect(pathB['retriedOnOriginalMix'], isTrue);
+          expect(pathB['mixRetryReason'], 'credit_like_only');
+          expect(pathB['status'], 'degraded_mix_retry');
+
+          final diag = ab['validityDiagnostics'] as Map<String, dynamic>;
+          expect(diag['pathBVocalSeparationSucceeded'], isTrue);
+          expect(diag['pathBEffectiveInputAudioKind'], 'mix');
+          expect(diag['pathBUsedSeparatedVocal'], isFalse);
+          expect(diag['pathBRetriedOnOriginalMix'], isTrue);
+          expect(diag['pathBMixRetryReason'], 'credit_like_only');
+          expect(diag['pathBSeparationProvider'], 'dml');
+
+          // Every comparison delta must be null on an invalid A/B run.
+          final cmp = ab['comparison'] as Map<String, dynamic>;
+          expect(cmp.values.every((v) => v == null), isTrue);
+
+          // Markdown must show explicit Invalid A/B warning and isolate the
+          // invalid run from valid vocal-separation rows.
+          final mdFile = File(
+            '$outDir${Platform.pathSeparator}mix_retry_song'
+            '${Platform.pathSeparator}mix_retry_song.ab.md',
+          );
+          final md = await mdFile.readAsString();
+          expect(md, contains('Invalid A/B comparison'));
+          expect(
+            md,
+            contains(
+              '## Invalid A/B Runs (Excluded from Vocal Separation Stats)',
+            ),
+          );
+          expect(md, contains('B (Invalid: Mix Retry)'));
+          expect(md, isNot(contains('B (Vocal Sep)')));
+        } finally {
+          await fixture.dir.delete(recursive: true);
+        }
+      },
+    );
+
+    // Round 3 Part 3: unexpected exceptions surface cleanly (never swallowed
+    // into a fake report) and cancellation produces no fake A/B report.
+    test(
+      '13: unexpected Path B exception propagates without writing a fake A/B report',
+      () async {
+        final fixture = await _createBenchmarkFixture(
+          referenceLyrics: 'Keep your eyes on the road\n',
+        );
+        try {
+          final sepProcs = _FakeSeparatorProcesses();
+          var callCount = 0;
+          final asr = _RecordingTranscriptionService(
+            onTranscribe: (_) {
+              callCount++;
+              if (callCount == 2) {
+                throw StateError('Simulated unexpected ASR crash');
+              }
+              return _makeDocWithWords(
+                lines: [
+                  LyricLine(
+                    startTime: const Duration(seconds: 1),
+                    endTime: const Duration(seconds: 4),
+                    text: 'Keep your eyes on the road',
+                  ),
+                ],
+              );
+            },
+          );
+          final deps = BenchmarkPipelineDependencies(
+            createSeparatorRuntime: (_) => _FakeRuntime(),
+            createSeparator:
+                ({required runtime, required auditor, required statsReader}) =>
+                    LocalProjectVocalSeparator(
+                      runtime: runtime,
+                      auditor: auditor,
+                      statsReader: statsReader,
+                      startProcess: sepProcs.start,
+                    ),
+            createLanguageDetector: _FakeLanguageDetector.new,
+            createTranscriptionServices: () => (service: asr, sharedQwen: null),
+            createVocalCheck: () => _FakeVocalCheck(
+              reportBuilder: (_) => alignedCheckReport(fixture.audioPath),
+            ),
+            inspectRuntimeStatus: (cfg, root) async =>
+                _readyRuntimeStatus(cfg, root),
+            probeDuration: (_, _) async => const Duration(seconds: 12),
+            runMcpRoundTrip: false,
+            log: (_) {},
+          );
+
+          final outDir = '${fixture.dir.path}${Platform.pathSeparator}out';
+          await expectLater(
+            runAbBenchmark(
+              flags: {
+                'audio': fixture.audioPath,
+                'ref': fixture.refPath,
+                'settings': fixture.settingsPath,
+                'title': 'Crash Song',
+                'out': outDir,
+              },
+              dependencies: deps,
+            ),
+            throwsA(isA<StateError>()),
+          );
+
+          final abJsonFile = File(
+            '$outDir${Platform.pathSeparator}crash_song'
+            '${Platform.pathSeparator}crash_song.ab.benchmark.json',
+          );
+          expect(await abJsonFile.exists(), isFalse);
+        } finally {
+          await fixture.dir.delete(recursive: true);
+        }
+      },
+    );
   });
 }
