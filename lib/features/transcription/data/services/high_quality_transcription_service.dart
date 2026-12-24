@@ -1762,18 +1762,21 @@ class HighQualityTranscriptionService implements TranscriptionService {
         });
         continue;
       }
+      final adjustedLine = _clampGrazingSecondaryLine(line, primaryLines);
+      if (adjustedLine == null) continue;
       entries.add(
         _MergedTimelineEntry(
-          line: line.copyWith(
-            confidence: line.confidence.clamp(0, 60).toInt(),
+          line: adjustedLine.copyWith(
+            confidence: adjustedLine.confidence.clamp(0, 60).toInt(),
             // The clamped value is this service's review policy, not the
             // engine's score, so it is labelled as a heuristic.
             confidenceSource: LyricConfidenceSource.heuristic,
           ),
           primaryIndex: null,
           secondaryOnly: true,
-          engineConfidence: line.confidenceSource == LyricConfidenceSource.model
-              ? line.confidence
+          engineConfidence:
+              adjustedLine.confidenceSource == LyricConfidenceSource.model
+              ? adjustedLine.confidence
               : null,
         ),
       );
@@ -1928,10 +1931,49 @@ class HighQualityTranscriptionService implements TranscriptionService {
       return null;
     }
 
+    final secTokens = _comparisonTokens(secondary.text);
+
+    // Single-primary containment guard: when a secondary row overlaps only
+    // one primary row and lies wholly inside its time span, suppress competing
+    // hypotheses, short fuzzy duplicates (e.g. "Moonlight dry" inside
+    // "Moonlight drive baby Moonlight drive"), and sub-second single-token
+    // boundary stubs (e.g. "roll" inside a long Whisper line), while preserving
+    // genuinely novel ad-libs and cross-boundary grazing suggestions.
+    if (overlapping.length == 1) {
+      final idx = overlapping.single;
+      final primaryLine = primaryLines[idx];
+      if (_spanContains(primaryLine, secondary)) {
+        if (secTokens.length <= 1 && secMs < 1000) {
+          return (indices: [idx], reason: 'contained_short_stub');
+        }
+
+        final singlePriTokens = _comparisonTokens(primaryLine.text);
+        if (secTokens.isNotEmpty && singlePriTokens.isNotEmpty) {
+          final singleContainment = _fuzzyTokenContainment(
+            secTokens,
+            singlePriTokens,
+          );
+          if (secTokens.length >= 2 && secTokens.length <= 4) {
+            final hasContentMatch = _hasMatchedContentToken(
+              secTokens,
+              singlePriTokens,
+            );
+            if (singleContainment >= 0.50 && hasContentMatch) {
+              return (indices: [idx], reason: 'contained_fuzzy_duplicate');
+            }
+          } else if (secTokens.length >= 5) {
+            if (singleContainment >= 0.40 ||
+                _hasContiguousTokenRun(secTokens, singlePriTokens, minRun: 3)) {
+              return (indices: [idx], reason: 'contained_competing_hypothesis');
+            }
+          }
+        }
+      }
+    }
+
     // Only apply fuzzy multi-row duplicate suppression to substantial rows
     // (>= 5 tokens or >= 16 runes), so short grazing/re-cut review tests
     // ("seven eight", "the line beneath neon") remain protected.
-    final secTokens = _comparisonTokens(secondary.text);
     final isSubstantial = secTokens.length >= 5 || norm.runes.length >= 16;
     if (!isSubstantial) return null;
 
@@ -2017,6 +2059,100 @@ class HighQualityTranscriptionService implements TranscriptionService {
       if (token != null && token.isNotEmpty) tokens.add(token);
     }
     return tokens;
+  }
+
+  /// Trims minor boundary grazing when a surviving secondary-only row
+  /// slightly overlaps an adjacent primary row, eliminating preventable
+  /// timeline overlaps while preserving genuinely novel nested ad-libs
+  /// (whose entire span sits inside one primary row) untouched.
+  LyricLine? _clampGrazingSecondaryLine(
+    LyricLine secondary,
+    List<LyricLine> primaryLines,
+  ) {
+    const minClampedMs = 300;
+    for (final primary in primaryLines) {
+      if (_spanContains(primary, secondary)) {
+        return secondary;
+      }
+    }
+
+    var start = secondary.startTime;
+    var end = secondary.endTime;
+    for (final primary in primaryLines) {
+      if (primary.startTime < start &&
+          primary.endTime > start &&
+          primary.endTime < end) {
+        start = primary.endTime;
+      }
+      if (primary.startTime > start &&
+          primary.startTime < end &&
+          primary.endTime > end) {
+        end = primary.startTime;
+      }
+    }
+
+    if (start == secondary.startTime && end == secondary.endTime) {
+      return secondary;
+    }
+    if ((end - start).inMilliseconds < minClampedMs) {
+      return null;
+    }
+    final clampedWords = secondary.words.isEmpty
+        ? secondary.words
+        : [
+            for (final word in secondary.words)
+              if (word.end > start && word.start < end)
+                LyricWordTiming(
+                  text: word.text,
+                  start: word.start < start ? start : word.start,
+                  end: word.end > end ? end : word.end,
+                ),
+          ];
+    return secondary.copyWith(
+      startTime: start,
+      endTime: end,
+      words: clampedWords,
+    );
+  }
+
+  static bool _hasMatchedContentToken(
+    List<String> secondary,
+    List<String> primary,
+  ) {
+    for (final sec in secondary) {
+      if (sec.runes.length < 3) continue;
+      for (final pri in primary) {
+        if (sec == pri) return true;
+        if (sec.length >= 4 &&
+            pri.length >= 4 &&
+            (sec.length - pri.length).abs() <= 1 &&
+            _isEditDistanceAtMostOne(sec, pri)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static bool _hasContiguousTokenRun(
+    List<String> secondary,
+    List<String> primary, {
+    required int minRun,
+  }) {
+    if (secondary.length < minRun || primary.length < minRun) return false;
+    for (var i = 0; i <= secondary.length - minRun; i++) {
+      for (var j = 0; j <= primary.length - minRun; j++) {
+        var matched = true;
+        for (var k = 0; k < minRun; k++) {
+          if (secondary[i + k] != primary[j + k]) {
+            matched = false;
+            break;
+          }
+        }
+        if (matched) return true;
+      }
+    }
+    return false;
   }
 
   static double _fuzzyTokenContainment(
