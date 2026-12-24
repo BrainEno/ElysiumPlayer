@@ -15,6 +15,7 @@ import '../../../../core/widgets/app_song_row.dart';
 import '../../../project/domain/models/audio_asset.dart';
 import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_media_metadata.dart';
+import '../../domain/services/auto_online_lyrics_service.dart';
 import '../../domain/services/media_file_names.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../local_library_dependencies.dart';
@@ -43,10 +44,12 @@ class MobileLyricsScreen extends StatefulWidget {
   static const String allPairedMessage = '每首歌都有歌词了。';
   static const String addLyricsHint = '添加歌词';
   static const String playHint = '播放';
+  static const String autoMatchAllLabel = '一键联网配词';
 
   static const Key transferKey = ValueKey('mobile-lyrics:transfer');
   static const Key missingHeaderKey = ValueKey('mobile-lyrics:missing');
   static const Key pairedHeaderKey = ValueKey('mobile-lyrics:paired');
+  static const Key autoMatchAllKey = ValueKey('mobile-lyrics:auto-match-all');
 
   static String songKey(String path) => 'mobile-lyrics:song:$path';
 
@@ -119,11 +122,20 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
   List<MobileLyricsSong> _songs = const [];
   bool _loading = true;
   String? _error;
+  bool _batchMatching = false;
+  bool _batchCancelled = false;
+  AutoOnlineLyricsBatchProgress? _batchProgress;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _batchCancelled = true;
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -158,6 +170,50 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
     await widget.dependencies.playbackSession.playItem(song.playbackItem);
     if (!mounted) return;
     await Navigator.pushNamed(context, Routes.nowPlaying);
+  }
+
+  Future<void> _autoMatchMissing(List<MobileLyricsSong> missing) async {
+    final service = widget.dependencies.autoOnlineLyrics;
+    if (service == null || _batchMatching || missing.isEmpty) return;
+    setState(() {
+      _batchMatching = true;
+      _batchCancelled = false;
+      _batchProgress = AutoOnlineLyricsBatchProgress(
+        completed: 0,
+        total: missing.length,
+        matched: 0,
+        failed: 0,
+        currentTitle: missing.first.title,
+      );
+    });
+    final result = await service.fetchBatch(
+      [for (final song in missing) song.playbackItem],
+      onProgress: (progress) {
+        if (!mounted) return;
+        setState(() => _batchProgress = progress);
+      },
+      isCancelled: () => _batchCancelled || !mounted,
+    );
+    if (!mounted) return;
+    setState(() {
+      _batchMatching = false;
+      _batchProgress = null;
+    });
+    await _load();
+    if (!mounted) return;
+    final String summary;
+    if (result.matched > 0 && result.unmatched > 0) {
+      summary = '联网配词完成：已匹配 ${result.matched} 首，另有 ${result.unmatched} 首需手动搜索';
+    } else if (result.matched > 0) {
+      summary = '联网配词完成：已为 ${result.matched} 首歌曲配好歌词';
+    } else if (result.networkFailed > 0) {
+      summary = '联网配词失败：暂时无法连接歌词服务，请检查网络后重试';
+    } else {
+      summary = '未找到足够把握的在线歌词，可点击歌曲手动搜索或导入';
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(summary)));
   }
 
   @override
@@ -262,7 +318,36 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
                 count: missing.length,
                 gutter: gutter,
                 top: layout.sectionGap,
+                trailing:
+                    missing.isNotEmpty &&
+                        widget.dependencies.autoOnlineLyrics != null
+                    ? TextButton.icon(
+                        key: MobileLyricsScreen.autoMatchAllKey,
+                        onPressed: _batchMatching
+                            ? null
+                            : () => unawaited(_autoMatchMissing(missing)),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: Text(
+                          _batchMatching
+                              ? '配词中…'
+                              : MobileLyricsScreen.autoMatchAllLabel,
+                        ),
+                      )
+                    : null,
               ),
+              if (_batchMatching && _batchProgress != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    gutter,
+                    0,
+                    gutter,
+                    AppSpacing.sm,
+                  ),
+                  child: _BatchMatchProgressCard(
+                    progress: _batchProgress!,
+                    onStop: () => setState(() => _batchCancelled = true),
+                  ),
+                ),
               if (missing.isEmpty)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: gutter),
@@ -300,25 +385,81 @@ class _Header extends StatelessWidget {
     required this.count,
     required this.gutter,
     required this.top,
+    this.trailing,
   });
 
   final String title;
   final int count;
   final double gutter;
   final double top;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsets.fromLTRB(gutter, top, gutter, AppSpacing.sm),
-      child: Semantics(
-        header: true,
-        child: Text(
-          '$title · $count',
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                '$title · $count',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+class _BatchMatchProgressCard extends StatelessWidget {
+  const _BatchMatchProgressCard({required this.progress, required this.onStop});
+
+  final AutoOnlineLyricsBatchProgress progress;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final fraction = progress.total > 0
+        ? (progress.completed / progress.total).clamp(0.0, 1.0)
+        : 0.0;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.bgSurface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+        border: Border.all(color: AppColors.borderMuted),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  progress.currentTitle.isEmpty
+                      ? '正在联网匹配歌词 (${progress.completed}/${progress.total})'
+                      : '正在匹配 (${progress.completed}/${progress.total})：${progress.currentTitle}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(onPressed: onStop, child: const Text('停止')),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          LinearProgressIndicator(value: fraction),
+        ],
       ),
     );
   }

@@ -7,9 +7,11 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../domain/models/playback_state.dart';
 import '../../domain/services/audio_player_service.dart';
+import '../../domain/services/auto_online_lyrics_service.dart';
 import '../../domain/services/playback_lyrics_availability.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../local_library_dependencies.dart';
 import '../playback_screen_dependencies.dart';
 import '../widgets/now_playing_lyrics_project_action.dart';
 import '../widgets/playback_artwork.dart';
@@ -121,6 +123,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         item: item,
                         lyricsResolver: widget.dependencies.lyricsResolver,
                         immersiveKtv: widget.dependencies.immersiveKtv,
+                        autoOnlineLyrics: widget.dependencies.autoOnlineLyrics,
+                        lyricsImport: widget.dependencies.lyricsImport,
                         collectionRepository:
                             widget.dependencies.localCollectionRepository,
                         sessionState: session,
@@ -172,6 +176,8 @@ class _NowPlayingBody extends StatelessWidget {
   final PlaybackItem item;
   final PlaybackLyricsResolver lyricsResolver;
   final ImmersiveKtvDependencies immersiveKtv;
+  final AutoOnlineLyricsService? autoOnlineLyrics;
+  final LyricsImportDependencies? lyricsImport;
   final LocalMediaCollectionRepository collectionRepository;
   final PlaybackSessionState sessionState;
   final PlaybackState playback;
@@ -184,6 +190,8 @@ class _NowPlayingBody extends StatelessWidget {
     required this.item,
     required this.lyricsResolver,
     required this.immersiveKtv,
+    this.autoOnlineLyrics,
+    this.lyricsImport,
     required this.collectionRepository,
     required this.sessionState,
     required this.playback,
@@ -202,6 +210,8 @@ class _NowPlayingBody extends StatelessWidget {
           item: item,
           lyricsResolver: lyricsResolver,
           immersiveKtv: immersiveKtv,
+          autoOnlineLyrics: autoOnlineLyrics,
+          lyricsImport: lyricsImport,
           sessionState: sessionState,
           playback: playback,
           session: session,
@@ -256,6 +266,8 @@ class _NowPlayingCard extends StatelessWidget {
   final PlaybackItem item;
   final PlaybackLyricsResolver lyricsResolver;
   final ImmersiveKtvDependencies immersiveKtv;
+  final AutoOnlineLyricsService? autoOnlineLyrics;
+  final LyricsImportDependencies? lyricsImport;
   final PlaybackSessionState sessionState;
   final PlaybackState playback;
   final PlaybackSessionService session;
@@ -267,6 +279,8 @@ class _NowPlayingCard extends StatelessWidget {
     required this.item,
     required this.lyricsResolver,
     required this.immersiveKtv,
+    this.autoOnlineLyrics,
+    this.lyricsImport,
     required this.sessionState,
     required this.playback,
     required this.session,
@@ -306,6 +320,8 @@ class _NowPlayingCard extends StatelessWidget {
               item: item,
               lyricsResolver: lyricsResolver,
               immersiveKtv: immersiveKtv,
+              autoOnlineLyrics: autoOnlineLyrics,
+              lyricsImport: lyricsImport,
               album: albumText,
               origin: origin,
               sessionState: sessionState,
@@ -364,6 +380,8 @@ class _NowPlayingDetails extends StatelessWidget {
   final PlaybackItem item;
   final PlaybackLyricsResolver lyricsResolver;
   final ImmersiveKtvDependencies immersiveKtv;
+  final AutoOnlineLyricsService? autoOnlineLyrics;
+  final LyricsImportDependencies? lyricsImport;
   final String? album;
   final PlaybackOrigin origin;
   final PlaybackSessionState sessionState;
@@ -377,6 +395,8 @@ class _NowPlayingDetails extends StatelessWidget {
     required this.item,
     required this.lyricsResolver,
     required this.immersiveKtv,
+    this.autoOnlineLyrics,
+    this.lyricsImport,
     required this.album,
     required this.origin,
     required this.sessionState,
@@ -475,6 +495,8 @@ class _NowPlayingDetails extends StatelessWidget {
               item: item,
               lyricsResolver: lyricsResolver,
               immersiveKtv: immersiveKtv,
+              autoOnlineLyrics: autoOnlineLyrics,
+              lyricsImport: lyricsImport,
             ),
           ],
         ),

@@ -297,6 +297,132 @@ class LyricEditorContent extends StatelessWidget {
     jump.jumpTo(target);
   }
 
+  void _stepReview(int? currentIndex, int delta) {
+    final items = review.queue.items;
+    if (items.isEmpty) return;
+    final indices = [for (final item in items) item.lineIndex];
+    final currentPos = currentIndex == null
+        ? -1
+        : indices.indexOf(currentIndex);
+    final nextPos = currentPos < 0
+        ? (delta >= 0 ? 0 : indices.length - 1)
+        : (currentPos + delta + indices.length) % indices.length;
+    review.onSelectLine(indices[nextPos]);
+  }
+
+  void _confirmAndNextReview(int index) {
+    final items = review.queue.items;
+    final indices = [for (final item in items) item.lineIndex];
+    final currentPos = indices.indexOf(index);
+    int? nextTarget;
+    if (indices.length > 1) {
+      if (currentPos >= 0) {
+        nextTarget = indices[(currentPos + 1) % indices.length];
+      } else {
+        nextTarget = indices.first;
+      }
+    }
+    review.onDecision(index, true);
+    if (nextTarget != null && nextTarget != index) {
+      review.onSelectLine(nextTarget);
+    }
+  }
+
+  void _nudgeLine(int index, Duration delta) {
+    if (index < 0 || index >= document.lines.length) return;
+    final line = document.lines[index];
+    final shiftedStart = line.startTime + delta;
+    final newStart = shiftedStart.isNegative ? Duration.zero : shiftedStart;
+    final actualDelta = newStart - line.startTime;
+    if (actualDelta == Duration.zero) return;
+    final shiftedEnd = line.endTime + actualDelta;
+    final minEnd = newStart + const Duration(milliseconds: 100);
+    final newEnd = shiftedEnd > minEnd ? shiftedEnd : minEnd;
+    final newWords = line.words.isEmpty
+        ? line.words
+        : [
+            for (final w in line.words)
+              LyricWordTiming(
+                text: w.text,
+                start: (w.start + actualDelta).isNegative
+                    ? Duration.zero
+                    : w.start + actualDelta,
+                end: (w.end + actualDelta).isNegative
+                    ? Duration.zero
+                    : w.end + actualDelta,
+              ),
+          ];
+    edits.onUpdateLine(
+      index,
+      line.copyWith(startTime: newStart, endTime: newEnd, words: newWords),
+    );
+  }
+
+  Future<void> _showShortcutsDialog(BuildContext context) async {
+    const shortcuts = <(String, String)>[
+      ('F4', '试听 / 重播当前选中行'),
+      ('Ctrl / Cmd + Enter', '确认当前行并跳至下一待复核'),
+      ('Alt + ↑ / ↓', '切换上一条 / 下一条待复核'),
+      ('Alt + ← / →', '当前行时间整体微调 ±100 ms'),
+      ('Ctrl / Cmd + G', '跳转到指定行'),
+      ('Ctrl / Cmd + H', '查找与替换（macOS 为 Cmd+Shift+H）'),
+      ('Ctrl / Cmd + Z', '撤销上一步修改'),
+      ('Ctrl + Shift + Z / Ctrl + Y', '重做修改'),
+      ('Ctrl / Cmd + S', '保存当前修改'),
+      ('Esc', '退出批量选择模式'),
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('校对快捷键'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (keys, desc) in shortcuts)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          desc,
+                          style: Theme.of(dialogContext).textTheme.bodyMedium,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.bgElevated,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Text(
+                          keys,
+                          style: Theme.of(dialogContext).textTheme.labelSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Rebuilt when the batch choice changes as well as with the document.
   @override
   Widget build(BuildContext context) {
@@ -364,6 +490,30 @@ class LyricEditorContent extends StatelessWidget {
     final VoidCallback? jumpToLine = document.lines.isEmpty
         ? null
         : () => unawaited(_jumpToLine(context, jump));
+    final VoidCallback? auditionCurrentLine =
+        selectedIndex != null && project.audioAsset != null
+        ? () => audition.onPreviewLine(selectedIndex)
+        : null;
+    final VoidCallback? nextReviewAction = review.queue.isEmpty
+        ? null
+        : () => _stepReview(selectedIndex, 1);
+    final VoidCallback? previousReviewAction = review.queue.isEmpty
+        ? null
+        : () => _stepReview(selectedIndex, -1);
+    final VoidCallback? confirmAndNextReviewAction =
+        selectedIndex != null &&
+            review.canRecordDecision(
+              selectedIndex,
+              isReviewed: _isLineReviewed(selectedIndex),
+            )
+        ? () => _confirmAndNextReview(selectedIndex)
+        : null;
+    final VoidCallback? nudgeEarlierAction = selectedIndex == null
+        ? null
+        : () => _nudgeLine(selectedIndex, const Duration(milliseconds: -100));
+    final VoidCallback? nudgeLaterAction = selectedIndex == null
+        ? null
+        : () => _nudgeLine(selectedIndex, const Duration(milliseconds: 100));
 
     return PopScope(
       canPop: !hasChanges && !isSaving && !choosing,
@@ -400,6 +550,12 @@ class LyricEditorContent extends StatelessWidget {
         onFindReplace: _batchTool(LyricBatchTextTool.findReplace),
         onEndBatch: choosing ? editor?.endBatch : null,
         onJumpToLine: jumpToLine,
+        onAuditionCurrentLine: auditionCurrentLine,
+        onConfirmAndNextReview: confirmAndNextReviewAction,
+        onNextReview: nextReviewAction,
+        onPreviousReview: previousReviewAction,
+        onNudgeLineEarlier: nudgeEarlierAction,
+        onNudgeLineLater: nudgeLaterAction,
         child: Scaffold(
           backgroundColor: AppColors.bgBase,
           appBar: AppBar(
@@ -436,6 +592,12 @@ class LyricEditorContent extends StatelessWidget {
                       : '没有可重做的修改',
                   onPressed: history.redoOrNull,
                   icon: const Icon(Icons.redo_rounded),
+                ),
+                IconButton(
+                  key: const ValueKey('lyric_editor_appbar_shortcuts'),
+                  tooltip: '校对快捷键说明',
+                  onPressed: () => _showShortcutsDialog(context),
+                  icon: const Icon(Icons.keyboard_rounded),
                 ),
               ],
               if (spec.isCompactOrMedium || spec.isShort)

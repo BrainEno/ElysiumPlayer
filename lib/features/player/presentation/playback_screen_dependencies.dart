@@ -4,6 +4,7 @@ import '../../lyrics/domain/services/lyric_file_import_service.dart';
 import '../../project/domain/repositories/project_repository.dart';
 import '../domain/repositories/local_media_collection_repository.dart';
 import '../domain/repositories/local_media_metadata_repository.dart';
+import '../domain/services/auto_online_lyrics_service.dart';
 import '../domain/services/audio_path_canonicalizer.dart';
 import '../domain/services/audio_player_service.dart';
 import '../domain/services/audio_preview_service.dart';
@@ -12,6 +13,7 @@ import '../domain/services/ktv_recording_service.dart';
 import '../domain/services/ktv_take_history_store.dart';
 import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
+import 'local_library_dependencies.dart';
 
 /// What the lyric-project player screen needs, decided outside of it.
 ///
@@ -36,7 +38,7 @@ class PlayerScreenDependencies {
   /// timed lyrics (D-054); null hides those actions.
   final LyricFileImportService? lyricFileImport;
 
-  /// Searches the lyric sites for the same action; null hides 联网获取.
+  /// Searches the lyric sites for 联网获取; null hides 联网获取.
   final SongLyricsLookup? songLyricsLookup;
 
   /// Reads the audio file's tags so 联网获取 still finds the song when the
@@ -76,12 +78,21 @@ class NowPlayingDependencies {
   /// Only used when opening the fullscreen KTV view from Now Playing.
   final ImmersiveKtvDependencies immersiveKtv;
 
+  /// Automatically fetches online lyrics when playing a local song that has no
+  /// paired lyric project yet; null disables automatic online lookup.
+  final AutoOnlineLyricsService? autoOnlineLyrics;
+
+  /// Manual fallback ("联网搜词") when automatic lookup finds no confident match.
+  final LyricsImportDependencies? lyricsImport;
+
   const NowPlayingDependencies({
     required this.playbackSession,
     required this.audioPlayer,
     required this.lyricsResolver,
     required this.localCollectionRepository,
     required this.immersiveKtv,
+    this.autoOnlineLyrics,
+    this.lyricsImport,
   });
 }
 

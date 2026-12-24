@@ -8,6 +8,7 @@ import '../domain/repositories/local_media_metadata_repository.dart';
 import '../domain/repositories/play_history_repository.dart';
 import '../domain/services/audio_library_import_service.dart';
 import '../domain/services/audio_player_service.dart';
+import '../domain/services/auto_online_lyrics_service.dart';
 import '../domain/services/library_lyrics_auto_linker.dart';
 import '../domain/services/local_media_relink_service.dart';
 import '../domain/services/media_import_service.dart';
@@ -76,6 +77,10 @@ class LocalLibraryDependencies {
   /// opens or rescans (decision D-033). Null in tests that do not need it.
   final LibraryLyricsAutoLinker? lyricsAutoLinker;
 
+  /// Automatically fetches online lyrics for local songs missing lyrics
+  /// (used for one-tap batch matching on the mobile 歌词 page).
+  final AutoOnlineLyricsService? autoOnlineLyrics;
+
   /// The phone's 导入音频或视频 (D-056): picks audio or video, keeps a copy
   /// in the app's folder and extracts the sound of videos. Null on desktop,
   /// where songs stay where they are.
@@ -96,6 +101,7 @@ class LocalLibraryDependencies {
     required this.audioPlayer,
     required this.lyricsImport,
     this.lyricsAutoLinker,
+    this.autoOnlineLyrics,
     this.mediaImport,
     this.gettingStartedStore,
   });

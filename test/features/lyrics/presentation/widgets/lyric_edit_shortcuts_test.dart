@@ -149,4 +149,61 @@ void main() {
     );
     expect(calls, isEmpty);
   });
+
+  testWidgets('校对快捷键 F4 / Ctrl+Enter / Alt+方向键 均触发对应回调', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LyricEditShortcuts(
+          onUndo: () => calls.add('undo'),
+          onRedo: () => calls.add('redo'),
+          onAuditionCurrentLine: () => calls.add('audition'),
+          onConfirmAndNextReview: () => calls.add('confirmNext'),
+          onNextReview: () => calls.add('nextReview'),
+          onPreviousReview: () => calls.add('prevReview'),
+          onNudgeLineEarlier: () => calls.add('nudgeEarlier'),
+          onNudgeLineLater: () => calls.add('nudgeLater'),
+          child: const Scaffold(
+            body: Focus(autofocus: true, child: SizedBox.expand()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await press(tester, LogicalKeyboardKey.f4);
+    await press(
+      tester,
+      LogicalKeyboardKey.enter,
+      modifier: LogicalKeyboardKey.controlLeft,
+    );
+    await press(
+      tester,
+      LogicalKeyboardKey.arrowDown,
+      modifier: LogicalKeyboardKey.altLeft,
+    );
+    await press(
+      tester,
+      LogicalKeyboardKey.arrowUp,
+      modifier: LogicalKeyboardKey.altLeft,
+    );
+    await press(
+      tester,
+      LogicalKeyboardKey.arrowLeft,
+      modifier: LogicalKeyboardKey.altLeft,
+    );
+    await press(
+      tester,
+      LogicalKeyboardKey.arrowRight,
+      modifier: LogicalKeyboardKey.altLeft,
+    );
+
+    expect(calls, [
+      'audition',
+      'confirmNext',
+      'nextReview',
+      'prevReview',
+      'nudgeEarlier',
+      'nudgeLater',
+    ]);
+  });
 }

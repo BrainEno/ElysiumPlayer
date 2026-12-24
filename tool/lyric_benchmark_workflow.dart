@@ -36,6 +36,8 @@ import 'package:lyric_forge_ktv/features/project/domain/models/project_manifest.
 import 'package:lyric_forge_ktv/features/transcription/data/services/high_quality_transcription_service.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/qwen3_asr_native_transcription_service.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/whisper_cpp_transcription_service.dart';
+import 'package:lyric_forge_ktv/features/transcription/data/services/whisper_spoken_language_detector.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/models/spoken_language.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/transcription_models.dart';
 
 const _tokenizer = LyricTokenizer();
@@ -158,6 +160,36 @@ Future<void> _evalSong(Map<String, String> flags) async {
     final asrDir = Directory('${songDir.path}${Platform.pathSeparator}asr');
     await asrDir.create(recursive: true);
     final asrWatch = Stopwatch()..start();
+    final hints = RecognitionHints(songTitle: title, artist: artist);
+    if (SpokenLanguagePolicy.isAuto(config.language) &&
+        config.isWhisperConfigured) {
+      stdout.writeln(
+        '[language-probe] Detecting sung language from vocal windows...',
+      );
+      final detector = WhisperSpokenLanguageDetector();
+      final resolution = await detector.detect(
+        TranscriptionRequest(
+          inputAudioPath: audioPath,
+          outputDirectory: asrDir.path,
+          config: config,
+          recognitionHints: hints,
+        ),
+      );
+      if (resolution.source != SpokenLanguageSource.unresolved &&
+          !SpokenLanguagePolicy.isAuto(resolution.language)) {
+        stdout.writeln(
+          '[language-probe] Resolved language: ${resolution.language} '
+          '(source=${resolution.source.name}, '
+          'probes=${resolution.probes.length})',
+        );
+        config = config.copyWith(language: resolution.language);
+      } else {
+        stdout.writeln(
+          '[language-probe] Unresolved (${resolution.source.name}); '
+          'keeping language=${config.language}',
+        );
+      }
+    }
     final service = HighQualityTranscriptionService(
       primary: Qwen3AsrNativeTranscriptionService(),
       fallback: WhisperCppTranscriptionService(),
@@ -173,7 +205,7 @@ Future<void> _evalSong(Map<String, String> flags) async {
           inputAudioPath: audioPath,
           outputDirectory: asrDir.path,
           config: config,
-          recognitionHints: RecognitionHints(songTitle: title, artist: artist),
+          recognitionHints: hints,
         ),
       );
       rawDoc = result.lyrics;

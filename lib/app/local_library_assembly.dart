@@ -24,6 +24,7 @@ LocalLibraryDependencies assembleLocalLibraryDependencies(
     audioPlayer: services.audioPlayerService,
     lyricsImport: assembleLyricsImportDependencies(services),
     lyricsAutoLinker: services.libraryLyricsAutoLinker,
+    autoOnlineLyrics: buildAutoOnlineLyricsService(services),
     mediaImport: services.mediaImportService,
     gettingStartedStore: services.gettingStartedStore,
   );

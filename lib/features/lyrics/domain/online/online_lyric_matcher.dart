@@ -72,6 +72,14 @@ class OnlineLyricMatcher {
   /// which rejects a long unrelated lyric that happens to share a chorus.
   static const double minimumReferenceCoverage = 0.35;
 
+  /// Secondary acceptance gate for recordings where ASR heavily merges or
+  /// splits lines (lowering 1-to-1 row coverage) while whole-document word
+  /// overlap still proves it is the same song.
+  static const double minimumTokenF1FallbackDraftCoverage = 0.28;
+  static const double minimumTokenF1FallbackReferenceCoverage = 0.24;
+  static const double minimumTokenF1WithTitleMatch = 0.60;
+  static const double minimumTokenF1Standalone = 0.72;
+
   /// Reference timestamps are kept only when they agree with the draft to
   /// within this median deviation after one common shift.
   static const Duration maximumTimingSpread = Duration(milliseconds: 1200);
@@ -186,11 +194,20 @@ class OnlineLyricMatcher {
     final sungDraftLines = draft.lines
         .where((line) => LyricAlignmentService.normalizeLine(line.text) != '')
         .length;
+    final tokenF1 = _documentTokenF1(draft, finalLines);
+    final lineCoverageAccepted =
+        draftCoverage >= minimumDraftCoverage &&
+        referenceCoverage >= minimumReferenceCoverage;
+    final tokenFallbackAccepted =
+        draftCoverage >= minimumTokenF1FallbackDraftCoverage &&
+        referenceCoverage >= minimumTokenF1FallbackReferenceCoverage &&
+        (tokenF1 >= minimumTokenF1Standalone ||
+            (tokenF1 >= minimumTokenF1WithTitleMatch &&
+                _hasStrongTitleMatch(candidate, query)));
     final accepted =
         sungDraftLines >= 2 &&
         finalLines.length >= 2 &&
-        draftCoverage >= minimumDraftCoverage &&
-        referenceCoverage >= minimumReferenceCoverage;
+        (lineCoverageAccepted || tokenFallbackAccepted);
     final score =
         draftCoverage * 0.6 +
         referenceCoverage * 0.25 +
@@ -351,4 +368,64 @@ class OnlineLyricMatcher {
   static String _key(String text) => const ChineseScriptConverter()
       .foldForComparison(text.toLowerCase())
       .replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '');
+
+  static bool _hasStrongTitleMatch(
+    OnlineLyricCandidate candidate,
+    OnlineLyricQuery query,
+  ) {
+    final title = _key(OnlineLyricQuery.cleanTitle(candidate.title));
+    final wantedTitle = _key(query.title);
+    if (title.isEmpty || wantedTitle.isEmpty) return false;
+    return title == wantedTitle ||
+        title.contains(wantedTitle) ||
+        wantedTitle.contains(title);
+  }
+
+  static final RegExp _tokenPattern = RegExp(
+    r"[\u3400-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]|[a-z0-9]+(?:'[a-z0-9]+)?",
+    unicode: true,
+  );
+
+  static double _documentTokenF1(
+    LyricDocument draft,
+    List<ReferenceLyricLine> referenceLines,
+  ) {
+    final draftCounts = _bagOfTokens([
+      for (final line in draft.lines) line.text,
+    ]);
+    final refCounts = _bagOfTokens([
+      for (final line in referenceLines) line.text,
+    ]);
+    var draftTotal = 0;
+    for (final count in draftCounts.values) {
+      draftTotal += count;
+    }
+    var refTotal = 0;
+    for (final count in refCounts.values) {
+      refTotal += count;
+    }
+    if (draftTotal == 0 || refTotal == 0) return 0.0;
+    var overlap = 0;
+    draftCounts.forEach((token, count) {
+      final refCount = refCounts[token];
+      if (refCount != null) {
+        overlap += math.min(count, refCount);
+      }
+    });
+    if (overlap == 0) return 0.0;
+    return (2.0 * overlap) / (draftTotal + refTotal);
+  }
+
+  static Map<String, int> _bagOfTokens(Iterable<String> lines) {
+    const converter = ChineseScriptConverter();
+    final counts = <String, int>{};
+    for (final raw in lines) {
+      final folded = converter.foldForComparison(raw.toLowerCase());
+      for (final match in _tokenPattern.allMatches(folded)) {
+        final token = match.group(0)!;
+        counts[token] = (counts[token] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
 }

@@ -1,8 +1,13 @@
 import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
+import '../features/player/domain/services/auto_online_lyrics_service.dart';
 import '../features/player/domain/services/playback_lyrics_availability.dart';
 import '../features/player/presentation/playback_screen_dependencies.dart';
 import 'app_services.dart';
+import 'local_library_assembly.dart';
 import 'lyric_editor_assembly.dart';
+
+final Expando<AutoOnlineLyricsService> _autoOnlineLyricsCache =
+    Expando<AutoOnlineLyricsService>('autoOnlineLyricsService');
 
 /// Builds the lyric resolver every playback surface shares.
 ///
@@ -18,6 +23,21 @@ PlaybackLyricsResolver buildPlaybackLyricsResolver(AppServices services) {
     playbackSession: services.playbackSessionService,
     pathCanonicalizer: services.audioPathCanonicalizer,
   );
+}
+
+/// Builds a shared [AutoOnlineLyricsService] per [AppServices] instance so
+/// in-flight lookups and session miss caches are reused across Now Playing
+/// and the mobile 歌词 screen.
+AutoOnlineLyricsService buildAutoOnlineLyricsService(AppServices services) {
+  final cached = _autoOnlineLyricsCache[services];
+  if (cached != null) return cached;
+  final created = AutoOnlineLyricsService(
+    lookup: buildSongLyricsLookup(services),
+    lyricsResolver: buildPlaybackLyricsResolver(services),
+    tagReader: readAudioFileSongTags,
+  );
+  _autoOnlineLyricsCache[services] = created;
+  return created;
 }
 
 /// What `/project/:id/player` is made of.
@@ -43,6 +63,8 @@ NowPlayingDependencies assembleNowPlayingDependencies(AppServices services) {
     lyricsResolver: buildPlaybackLyricsResolver(services),
     localCollectionRepository: services.localMediaCollectionRepository,
     immersiveKtv: assembleImmersiveKtvDependencies(services),
+    autoOnlineLyrics: buildAutoOnlineLyricsService(services),
+    lyricsImport: assembleLyricsImportDependencies(services),
   );
 }
 
