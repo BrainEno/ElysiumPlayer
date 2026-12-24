@@ -106,9 +106,13 @@ class ReferenceSlotReplacementResolver {
   const ReferenceSlotReplacementResolver();
 
   static const int _maxGroupSize = 3;
+  static const int _maxLongSplitGroupSize = 6;
+  static const int _longSplitMinRunes = 45;
+  static const int _longSplitMinDurationMs = 8000;
   static const int _maxSlotCount = 4;
   static const double _groupMatchFloor = 0.72;
   static const double _groupAutoFloor = 0.80;
+  static const double _longSplitAutoFloor = 0.74;
   static const int _semiGlobalMinAsrRunes = 12;
   static const double _semiGlobalMinCoverage = 0.55;
   static const double _semiGlobalMatchFloor = 0.70;
@@ -222,13 +226,25 @@ class ReferenceSlotReplacementResolver {
     final freeRefs = List<LyricAlignmentEntry>.of(missingRefs);
     final freeAsr = List<int>.of(unmatchedAsr);
 
-    // 1. 1-to-N splitReplace: one merged ASR row matches 2..3 contiguous refs.
+    // 1. 1-to-N splitReplace: one merged ASR row matches 2..N contiguous refs.
     for (var ai = 0; ai < freeAsr.length; ai++) {
       final asrIndex = freeAsr[ai];
       if (consumedAsr.contains(asrIndex)) continue;
-      final asrText = draft.lines[asrIndex].text;
+      final asrLine = draft.lines[asrIndex];
+      final asrText = asrLine.text;
+      final asrRunes = LyricAlignmentService.normalizeLine(
+        asrText,
+      ).runes.length;
+      final asrDurationMs =
+          (asrLine.endTime - asrLine.startTime).inMilliseconds;
+      final maxSplitLen =
+          asrRunes >= _longSplitMinRunes ||
+              asrDurationMs >= _longSplitMinDurationMs
+          ? _maxLongSplitGroupSize
+          : _maxGroupSize;
       double bestSim = 0;
       double secondSim = 0;
+      String? bestNormalized;
       bool bestUsedSemiGlobal = false;
       bool bestSafe = false;
       String bestReason = 'merged-asr-split-replace';
@@ -237,7 +253,7 @@ class ReferenceSlotReplacementResolver {
         if (consumedRefs.contains(freeRefs[start].referenceIndex)) continue;
         final texts = <String>[];
         final group = <LyricAlignmentEntry>[];
-        for (var len = 1; len <= _maxGroupSize; len++) {
+        for (var len = 1; len <= maxSplitLen; len++) {
           final ri = start + len - 1;
           if (ri >= freeRefs.length) break;
           final ref = freeRefs[ri];
@@ -245,13 +261,16 @@ class ReferenceSlotReplacementResolver {
           texts.add(ref.referenceText);
           group.add(ref);
           if (len < 2) continue;
+          final joinedText = texts.join(' ');
           final fullSim = LyricAlignmentService.lineSimilarity(
-            texts.join(' '),
+            joinedText,
             asrText,
           );
           double effectiveSim = fullSim;
           bool usedSemiGlobal = false;
-          bool candidateSafe = fullSim >= _groupAutoFloor;
+          bool candidateSafe =
+              fullSim >= _groupAutoFloor ||
+              (len >= 4 && fullSim >= _longSplitAutoFloor);
           String candidateReason = 'merged-asr-split-replace';
           if (fullSim < _groupMatchFloor) {
             final sub = _semiGlobalSplitMatch(texts, asrText);
@@ -264,14 +283,22 @@ class ReferenceSlotReplacementResolver {
                     sub.minMemberSim >= _semiGlobalMemberMinRate);
             candidateReason = 'truncated-merged-asr-split-replace';
           }
+          final candidateNormalized = LyricAlignmentService.normalizeLine(
+            joinedText,
+          );
           if (effectiveSim > bestSim) {
-            secondSim = bestSim;
+            if (bestNormalized != null &&
+                bestNormalized != candidateNormalized) {
+              secondSim = math.max(secondSim, bestSim);
+            }
             bestSim = effectiveSim;
+            bestNormalized = candidateNormalized;
             bestUsedSemiGlobal = usedSemiGlobal;
             bestSafe = candidateSafe;
             bestReason = candidateReason;
             bestGroup = List.of(group);
-          } else if (effectiveSim > secondSim) {
+          } else if (candidateNormalized != bestNormalized &&
+              effectiveSim > secondSim) {
             secondSim = effectiveSim;
           }
         }
@@ -485,6 +512,7 @@ class ReferenceSlotReplacementResolver {
         final floor = isShortLowConfFragment ? 0.65 : _unequalGapSimFloor;
         double bestSim = 0;
         double secondSim = 0;
+        String? bestNormalized;
         int? bestRi;
         for (var ri = refCursor; ri < remRefs4.length; ri++) {
           final ref = remRefs4[ri];
@@ -493,11 +521,18 @@ class ReferenceSlotReplacementResolver {
             ref.referenceText,
             line.text,
           );
+          final candidateNormalized = LyricAlignmentService.normalizeLine(
+            ref.referenceText,
+          );
           if (sim > bestSim) {
-            secondSim = bestSim;
+            if (bestNormalized != null &&
+                bestNormalized != candidateNormalized) {
+              secondSim = math.max(secondSim, bestSim);
+            }
             bestSim = sim;
+            bestNormalized = candidateNormalized;
             bestRi = ri;
-          } else if (sim > secondSim) {
+          } else if (candidateNormalized != bestNormalized && sim > secondSim) {
             secondSim = sim;
           }
         }

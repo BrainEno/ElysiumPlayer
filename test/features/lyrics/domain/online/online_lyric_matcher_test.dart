@@ -138,4 +138,83 @@ void main() {
     );
     expect(match?.accepted ?? false, isFalse);
   });
+
+  test('ASR 多行合并导致行覆盖率偏低但整曲词级 F1 达标时仍可安全接受', () {
+    final mergedDraft = LyricDocument(
+      language: 'en',
+      lines: [
+        const LyricLine(
+          text: 'Keep your eyes on the road your hands upon the wheel',
+          startTime: Duration(seconds: 5),
+          endTime: Duration(seconds: 10),
+        ),
+        const LyricLine(
+          text:
+              'Give up your vows give up your vows save our city save our city right now',
+          startTime: Duration(seconds: 20),
+          endTime: Duration(seconds: 35),
+        ),
+        const LyricLine(
+          text:
+              'Well I woke up this morning and I got myself a beer the future is uncertain and the end is always near',
+          startTime: Duration(seconds: 36),
+          endTime: Duration(seconds: 48),
+        ),
+        const LyricLine(
+          text: 'Let it roll baby roll',
+          startTime: Duration(seconds: 50),
+          endTime: Duration(seconds: 55),
+        ),
+        const LyricLine(
+          text: 'All night long',
+          startTime: Duration(seconds: 56),
+          endTime: Duration(seconds: 60),
+        ),
+      ],
+    );
+    const refText =
+        'Keep your eyes on the road, your hands upon the wheel\n'
+        'Give up your vows\n'
+        'Give up your vows\n'
+        'Save our city\n'
+        'Save our city\n'
+        'Right now\n'
+        'Well, I woke up this morning and I got myself a beer\n'
+        'The future is uncertain and the end is always near\n'
+        'Let it roll, baby, roll\n'
+        'All night long';
+    final match = matcher.evaluate(
+      draft: mergedDraft,
+      candidate: OnlineLyricCandidate(
+        source: OnlineLyricSourceKind.lrclib,
+        sourceId: 'roadhouse',
+        title: 'Roadhouse Blues',
+        artist: 'The Doors',
+        lyricText: refText,
+      ),
+      query: const OnlineLyricQuery(
+        title: 'Roadhouse Blues',
+        artist: 'The Doors',
+      ),
+    )!;
+    expect(
+      match.draftCoverage,
+      lessThan(OnlineLyricMatcher.minimumDraftCoverage),
+    );
+    expect(match.accepted, isTrue);
+  });
+
+  test('同名不同曲即使标题一致仍因整曲词级 F1 过低被拒绝', () {
+    final match = matcher.evaluate(
+      draft: nightFlightDraft(),
+      candidate: candidate(
+        id: 'same-title-wrong-song',
+        title: '夜航',
+        artist: '林小雨',
+        lyricText: '海风吹过旧码头\n船笛声里有离愁\n我们约好明年再见\n灯塔照亮归途',
+      ),
+      query: query,
+    )!;
+    expect(match.accepted, isFalse);
+  });
 }

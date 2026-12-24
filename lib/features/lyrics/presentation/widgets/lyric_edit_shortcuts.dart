@@ -23,6 +23,26 @@ class LyricEditShortcuts extends StatelessWidget {
 
   /// Opens 跳到行 (Ctrl/Cmd+G, D-067); null when there are no rows.
   final VoidCallback? onJumpToLine;
+
+  /// Auditions/replays the currently selected line (F4).
+  final VoidCallback? onAuditionCurrentLine;
+
+  /// Marks the currently selected line reviewed and jumps to the next review
+  /// item (Ctrl/Cmd+Enter).
+  final VoidCallback? onConfirmAndNextReview;
+
+  /// Moves selection to the next item in the review queue (Alt+Down).
+  final VoidCallback? onNextReview;
+
+  /// Moves selection to the previous item in the review queue (Alt+Up).
+  final VoidCallback? onPreviousReview;
+
+  /// Nudges the currently selected line earlier by 100 ms (Alt+Left).
+  final VoidCallback? onNudgeLineEarlier;
+
+  /// Nudges the currently selected line later by 100 ms (Alt+Right).
+  final VoidCallback? onNudgeLineLater;
+
   final Widget child;
 
   const LyricEditShortcuts({
@@ -33,6 +53,12 @@ class LyricEditShortcuts extends StatelessWidget {
     this.onFindReplace,
     this.onEndBatch,
     this.onJumpToLine,
+    this.onAuditionCurrentLine,
+    this.onConfirmAndNextReview,
+    this.onNextReview,
+    this.onPreviousReview,
+    this.onNudgeLineEarlier,
+    this.onNudgeLineLater,
     required this.child,
   });
 
@@ -46,10 +72,30 @@ class LyricEditShortcuts extends StatelessWidget {
     final findReplace = onFindReplace;
     final endBatch = onEndBatch;
     final jumpToLine = onJumpToLine;
+    final auditionLine = onAuditionCurrentLine;
+    final confirmNext = onConfirmAndNextReview;
+    final nextReview = onNextReview;
+    final previousReview = onPreviousReview;
+    final nudgeEarlier = onNudgeLineEarlier;
+    final nudgeLater = onNudgeLineLater;
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        if (endBatch != null)
-          const SingleActivator(LogicalKeyboardKey.escape): endBatch,
+        const SingleActivator(LogicalKeyboardKey.escape): ?endBatch,
+        const SingleActivator(LogicalKeyboardKey.f4): ?auditionLine,
+        if (confirmNext != null) ...{
+          const SingleActivator(LogicalKeyboardKey.enter, control: true):
+              confirmNext,
+          const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+              confirmNext,
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true):
+            ?nextReview,
+        const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true):
+            ?previousReview,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
+            ?nudgeEarlier,
+        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
+            ?nudgeLater,
         if (jumpToLine != null) ...{
           const SingleActivator(LogicalKeyboardKey.keyG, control: true):
               jumpToLine,

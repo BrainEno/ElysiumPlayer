@@ -383,4 +383,88 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'long mega-merged ASR row spanning 6 reference lines auto-splits safely',
+    () {
+      final draft = LyricDocument(
+        language: 'en',
+        lines: [
+          line('l1', 'Ashen lady', 141000, 145000),
+          line(
+            'l2',
+            'Give up your vows, give up your vows, to save our city, to save our city, right now, when I walk out of my mind, I\'ve got myself a fear.',
+            146620,
+            171640,
+          ),
+          line('l3', 'Let it roll', 190000, 193000),
+        ],
+      );
+      final refs = [
+        ref('Ashen lady'),
+        ref('Give up your vows'),
+        ref('Give up your vows'),
+        ref('Save our city'),
+        ref('Save our city'),
+        ref('Right now'),
+        ref('Well, I woke up this morning and I got myself a beer'),
+        ref('Let it roll'),
+      ];
+      final alignment = aligner.align(document: draft, referenceLines: refs);
+      final completion = completionService.buildPlan(
+        document: draft,
+        alignment: alignment,
+      );
+      final resolution = resolver.resolve(
+        draft: draft,
+        alignment: alignment,
+        completionPlan: completion,
+      );
+
+      final splits = resolution.actions
+          .where((a) => a.kind == ReferenceSlotActionKind.splitReplace)
+          .toList();
+      expect(splits, hasLength(1));
+      expect(splits.first.referenceIndices, [1, 2, 3, 4, 5, 6]);
+      expect(splits.first.safeForAutoApply, isTrue);
+    },
+  );
+
+  test(
+    'identical repeated chorus lines in unequal gap do not block each other',
+    () {
+      final draft = LyricDocument(
+        language: 'en',
+        lines: [
+          line('l1', 'A good time', 38000, 41000),
+          line('l2', 'Let it go baby go', 67000, 72000),
+          line('l3', 'All night long', 82000, 86000),
+        ],
+      );
+      final refs = [
+        ref('A good time'),
+        ref('Let it roll, baby, roll'),
+        ref('Let it roll, baby, roll'),
+        ref('Let it roll, baby, roll'),
+        ref('All night long'),
+      ];
+      final alignment = aligner.align(document: draft, referenceLines: refs);
+      final completion = completionService.buildPlan(
+        document: draft,
+        alignment: alignment,
+      );
+      final resolution = resolver.resolve(
+        draft: draft,
+        alignment: alignment,
+        completionPlan: completion,
+      );
+
+      expect(resolution.actions, hasLength(1));
+      expect(resolution.actions.first.kind, ReferenceSlotActionKind.replace);
+      expect(resolution.actions.first.replacementTexts, [
+        'Let it roll, baby, roll',
+      ]);
+      expect(resolution.actions.first.reason, 'gap-unambiguous-replace');
+    },
+  );
 }
