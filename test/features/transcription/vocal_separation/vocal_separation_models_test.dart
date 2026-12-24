@@ -173,4 +173,32 @@ void main() {
       expect(json['summary'], contains('纯音乐'));
     });
   });
+
+  group('TranscriptionConfig.vocalSeparationProvider', () {
+    test('defaults to auto when missing from legacy JSON', () {
+      final loaded = TranscriptionConfig.fromJson({
+        'whisperExecutable': 'whisper-cli',
+        'modelPath': 'model.bin',
+        'vocalSeparation': 'automatic',
+      });
+      expect(loaded.vocalSeparationProvider, VocalSeparationProvider.auto);
+    });
+
+    test('cpu round-trips through JSON and copyWith consistently', () {
+      const config = TranscriptionConfig(
+        whisperExecutable: 'whisper-cli',
+        modelPath: 'model.bin',
+        vocalSeparationProvider: VocalSeparationProvider.cpu,
+      );
+      final encoded =
+          jsonDecode(jsonEncode(config.toJson())) as Map<String, dynamic>;
+      expect(encoded['vocalSeparationProvider'], 'cpu');
+      final decoded = TranscriptionConfig.fromJson(encoded);
+      expect(decoded.vocalSeparationProvider, VocalSeparationProvider.cpu);
+      expect(
+        decoded.copyWith(language: 'en').vocalSeparationProvider,
+        VocalSeparationProvider.cpu,
+      );
+    });
+  });
 }

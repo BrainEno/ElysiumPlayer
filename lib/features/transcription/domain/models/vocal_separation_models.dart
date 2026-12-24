@@ -21,6 +21,22 @@ enum VocalSeparationPreference {
       VocalSeparationPreference.automatic;
 }
 
+/// Execution provider requested from `lyricforge-separator`.
+enum VocalSeparationProvider {
+  /// Try DirectML first and fall back to CPU automatically when DirectML is
+  /// unavailable or produces an audited invalid/saturated stem.
+  auto,
+
+  /// Pin CPU execution directly, avoiding DirectML startup and saturation
+  /// retries on GPUs (e.g. RTX 50-series) where DirectML clips stems.
+  cpu;
+
+  /// Unknown or missing values keep [auto].
+  static VocalSeparationProvider fromName(Object? name) =>
+      VocalSeparationProvider.values.asNameMap()[name] ??
+      VocalSeparationProvider.auto;
+}
+
 enum VocalSeparationStatus {
   /// A new stem was produced in this run.
   separated,

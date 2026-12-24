@@ -173,4 +173,46 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('人声分离执行方式', () {
+    final providerDropdown = find.byKey(
+      const ValueKey('vocal_separation_provider_dropdown'),
+    );
+
+    VocalSeparationProvider? shownProvider(WidgetTester tester) => tester
+        .widget<DropdownButtonFormField<VocalSeparationProvider>>(
+          providerDropdown,
+        )
+        .initialValue;
+
+    testWidgets('selects CPU, saves, and retains CPU when reopened', (
+      tester,
+    ) async {
+      TranscriptionConfig? saved;
+      await _open(tester, initial, onResult: (value) => saved = value);
+      expect(shownProvider(tester), VocalSeparationProvider.auto);
+
+      await tester.ensureVisible(providerDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(providerDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仅 CPU（稳定，跳过 DirectML 试错）').last);
+      await tester.pumpAndSettle();
+
+      final saveButton = find.text('保存并退出');
+      await tester.ensureVisible(saveButton);
+      await tester.pumpAndSettle();
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      expect(saved!.vocalSeparationProvider, VocalSeparationProvider.cpu);
+      expect(saved!.vocalSeparation, VocalSeparationPreference.automatic);
+      expect(saved!.vocalGapFill, initial.vocalGapFill);
+
+      // Reopen dialog with the saved config and verify CPU selection persists.
+      await _open(tester, saved!);
+      expect(shownProvider(tester), VocalSeparationProvider.cpu);
+    });
+  });
 }

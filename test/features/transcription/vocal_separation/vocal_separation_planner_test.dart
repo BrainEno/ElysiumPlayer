@@ -218,4 +218,66 @@ void main() {
       base,
     );
   });
+
+  group('provider-aware cache reuse', () {
+    test('does not reuse a cached dml stem when provider is pinned to cpu', () {
+      final dmlMarker = VocalStemMarker(
+        separatorRevision: 'htdemucs-ft-vocals-onnx-v1',
+        sourceFingerprint: VocalSeparationPlanner.fingerprintOf(
+          '/music/song.flac',
+          _facts(vocalFileExists: true),
+        ),
+        vocalPath: '/stems/run-1/vocals.wav',
+        provider: 'dml',
+        generatedAt: DateTime.utc(2026, 12, 1),
+      );
+      final plan = const VocalSeparationPlanner().plan(
+        audio: _audio(vocalPath: dmlMarker.vocalPath, marker: dmlMarker),
+        preference: VocalSeparationPreference.automatic,
+        platformSupported: true,
+        separatorRevision: 'htdemucs-ft-vocals-onnx-v1',
+        facts: _facts(vocalFileExists: true),
+        provider: VocalSeparationProvider.cpu,
+      );
+      expect(plan.action, VocalSeparationAction.run);
+    });
+
+    test('reuses a cached cpu stem under both cpu and auto providers', () {
+      final cpuMarker = VocalStemMarker(
+        separatorRevision: 'htdemucs-ft-vocals-onnx-v1',
+        sourceFingerprint: VocalSeparationPlanner.fingerprintOf(
+          '/music/song.flac',
+          _facts(vocalFileExists: true),
+        ),
+        vocalPath: '/stems/run-2/vocals.wav',
+        provider: 'cpu',
+        generatedAt: DateTime.utc(2026, 12, 1),
+      );
+      final audio = _audio(vocalPath: cpuMarker.vocalPath, marker: cpuMarker);
+      for (final provider in VocalSeparationProvider.values) {
+        final plan = const VocalSeparationPlanner().plan(
+          audio: audio,
+          preference: VocalSeparationPreference.automatic,
+          platformSupported: true,
+          separatorRevision: 'htdemucs-ft-vocals-onnx-v1',
+          facts: _facts(vocalFileExists: true),
+          provider: provider,
+        );
+        expect(plan.action, VocalSeparationAction.reuse, reason: provider.name);
+      }
+    });
+
+    test('never replaces a user-imported vocal stem when pinned to cpu', () {
+      final plan = const VocalSeparationPlanner().plan(
+        audio: _audio(vocalPath: '/user/my_vocals.wav'),
+        preference: VocalSeparationPreference.automatic,
+        platformSupported: true,
+        separatorRevision: 'htdemucs-ft-vocals-onnx-v1',
+        facts: _facts(vocalFileExists: true),
+        provider: VocalSeparationProvider.cpu,
+      );
+      expect(plan.action, VocalSeparationAction.skip);
+      expect(plan.skipReason, VocalSeparationSkipReason.userProvidedVocal);
+    });
+  });
 }

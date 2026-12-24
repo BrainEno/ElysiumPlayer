@@ -51,6 +51,7 @@ class _TranscriptionConfigDialogState extends State<TranscriptionConfigDialog> {
   late WhisperDecodingProfile _whisperDecodingProfile;
   late ChineseScriptPreference _chineseScriptPreference;
   late VocalSeparationPreference _vocalSeparation;
+  late VocalSeparationProvider _vocalSeparationProvider;
   late VocalGapFillPreference _vocalGapFill;
   bool _testingDownloadConnection = false;
   String? _downloadConnectionMessage;
@@ -115,6 +116,8 @@ class _TranscriptionConfigDialogState extends State<TranscriptionConfigDialog> {
         config?.chineseScriptPreference ?? ChineseScriptPreference.auto;
     _vocalSeparation =
         config?.vocalSeparation ?? VocalSeparationPreference.automatic;
+    _vocalSeparationProvider =
+        config?.vocalSeparationProvider ?? VocalSeparationProvider.auto;
     _vocalGapFill = config?.vocalGapFill ?? VocalGapFillPreference.automatic;
 
     for (final controller in [
@@ -174,6 +177,7 @@ class _TranscriptionConfigDialogState extends State<TranscriptionConfigDialog> {
       maxFallbackSegments: _maxFallbackSegments,
       chineseScriptPreference: _chineseScriptPreference,
       vocalSeparation: _vocalSeparation,
+      vocalSeparationProvider: _vocalSeparationProvider,
       vocalGapFill: _vocalGapFill,
     );
   }
@@ -626,6 +630,34 @@ class _TranscriptionConfigDialogState extends State<TranscriptionConfigDialog> {
                       : VocalSeparationPreference.off,
                 ),
               ),
+              if (_vocalSeparation == VocalSeparationPreference.automatic) ...[
+                const SizedBox(height: AppSpacing.sm),
+                DropdownButtonFormField<VocalSeparationProvider>(
+                  key: const ValueKey('vocal_separation_provider_dropdown'),
+                  initialValue: _vocalSeparationProvider,
+                  decoration: const InputDecoration(
+                    labelText: '人声分离执行方式',
+                    helperText:
+                        '默认自动优先 GPU（DirectML）并在异常时回退 CPU；RTX 50 系列显卡建议选“仅 CPU”以跳过 DirectML 异常试错',
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: VocalSeparationProvider.auto,
+                      child: Text('自动（GPU 优先，异常回退 CPU）'),
+                    ),
+                    DropdownMenuItem(
+                      value: VocalSeparationProvider.cpu,
+                      child: Text('仅 CPU（稳定，跳过 DirectML 试错）'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => _vocalSeparationProvider = value);
+                    }
+                  },
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
               SwitchListTile.adaptive(
                 key: const ValueKey('vocal_gap_fill_switch'),
                 contentPadding: EdgeInsets.zero,

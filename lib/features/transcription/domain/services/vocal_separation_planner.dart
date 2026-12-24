@@ -72,6 +72,7 @@ class VocalSeparationPlanner {
     required String separatorRevision,
     required VocalSeparationFacts facts,
     bool requireAccompaniment = false,
+    VocalSeparationProvider provider = VocalSeparationProvider.auto,
   }) {
     if (preference == VocalSeparationPreference.off) {
       return const VocalSeparationPlan.skip(VocalSeparationSkipReason.disabled);
@@ -98,10 +99,14 @@ class VocalSeparationPlanner {
     if (duration != null && duration > maxDuration) {
       return const VocalSeparationPlan.skip(VocalSeparationSkipReason.tooLong);
     }
+    final providerCompatible =
+        provider == VocalSeparationProvider.auto ||
+        (marker != null && marker.provider == provider.name);
     if (marker != null &&
         automaticStem &&
         facts.vocalFileExists &&
         (!requireAccompaniment || facts.accompanimentFileExists) &&
+        providerCompatible &&
         marker.separatorRevision == separatorRevision &&
         marker.sourceFingerprint == fingerprintOf(audio.originalPath, facts)) {
       return VocalSeparationPlan.reuse(marker);
