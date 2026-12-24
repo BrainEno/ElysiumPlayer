@@ -240,7 +240,13 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
       // The bar never moves back, not even when a GPU fallback restarts
       // inference on the CPU; the percentage in the message is the truth.
       var shown = 0.35;
-      report(shown, '正在分离人声');
+      final requestedProvider = config.vocalSeparationProvider.name;
+      report(
+        shown,
+        config.vocalSeparationProvider == VocalSeparationProvider.cpu
+            ? '正在使用 CPU 分离人声'
+            : '正在分离人声',
+      );
       var separation = await _runProcess(
         installation.executablePath,
         [
@@ -251,7 +257,7 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
           '--output-dir',
           effectiveDir.path,
           '--provider',
-          'auto',
+          requestedProvider,
           '--vocals-index',
           '${installation.manifest.vocalsIndex}',
         ],
@@ -284,6 +290,7 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
       if (failure != null &&
           (failure.$1 == VocalSeparationFailure.invalidOutput ||
               failure.$1 == VocalSeparationFailure.silentStem) &&
+          config.vocalSeparationProvider != VocalSeparationProvider.cpu &&
           separatorReport.provider != 'cpu') {
         final cpuDir = Directory(
           _join(workDirectory, [

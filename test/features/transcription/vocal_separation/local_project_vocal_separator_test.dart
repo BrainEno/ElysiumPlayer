@@ -644,6 +644,24 @@ void main() {
     });
   });
 
+  test('passes --provider cpu directly when pinned to CPU', () async {
+    final fixture = await _fixture();
+    final result = await fixture.run(
+      config: _config.copyWith(
+        vocalSeparationProvider: VocalSeparationProvider.cpu,
+      ),
+    );
+    expect(result.outcome.status, VocalSeparationStatus.separated);
+    final separatorCalls = fixture.processes.calls
+        .where((call) => call.contains('--provider'))
+        .toList();
+    expect(separatorCalls, hasLength(1));
+    final args = separatorCalls.single;
+    final providerIdx = args.indexOf('--provider');
+    expect(providerIdx, greaterThanOrEqualTo(0));
+    expect(args[providerIdx + 1], 'cpu');
+  });
+
   test('the silent-stem threshold is about -30 dB', () {
     expect(LocalProjectVocalSeparator.silentStemRatio, closeTo(0.0316, 0.002));
     expect(VocalSeparationPlanner.maxDuration, const Duration(minutes: 15));
