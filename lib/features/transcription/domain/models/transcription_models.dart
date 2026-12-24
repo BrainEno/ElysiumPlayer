@@ -6,7 +6,8 @@ import 'vocal_separation_models.dart';
 import 'whisper_decoding_policy.dart';
 
 export 'vocal_gap_fill_models.dart' show VocalGapFillPreference;
-export 'vocal_separation_models.dart' show VocalSeparationPreference;
+export 'vocal_separation_models.dart'
+    show VocalSeparationPreference, VocalSeparationProvider;
 export 'whisper_decoding_policy.dart'
     show RecognitionHints, WhisperDecodingProfile, WhisperDecodingProfileId;
 
@@ -119,6 +120,10 @@ class TranscriptionConfig {
   /// x64) and the project has no vocal stem the user imported.
   final VocalSeparationPreference vocalSeparation;
 
+  /// Execution provider for `lyricforge-separator` (`auto` tries DirectML
+  /// first with automatic CPU fallback; `cpu` pins CPU directly).
+  final VocalSeparationProvider vocalSeparationProvider;
+
   /// Whether recognition ends by recognising the stretches the vocal check
   /// found singing but no row in, and inserting what it hears (D-047). Only
   /// takes effect when the vocal check ran on a vocal stem.
@@ -143,6 +148,7 @@ class TranscriptionConfig {
     this.maxFallbackSegments = 20,
     this.chineseScriptPreference = ChineseScriptPreference.auto,
     this.vocalSeparation = VocalSeparationPreference.automatic,
+    this.vocalSeparationProvider = VocalSeparationProvider.auto,
     this.vocalGapFill = VocalGapFillPreference.automatic,
   });
 
@@ -205,6 +211,7 @@ class TranscriptionConfig {
     int? maxFallbackSegments,
     ChineseScriptPreference? chineseScriptPreference,
     VocalSeparationPreference? vocalSeparation,
+    VocalSeparationProvider? vocalSeparationProvider,
     VocalGapFillPreference? vocalGapFill,
   }) {
     return TranscriptionConfig(
@@ -229,6 +236,8 @@ class TranscriptionConfig {
       chineseScriptPreference:
           chineseScriptPreference ?? this.chineseScriptPreference,
       vocalSeparation: vocalSeparation ?? this.vocalSeparation,
+      vocalSeparationProvider:
+          vocalSeparationProvider ?? this.vocalSeparationProvider,
       vocalGapFill: vocalGapFill ?? this.vocalGapFill,
     );
   }
@@ -253,6 +262,7 @@ class TranscriptionConfig {
       'maxFallbackSegments': maxFallbackSegments,
       'chineseScriptPreference': chineseScriptPreference.name,
       'vocalSeparation': vocalSeparation.name,
+      'vocalSeparationProvider': vocalSeparationProvider.name,
       'vocalGapFill': vocalGapFill.name,
     };
   }
@@ -308,6 +318,9 @@ class TranscriptionConfig {
       ),
       vocalSeparation: VocalSeparationPreference.fromName(
         json['vocalSeparation'],
+      ),
+      vocalSeparationProvider: VocalSeparationProvider.fromName(
+        json['vocalSeparationProvider'],
       ),
       vocalGapFill: VocalGapFillPreference.fromName(json['vocalGapFill']),
     );
