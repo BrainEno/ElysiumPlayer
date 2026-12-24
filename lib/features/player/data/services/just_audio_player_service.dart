@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 import '../../../project/domain/models/audio_asset.dart';
 import '../../domain/models/playback_state.dart';
 import '../../domain/services/audio_player_service.dart';
+import 'stem_audio_health_probe.dart';
 import '../../domain/services/project_audio_source_update.dart';
 import 'desktop_audio_backend.dart';
 
@@ -180,7 +181,7 @@ class JustAudioPlayerService
         : path;
     if (source != AudioSourceType.original &&
         _currentAsset!.hasSource(AudioSourceType.original) &&
-        !File(localPath).existsSync()) {
+        (!File(localPath).existsSync() || isCorruptedStemWavSync(localPath))) {
       await _loadProjectSource(AudioSourceType.original);
       return;
     }

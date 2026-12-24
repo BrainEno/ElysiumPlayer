@@ -1,19 +1,29 @@
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+
 import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
 import '../features/lyrics/data/services/online_lyrics/online_lyric_http.dart';
 import '../features/lyrics/data/services/online_lyrics/online_lyric_sources.dart';
 import '../features/lyrics/domain/online/online_lyric_candidate.dart';
+import '../features/lyrics/domain/online/online_lyric_query.dart';
 import '../features/lyrics/domain/online/song_lyrics_lookup.dart';
 import '../features/lyrics/domain/proofreading/forced_alignment_proofread_service.dart';
+import '../features/lyrics/domain/services/project_lyric_retranscription.dart';
 import '../features/lyrics/presentation/lyric_editor_dependencies.dart';
+import '../features/player/data/services/stem_audio_health_probe.dart';
+import '../features/player/presentation/widgets/song_lyrics_acquisition.dart';
+import '../features/player/presentation/widgets/song_lyrics_preview_dialog.dart';
+import '../features/project/domain/models/project_manifest.dart';
 import 'online_lyric_diagnostics_assembly.dart';
 import '../features/transcription/data/services/asr_download_http_client_factory.dart';
 import '../features/transcription/data/services/project_proofread_evidence_loader.dart';
 import '../features/transcription/data/services/project_span_recognition_service.dart';
 import '../features/transcription/data/services/reference_alignment_audio_guard.dart';
+import '../features/transcription/domain/models/transcription_models.dart';
 import '../features/transcription/domain/services/asr_resource_coordinator.dart';
 import '../features/transcription/domain/services/asr_runtime_manager.dart';
+import '../features/transcription/domain/services/project_transcription_workflow.dart';
 import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
 
@@ -60,7 +70,173 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     songTagReader: readAudioFileSongTags,
     outcomeJournal: buildOnlineLyricDiagnostics().outcomeJournal,
     agentMcp: buildAgentMcpService(services),
+    retranscriber: (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
+        ? _AppProjectLyricRetranscriber(services)
+        : null,
+    isCorruptedStemFile: isCorruptedStemWavSync,
+    pickOnlineLyrics: _buildOnlineLyricsReplacementPicker(services),
   );
+}
+
+OnlineLyricsReplacementPicker _buildOnlineLyricsReplacementPicker(
+  AppServices services,
+) {
+  final lookup = buildSongLyricsLookup(services);
+  return (
+    BuildContext context,
+    ProjectManifest project, {
+    required bool hasExistingLines,
+    required bool canFallbackToLocalAsr,
+  }) async {
+    final audio = project.audioAsset;
+    final rawQueries = await songLyricsQueries(
+      name: project.name,
+      artist: project.artist,
+      duration: audio?.duration,
+      audioPath: audio?.originalPath,
+      tagReader: readAudioFileSongTags,
+    );
+    final queries = List<OnlineLyricQuery>.from(rawQueries);
+    final cleanedTitle = OnlineLyricQuery.cleanTitle(project.name);
+    if (cleanedTitle.isNotEmpty &&
+        queries.every(
+          (q) => q.title.toLowerCase() != cleanedTitle.toLowerCase(),
+        )) {
+      queries.add(
+        OnlineLyricQuery(
+          title: cleanedTitle,
+          artist: project.artist ?? '',
+          duration: audio?.duration,
+        ),
+      );
+    }
+    if (!context.mounted) return null;
+    final playback = audio == null
+        ? null
+        : SongLyricsPreviewPlayback(
+            positionStream: services.audioPlayerService.positionStream,
+            currentPosition: () =>
+                services.audioPlayerService.currentState.position,
+            isCurrentSong: () =>
+                services
+                    .playbackSessionService
+                    .currentState
+                    .currentItem
+                    ?.projectId ==
+                project.id,
+            seek: services.playbackSessionService.seek,
+            togglePlayPause: services.playbackSessionService.togglePlayPause,
+          );
+    var fallbackRequested = false;
+    final picked = await showSongLyricsPreviewDialog(
+      context,
+      lookup: lookup,
+      query: queries.first,
+      fallbackQueries: queries.skip(1).toList(),
+      playback: playback,
+      canAlignToLocalTimeline: hasExistingLines,
+      onFallbackToLocalAsr: canFallbackToLocalAsr
+          ? () => fallbackRequested = true
+          : null,
+    );
+    if (fallbackRequested) {
+      return const OnlineLyricsEditorSelection(
+        action: OnlineLyricsEditorAction.fallbackToLocalAsr,
+      );
+    }
+    if (picked == null) return null;
+    if (picked.mode == SongLyricsApplyMode.alignToLocalTimeline) {
+      final plainText = [
+        for (final line in picked.result.document.lines) line.text,
+      ].join('\n');
+      return OnlineLyricsEditorSelection(
+        action: OnlineLyricsEditorAction.alignToLocalTimeline,
+        document: picked.result.document,
+        title: picked.result.title,
+        artist: picked.result.artist,
+        plainText: plainText,
+      );
+    }
+    return OnlineLyricsEditorSelection(
+      action: OnlineLyricsEditorAction.replaceDocument,
+      document: picked.result.document,
+    );
+  };
+}
+
+class _AppProjectLyricRetranscriber implements ProjectLyricRetranscriber {
+  _AppProjectLyricRetranscriber(this._services);
+
+  final AppServices _services;
+  ProjectTranscriptionWorkflow? _workflow;
+
+  ProjectTranscriptionWorkflow get _activeWorkflow =>
+      _workflow ??= _services.createProjectTranscriptionWorkflow();
+
+  @override
+  Stream<LyricRetranscriptionProgress> get progressStream =>
+      _activeWorkflow.progressStream.map(
+        (progress) => LyricRetranscriptionProgress(
+          fraction: progress.displayFraction,
+          stageLabel: _retranscribeStageLabel(progress.step, progress.stage),
+          message: progress.message,
+        ),
+      );
+
+  @override
+  Future<void> retranscribeProject(String projectId) async {
+    final config = await _services.transcriptionSettingsStore.load();
+    if (config == null) {
+      throw const LyricRetranscriptionUnavailableException(
+        '尚未配置本地转写运行时，请先到「设置 › 语音转写」完成配置。',
+      );
+    }
+    final status = await _services.asrRuntimeManager.inspect(config);
+    if (!status.isBaselineReady) {
+      throw const LyricRetranscriptionUnavailableException(
+        '本地语音识别环境尚未就绪，请先到「设置 › 语音转写」准备运行环境。',
+      );
+    }
+    try {
+      await _activeWorkflow.transcribeProject(projectId);
+    } on TranscriptionException catch (error) {
+      if (error.kind == TranscriptionFailureKind.cancelled) {
+        throw LyricRetranscriptionCancelledException(error.message);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> cancel() => _activeWorkflow.cancel();
+}
+
+String _retranscribeStageLabel(
+  TranscriptionRunStep? step,
+  TranscriptionStage stage,
+) {
+  if (step != null) {
+    return switch (step) {
+      TranscriptionRunStep.preparing => '准备识别环境',
+      TranscriptionRunStep.separating => '分离人声与伴奏',
+      TranscriptionRunStep.recognizing => '识别歌词与对齐时间',
+      TranscriptionRunStep.checking => '对照人声核查草稿',
+      TranscriptionRunStep.fillingGaps => '补全漏唱段落',
+      TranscriptionRunStep.saving => '保存识别草稿',
+    };
+  }
+  return switch (stage) {
+    TranscriptionStage.validating => '校验音频与环境',
+    TranscriptionStage.preprocessing => '预处理音频',
+    TranscriptionStage.loadingModel => '加载识别模型',
+    TranscriptionStage.transcribing => '识别歌词文本',
+    TranscriptionStage.aligning => '对齐逐字时间',
+    TranscriptionStage.fallback => '运行备选识别引擎',
+    TranscriptionStage.parsing => '整理歌词草稿',
+    TranscriptionStage.completed => '识别完成',
+    TranscriptionStage.cancelled => '已取消',
+    TranscriptionStage.failed => '识别失败',
+  };
 }
 
 /// The lyric sites 一键校对 searches. Requests honour the same system or

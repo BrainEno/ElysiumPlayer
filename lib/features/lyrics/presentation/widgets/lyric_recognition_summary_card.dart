@@ -45,6 +45,15 @@ class LyricRecognitionSummaryCard extends StatefulWidget {
   /// the failed-recognition notice.
   final VoidCallback? onBackToProject;
 
+  /// Triggers full-song local re-recognition directly from the summary card
+  /// header and failure banner.
+  final VoidCallback? onRetranscribe;
+
+  /// Whether to show the `一键校对修复` action chip inside this card. Wide
+  /// desktop layouts set this to `false` because `一键校对` is already
+  /// promoted directly above in the toolbar.
+  final bool showAutoProofreadButton;
+
   const LyricRecognitionSummaryCard({
     super.key,
     required this.summary,
@@ -54,6 +63,8 @@ class LyricRecognitionSummaryCard extends StatefulWidget {
     this.onAutoProofread,
     this.onVocalCheckAction,
     this.onBackToProject,
+    this.onRetranscribe,
+    this.showAutoProofreadButton = true,
   });
 
   /// What to do about a draft that looks like a failed recognition
@@ -267,21 +278,23 @@ class _LyricRecognitionSummaryCardState
   }
 
   /// The notice of a draft that looks like a failed recognition, with the
-  /// way back to the project page when there is one.
+  /// way to re-run recognition in place or head back to the project page.
   List<Widget> _failureNotice(String message) {
     final theme = Theme.of(context);
     final back = widget.onBackToProject;
+    final retranscribe = widget.onRetranscribe;
     return [
-      const SizedBox(height: AppSpacing.xs),
+      const SizedBox(height: AppSpacing.sm),
       Container(
         key: const ValueKey('lyric_recognition_summary_failed'),
         padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
+          horizontal: AppSpacing.md - 4,
+          vertical: AppSpacing.sm,
         ),
         decoration: BoxDecoration(
           color: AppColors.warning.withAlpha(24),
           borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+          border: Border.all(color: AppColors.warning.withAlpha(64)),
         ),
         child: Row(
           children: [
@@ -299,6 +312,16 @@ class _LyricRecognitionSummaryCardState
                 ),
               ),
             ),
+            if (retranscribe != null)
+              Padding(
+                padding: const EdgeInsets.only(left: AppSpacing.sm),
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('lyric_recognition_summary_retry'),
+                  onPressed: retranscribe,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('重新识别'),
+                ),
+              ),
             if (back != null)
               TextButton(
                 key: const ValueKey('lyric_recognition_summary_back'),
@@ -414,34 +437,55 @@ class _LyricRecognitionSummaryCardState
     ).textTheme.labelSmall?.copyWith(color: AppColors.textTertiary);
     return [
       if (auto != null && fixedByAuto.isNotEmpty) ...[
-        const SizedBox(height: AppSpacing.xs),
-        Wrap(
-          key: const ValueKey('lyric_recognition_summary_auto_fix'),
-          spacing: AppSpacing.xs,
-          runSpacing: AppSpacing.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Tooltip(
-              message: [
-                for (final hint in fixedByAuto) hint.tooltip,
-              ].join('\n'),
-              child: ActionChip(
-                key: const ValueKey('lyric_health_auto_proofread'),
-                visualDensity: VisualDensity.compact,
-                avatar: const Icon(Icons.bolt_rounded, size: 16),
-                label: Text('${AutoProofreadStrings.actionTitle}修复'),
-                onPressed: auto,
+        const SizedBox(height: AppSpacing.sm),
+        if (widget.showAutoProofreadButton)
+          Wrap(
+            key: const ValueKey('lyric_recognition_summary_auto_fix'),
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Tooltip(
+                message: [
+                  for (final hint in fixedByAuto) hint.tooltip,
+                ].join('\n'),
+                child: ActionChip(
+                  key: const ValueKey('lyric_health_auto_proofread'),
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.bolt_rounded, size: 16),
+                  label: Text('${AutoProofreadStrings.actionTitle}修复'),
+                  onPressed: auto,
+                ),
               ),
-            ),
-            Text(
-              [for (final hint in fixedByAuto) hint.label].join('、'),
-              style: labelStyle,
-            ),
-          ],
-        ),
+              Text(
+                [for (final hint in fixedByAuto) hint.label].join('、'),
+                style: labelStyle,
+              ),
+            ],
+          )
+        else
+          Row(
+            key: const ValueKey('lyric_recognition_summary_auto_fix_hint'),
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 14,
+                color: AppColors.textTertiary,
+              ),
+              const SizedBox(width: AppSpacing.xs + 2),
+              Expanded(
+                child: Text(
+                  '待处理问题：${[for (final hint in fixedByAuto) hint.label].join('、')}（可点击上方「${AutoProofreadStrings.actionTitle}」统一处理）',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: labelStyle,
+                ),
+              ),
+            ],
+          ),
       ],
       if (separate.isNotEmpty) ...[
-        const SizedBox(height: AppSpacing.xs),
+        const SizedBox(height: AppSpacing.sm),
         Wrap(
           key: const ValueKey('lyric_recognition_summary_health'),
           spacing: AppSpacing.xs,
@@ -527,17 +571,19 @@ class _LyricRecognitionSummaryCardState
       key: const ValueKey('lyric_recognition_summary_card'),
       margin: EdgeInsets.fromLTRB(
         spec.isCompact ? AppSpacing.sm : AppSpacing.md,
-        AppSpacing.xs,
+        AppSpacing.sm,
         spec.isCompact ? AppSpacing.sm : AppSpacing.md,
         AppSpacing.xs,
       ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.xs,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm + 2,
+        AppSpacing.md,
+        AppSpacing.sm + 2,
       ),
       decoration: BoxDecoration(
         color: AppColors.bgElevated,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
         border: Border.all(color: AppColors.borderSubtle),
       ),
       child: Column(
@@ -562,6 +608,21 @@ class _LyricRecognitionSummaryCardState
                   ),
                 ),
               ),
+              if (widget.onRetranscribe != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: AppSpacing.sm),
+                  child: OutlinedButton.icon(
+                    key: const ValueKey(
+                      'lyric_recognition_summary_retranscribe',
+                    ),
+                    onPressed: widget.onRetranscribe,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: Size(0, spec.minimumInteractiveExtent),
+                    ),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(spec.isCompact ? '重识' : '重新识别'),
+                  ),
+                ),
               if (widget.onStartReview != null && pending > 0)
                 Padding(
                   padding: const EdgeInsets.only(left: AppSpacing.sm),
@@ -575,6 +636,7 @@ class _LyricRecognitionSummaryCardState
                     label: Text(spec.isCompact ? '复核' : '开始复核 $pending 行'),
                   ),
                 ),
+              const SizedBox(width: AppSpacing.xs),
               SizedBox(
                 width: spec.minimumInteractiveExtent,
                 height: spec.minimumInteractiveExtent,
@@ -591,6 +653,7 @@ class _LyricRecognitionSummaryCardState
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.xs),
           Wrap(
             spacing: AppSpacing.md,
             runSpacing: AppSpacing.xs,

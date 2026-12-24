@@ -52,30 +52,76 @@ void main() {
       expect(item.preferredSource, AudioSourceType.original);
     });
 
-    test('prefers the vocal stem and carries the lyrics flag', () {
-      const separated = AudioAsset(
-        originalPath: '/songs/qingtian.mp3',
-        vocalPath: '/stems/qingtian_vocals.wav',
+    test(
+      'defaults to original mix even when a vocal stem exists, and allows explicit vocals opt-in',
+      () {
+        const separated = AudioAsset(
+          originalPath: '/songs/qingtian.mp3',
+          vocalPath: '/stems/qingtian_vocals.wav',
+          format: 'mp3',
+        );
+        final project = _project(
+          lyrics: const LyricDocument(
+            language: 'zh',
+            lines: [
+              LyricLine(
+                id: 'l1',
+                text: '故事的小黄花',
+                startTime: Duration(seconds: 1),
+                endTime: Duration(seconds: 3),
+              ),
+            ],
+          ),
+        );
+
+        final defaultItem = LyricEditorAuditionFlow.playbackItemFor(
+          project,
+          separated,
+        );
+        expect(defaultItem.preferredSource, AudioSourceType.original);
+        expect(defaultItem.hasLyrics, isTrue);
+
+        final vocalItem = LyricEditorAuditionFlow.playbackItemFor(
+          project,
+          separated,
+          preferredSource: AudioSourceType.vocals,
+        );
+        expect(vocalItem.preferredSource, AudioSourceType.vocals);
+        expect(vocalItem.hasLyrics, isTrue);
+      },
+    );
+
+    test('sanitizeCorruptedStems clears only corrupted stem bindings', () {
+      const asset = AudioAsset(
+        originalPath: '/songs/roadhouse.mp3',
+        vocalPath: '/stems/bad_vocals.wav',
+        instrumentalPath: '/stems/good_inst.wav',
         format: 'mp3',
+        metadata: {
+          'vocalSeparation': {'provider': 'dml'},
+        },
       );
-      final project = _project(
-        lyrics: const LyricDocument(
-          language: 'zh',
-          lines: [
-            LyricLine(
-              id: 'l1',
-              text: '故事的小黄花',
-              startTime: Duration(seconds: 1),
-              endTime: Duration(seconds: 3),
-            ),
-          ],
-        ),
+      final cleaned = LyricEditorAuditionFlow.sanitizeCorruptedStems(
+        asset,
+        (path) => path.contains('bad_'),
       );
+      expect(cleaned, isNotNull);
+      expect(cleaned!.vocalPath, isNull);
+      expect(cleaned.instrumentalPath, '/stems/good_inst.wav');
+      expect(cleaned.metadata.containsKey('vocalSeparation'), isTrue);
 
-      final item = LyricEditorAuditionFlow.playbackItemFor(project, separated);
+      final allBad = LyricEditorAuditionFlow.sanitizeCorruptedStems(
+        asset,
+        (_) => true,
+      );
+      expect(allBad!.vocalPath, isNull);
+      expect(allBad.instrumentalPath, isNull);
+      expect(allBad.metadata.containsKey('vocalSeparation'), isFalse);
 
-      expect(item.preferredSource, AudioSourceType.vocals);
-      expect(item.hasLyrics, isTrue);
+      expect(
+        LyricEditorAuditionFlow.sanitizeCorruptedStems(asset, (_) => false),
+        isNull,
+      );
     });
   });
 

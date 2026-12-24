@@ -48,6 +48,9 @@ class SongLyricsPreviewPlayback {
   });
 }
 
+/// How the user chose to apply a fetched online lyric.
+enum SongLyricsApplyMode { timed, plain, alignToLocalTimeline }
+
 /// What the user decided in the preview.
 class SongLyricsChoice {
   final SongLyricsOption option;
@@ -55,7 +58,19 @@ class SongLyricsChoice {
   /// The lyrics to save: timed (with the user's shift applied) or plain.
   final LyricImportResult result;
 
-  const SongLyricsChoice({required this.option, required this.result});
+  /// Whether to replace with timed/plain lyrics or align the fetched text to
+  /// the existing local ASR timeline.
+  final SongLyricsApplyMode mode;
+
+  SongLyricsChoice({
+    required this.option,
+    required this.result,
+    SongLyricsApplyMode? mode,
+  }) : mode =
+           mode ??
+           (result.document.isTimed
+               ? SongLyricsApplyMode.timed
+               : SongLyricsApplyMode.plain);
 
   bool get timed => result.document.isTimed;
 }
@@ -63,13 +78,16 @@ class SongLyricsChoice {
 /// Searches the lyric sites for one song and lets the user check the timing
 /// before anything is saved.
 ///
-/// Returns null when the user cancels or nothing usable was found.
+/// Returns null when the user cancels, nothing usable was found, or the user
+/// chose [onFallbackToLocalAsr].
 Future<SongLyricsChoice?> showSongLyricsPreviewDialog(
   BuildContext context, {
   required SongLyricsLookup lookup,
   required OnlineLyricQuery query,
   List<OnlineLyricQuery> fallbackQueries = const [],
   SongLyricsPreviewPlayback? playback,
+  bool canAlignToLocalTimeline = false,
+  VoidCallback? onFallbackToLocalAsr,
 }) {
   return showDialog<SongLyricsChoice>(
     context: context,
@@ -79,6 +97,8 @@ Future<SongLyricsChoice?> showSongLyricsPreviewDialog(
       query: query,
       fallbackQueries: fallbackQueries,
       playback: playback,
+      canAlignToLocalTimeline: canAlignToLocalTimeline,
+      onFallbackToLocalAsr: onFallbackToLocalAsr,
     ),
   );
 }
@@ -105,12 +125,21 @@ class SongLyricsPreviewDialog extends StatefulWidget {
   final List<OnlineLyricQuery> fallbackQueries;
   final SongLyricsPreviewPlayback? playback;
 
+  /// When true, offers aligning the fetched online text to the local ASR
+  /// timeline directly without manual copy-paste.
+  final bool canAlignToLocalTimeline;
+
+  /// Optional action offered when no lyric matches or all durations mismatch.
+  final VoidCallback? onFallbackToLocalAsr;
+
   const SongLyricsPreviewDialog({
     super.key,
     required this.lookup,
     required this.query,
     this.fallbackQueries = const [],
     this.playback,
+    this.canAlignToLocalTimeline = false,
+    this.onFallbackToLocalAsr,
   });
 
   /// One nudge of the whole lyric, in either direction.
@@ -195,25 +224,70 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
     await _runSearch();
   }
 
-  Future<void> _runSearch({List<OnlineLyricQuery> fallbacks = const []}) async {
+  Future<void> _runSearch({
+    List<OnlineLyricQuery> fallbacks = const [],
+    SongLyricsLookupResult? bestMismatched,
+    String? bestMismatchedTitle,
+    String? bestMismatchedArtist,
+  }) async {
     final generation = ++_searchGeneration;
+    final currentTitle = _title.text.trim();
+    final currentArtist = _artist.text.trim();
     final query = OnlineLyricQuery(
-      title: _title.text.trim(),
-      artist: _artist.text.trim(),
+      title: currentTitle,
+      artist: currentArtist,
       duration: widget.query.duration,
     );
     try {
       final result = await widget.lookup.find(query);
       if (!mounted || generation != _searchGeneration) return;
+      final hasDurationMatch = result.options.any(
+        (item) => !item.durationMismatch,
+      );
       if (result.options.isEmpty && fallbacks.isNotEmpty) {
         final next = fallbacks.first;
         _title.text = next.title;
         _artist.text = next.artist;
-        await _runSearch(fallbacks: fallbacks.sublist(1));
+        await _runSearch(
+          fallbacks: fallbacks.sublist(1),
+          bestMismatched: bestMismatched,
+          bestMismatchedTitle: bestMismatchedTitle,
+          bestMismatchedArtist: bestMismatchedArtist,
+        );
         return;
       }
+      // If every hit from this query mismatches the song duration and we still
+      // have fallback queries (e.g. cleaned title or audio tags), keep looking
+      // for a duration-matched version before showing the warning.
+      if (result.options.isNotEmpty &&
+          !hasDurationMatch &&
+          fallbacks.isNotEmpty) {
+        final remembered = bestMismatched ?? result;
+        final rememberedTitle = bestMismatched == null
+            ? currentTitle
+            : bestMismatchedTitle;
+        final rememberedArtist = bestMismatched == null
+            ? currentArtist
+            : bestMismatchedArtist;
+        final next = fallbacks.first;
+        _title.text = next.title;
+        _artist.text = next.artist;
+        await _runSearch(
+          fallbacks: fallbacks.sublist(1),
+          bestMismatched: remembered,
+          bestMismatchedTitle: rememberedTitle,
+          bestMismatchedArtist: rememberedArtist,
+        );
+        return;
+      }
+      var finalResult = result;
+      if (!hasDurationMatch && bestMismatched != null) {
+        finalResult = bestMismatched;
+        if (bestMismatchedTitle != null) _title.text = bestMismatchedTitle;
+        if (bestMismatchedArtist != null) _artist.text = bestMismatchedArtist;
+      }
       setState(() {
-        _result = result;
+        _result = finalResult;
         _selected = 0;
         _offset = Duration.zero;
         _loading = false;
@@ -221,6 +295,18 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
       });
     } catch (error) {
       if (!mounted || generation != _searchGeneration) return;
+      if (bestMismatched != null) {
+        if (bestMismatchedTitle != null) _title.text = bestMismatchedTitle;
+        if (bestMismatchedArtist != null) _artist.text = bestMismatchedArtist;
+        setState(() {
+          _result = bestMismatched;
+          _selected = 0;
+          _offset = Duration.zero;
+          _loading = false;
+          _activeIndex = _computeActiveIndex();
+        });
+        return;
+      }
       setState(() {
         _error = error;
         _loading = false;
@@ -300,10 +386,19 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
     setState(() => _activeIndex = _computeActiveIndex());
   }
 
-  void _choose(LyricImportResult result) {
+  void _choose(LyricImportResult result, {SongLyricsApplyMode? mode}) {
     final option = _option;
     if (option == null) return;
-    Navigator.of(context).pop(SongLyricsChoice(option: option, result: result));
+    Navigator.of(
+      context,
+    ).pop(SongLyricsChoice(option: option, result: result, mode: mode));
+  }
+
+  void _fallbackToLocalAsr() {
+    final callback = widget.onFallbackToLocalAsr;
+    if (callback == null) return;
+    Navigator.of(context).pop();
+    callback();
   }
 
   @override
@@ -348,22 +443,37 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
+        if (option == null && widget.onFallbackToLocalAsr != null)
+          FilledButton.icon(
+            key: const ValueKey('song-lyrics-empty-fallback-asr'),
+            onPressed: _fallbackToLocalAsr,
+            icon: const Icon(Icons.auto_awesome_rounded),
+            label: const Text('改用本地模型识别'),
+          ),
+        if (option != null && plain != null && widget.canAlignToLocalTimeline)
+          OutlinedButton.icon(
+            key: const ValueKey('song-lyrics-action-align-local'),
+            onPressed: () =>
+                _choose(plain, mode: SongLyricsApplyMode.alignToLocalTimeline),
+            icon: const Icon(Icons.auto_fix_high_rounded),
+            label: const Text('按词校对本地时间轴'),
+          ),
         if (option != null && timed != null && plain != null) ...[
           TextButton(
             key: const ValueKey('song-lyrics-use-plain'),
-            onPressed: () => _choose(plain),
-            child: const Text('只用文字（去掉时间戳）'),
+            onPressed: () => _choose(plain, mode: SongLyricsApplyMode.plain),
+            child: const Text('纯文本（不滚动）'),
           ),
           FilledButton.icon(
             key: const ValueKey('song-lyrics-use-timed'),
-            onPressed: () => _choose(timed),
+            onPressed: () => _choose(timed, mode: SongLyricsApplyMode.timed),
             icon: const Icon(Icons.check_rounded),
             label: const Text('采用（带时间轴）'),
           ),
         ] else if (option != null && plain != null)
           FilledButton.icon(
             key: const ValueKey('song-lyrics-use-plain'),
-            onPressed: () => _choose(plain),
+            onPressed: () => _choose(plain, mode: SongLyricsApplyMode.plain),
             icon: const Icon(Icons.check_rounded),
             label: const Text('采用纯文本歌词'),
           ),
@@ -435,10 +545,64 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
       ),
       const SizedBox(height: AppSpacing.xs),
       if (timed != null) ...[
-        _TimingHint(
-          durationMismatch: option.durationMismatch,
-          playbackAvailable: widget.playback != null,
-        ),
+        if (option.durationMismatch)
+          Container(
+            key: const ValueKey('song-lyrics-duration-mismatch-banner'),
+            margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: AppColors.warning.withAlpha(24),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+              border: Border.all(color: AppColors.warning.withAlpha(72)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '未找到与当前音频时长一致的带时间轴版本（时间轴可能对不上）。你可以：',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    if (widget.canAlignToLocalTimeline)
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('song-lyrics-align-local'),
+                        onPressed: () => _choose(
+                          plain,
+                          mode: SongLyricsApplyMode.alignToLocalTimeline,
+                        ),
+                        icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                        label: const Text('用这份词校对本地时间轴'),
+                      ),
+                    if (widget.onFallbackToLocalAsr != null)
+                      OutlinedButton.icon(
+                        key: const ValueKey('song-lyrics-fallback-asr'),
+                        onPressed: _fallbackToLocalAsr,
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                        label: const Text('改用本地模型识别'),
+                      ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('song-lyrics-banner-plain'),
+                      onPressed: () =>
+                          _choose(plain, mode: SongLyricsApplyMode.plain),
+                      icon: const Icon(Icons.notes_rounded, size: 16),
+                      label: const Text('纯文本（不滚动）'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          )
+        else
+          _TimingHint(
+            durationMismatch: option.durationMismatch,
+            playbackAvailable: widget.playback != null,
+          ),
         if (widget.playback != null)
           _PlaybackRow(
             playingThisSong: _playbackIsThisSong,

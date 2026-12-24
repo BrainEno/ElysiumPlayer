@@ -100,6 +100,22 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
         );
       case VocalSeparationAction.reuse:
         final marker = plan.reusable!;
+        final auditor = _auditor;
+        if (auditor != null) {
+          final measured = await _measure(marker.vocalPath);
+          if (measured == null ||
+              !auditor.auditReusableVocalStem(measured).ok) {
+            return _run(audio, facts, config, workDirectory, onProgress);
+          }
+          final accPath = marker.accompanimentPath;
+          if (facts.accompanimentFileExists && accPath != null) {
+            final accMeasured = await _measure(accPath);
+            if (accMeasured == null ||
+                !auditor.auditReusableVocalStem(accMeasured).ok) {
+              return _run(audio, facts, config, workDirectory, onProgress);
+            }
+          }
+        }
         final accompanimentPath = facts.accompanimentFileExists
             ? marker.accompanimentPath
             : null;
@@ -219,12 +235,13 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
         }
       }
 
-      final separatorReport = SeparatorRunReport();
+      var effectiveDir = runDirectory;
+      var separatorReport = SeparatorRunReport();
       // The bar never moves back, not even when a GPU fallback restarts
       // inference on the CPU; the percentage in the message is the truth.
       var shown = 0.35;
       report(shown, '正在分离人声');
-      final separation = await _runProcess(
+      var separation = await _runProcess(
         installation.executablePath,
         [
           '--model',
@@ -232,7 +249,7 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
           '--input',
           input.path,
           '--output-dir',
-          runDirectory.path,
+          effectiveDir.path,
           '--provider',
           'auto',
           '--vocals-index',
@@ -255,16 +272,82 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
         },
       );
       _checkCancelled();
-      await _deleteQuietly(input);
 
-      final failure = await _validate(
+      var failure = await _validate(
         separation,
         separatorReport,
-        runDirectory,
+        effectiveDir,
         inputMeasurement: inputMeasurement,
       );
+      // DirectML corruption (e.g. brick-wall saturated output or abnormal gain)
+      // can happen on newer GPUs; retry once on CPU reusing `input.wav`.
+      if (failure != null &&
+          (failure.$1 == VocalSeparationFailure.invalidOutput ||
+              failure.$1 == VocalSeparationFailure.silentStem) &&
+          separatorReport.provider != 'cpu') {
+        final cpuDir = Directory(
+          _join(workDirectory, [
+            'run-${_now().toUtc().millisecondsSinceEpoch}-cpu',
+          ]),
+        );
+        await cpuDir.create(recursive: true);
+        final cpuReport = SeparatorRunReport();
+        report(shown, 'GPU 人声分离结果异常，正在改用 CPU 重试');
+        final cpuSeparation = await _runProcess(
+          installation.executablePath,
+          [
+            '--model',
+            installation.modelPath,
+            '--input',
+            input.path,
+            '--output-dir',
+            cpuDir.path,
+            '--provider',
+            'cpu',
+            '--vocals-index',
+            '${installation.manifest.vocalsIndex}',
+          ],
+          timeout: separationTimeout,
+          startFailure: VocalSeparationFailure.separatorFailed,
+          onStdoutLine: (line) {
+            final event = parseSeparatorLine(line);
+            if (event == null) return;
+            cpuReport.add(event);
+            if (event is SeparatorProgressEvent ||
+                event is SeparatorStageEvent ||
+                event is SeparatorDoneEvent) {
+              final overall = cpuReport.overallProgress;
+              final fraction = 0.35 + 0.65 * overall;
+              if (fraction > shown) shown = fraction;
+              report(
+                shown,
+                '正在使用 CPU 重试人声分离 ${(overall * 100).toStringAsFixed(0)}%',
+              );
+            }
+          },
+        );
+        _checkCancelled();
+        final cpuFailure = await _validate(
+          cpuSeparation,
+          cpuReport,
+          cpuDir,
+          inputMeasurement: inputMeasurement,
+        );
+        if (cpuFailure == null) {
+          await _deleteQuietly(runDirectory);
+          effectiveDir = cpuDir;
+          separation = cpuSeparation;
+          separatorReport = cpuReport;
+          failure = null;
+        } else {
+          await _deleteQuietly(cpuDir);
+          failure = cpuFailure;
+        }
+      }
+      await _deleteQuietly(input);
+
       if (failure != null) {
-        await _deleteQuietly(runDirectory);
+        await _deleteQuietly(effectiveDir);
         return ProjectVocalSeparation(
           VocalSeparationOutcome.failed(
             failure.$1,
@@ -277,9 +360,9 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
         );
       }
 
-      final vocalPath = _join(runDirectory.path, ['vocals.wav']);
+      final vocalPath = _join(effectiveDir.path, ['vocals.wav']);
       final accompaniment = File(
-        _join(runDirectory.path, ['accompaniment.wav']),
+        _join(effectiveDir.path, ['accompaniment.wav']),
       );
       final accompanimentPath = await _nonEmpty(accompaniment)
           ? accompaniment.path
@@ -299,7 +382,7 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
       await _pruneOldRuns(
         workDirectory,
         keep: {
-          runDirectory.path,
+          effectiveDir.path,
           if (audio.vocalPath != null) File(audio.vocalPath!).parent.path,
           if (audio.instrumentalPath != null)
             File(audio.instrumentalPath!).parent.path,

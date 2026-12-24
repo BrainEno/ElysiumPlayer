@@ -1,0 +1,39 @@
+# [2026-12-22 20:45] Promote online-first lyrics flow and default audition to original mix with stem cleanup
+
+- Scope: Fixed and squash-merged PR #568 into `main` (`af211f74`) after resolving the work-log `- Commit:` backtick lint, missing `docs/INDEX.md` entries, and unscored-Qwen rescue guard precision; rebased `feat/asr-accuracy-stem-audit-fusion-filter` cleanly onto `origin/main`; and completed the remaining P0/P1 online-first and stem-safe audition upgrades: defaulting lyric-editor audition to `AudioSourceType.original` with one-click `原曲试听 / 人声试听` toggle and automatic corrupted-stem binding cleanup, enabling `直接采用在线歌词` on `AutoProofreadLyricStatus.rejected` timed matches, promoting `联网一键配词` + `导入歌词文件（LRC/TXT）` as the primary actions on lyric-less projects while demoting local ASR to on-demand, and adding `联网换词` / `联网替换整首歌词` directly in the lyric editor with undo and `referenceAlignmentBackup` snapshots.
+- Files:
+  - `lib/features/lyrics/presentation/lyric_editor_dependencies.dart`
+  - `lib/features/lyrics/presentation/controllers/lyric_editor_audition_flow.dart`
+  - `lib/features/lyrics/presentation/controllers/lyric_auto_proofread_flow.dart`
+  - `lib/features/lyrics/presentation/controllers/lyric_editor_document_controller.dart`
+  - `lib/features/lyrics/presentation/widgets/auto_proofread_dialogs.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_actions.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_toolbar.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_proofread_menu_button.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_content.dart`
+  - `lib/features/lyrics/presentation/screens/lyric_editor_screen.dart`
+  - `lib/app/lyric_editor_assembly.dart`
+  - `lib/app/screen_assembly.dart`
+  - `lib/features/project/presentation/project_detail_dependencies.dart`
+  - `lib/features/project/presentation/screens/project_detail_screen.dart`
+  - `lib/features/project/presentation/widgets/project_detail_content.dart`
+  - `lib/features/project/presentation/widgets/project_detail_action_panel.dart`
+  - `test/features/lyrics/presentation/controllers/lyric_editor_audition_flow_test.dart`
+  - `test/features/lyrics/presentation/widgets/lyric_editor_menus_and_actions_test.dart`
+  - `test/features/lyrics/presentation/auto_proofread/auto_proofread_rejected_fallback_test.dart`
+  - `test/features/project/presentation/widgets/project_detail_action_panel_online_first_test.dart`
+  - `docs/log/entries/2026-12-22-1835-asr-stem-audit-fusion-dedup-and-hallucination-filter.md`
+  - `docs/log/entries/2026-12-22-1859-lyric-editor-ui-polish-menus-retranscribe-clear.md`
+  - `docs/log/entries/2026-12-22-2045-online-first-lyrics-and-stem-safe-audition.md`
+  - `docs/work_log.md`
+  - `docs/work_log_archive.md`
+- Validation:
+  - PR #568 (`c8545aca`): all 4 GitHub CI checks passed (`dart-asr-regression`, `flutter`, `python-audio-probe`, `format-analyze-test-worklog`) and squash-merged into `main` (`af211f74`).
+  - `dart format` (20 touched/new Dart files) => passed, 0 remaining diffs.
+  - `flutter analyze --no-pub --no-fatal-infos lib test tool` => exit 0 (0 errors, 0 warnings; 202 pre-existing info lints).
+  - `flutter test test/architecture_layer_imports_contract_test.dart test/architecture/feature_dependency_graph_test.dart test/architecture/screen_size_budget_test.dart test/docs/docs_index_test.dart test/features/lyrics/presentation/ test/features/lyrics/domain/proofreading/auto_proofread_direct_adopt_test.dart test/features/project/presentation/ test/high_quality_transcription_service_test.dart` => 1132/1132 passed.
+- Notes:
+  - Cross-feature boundaries remain clean: `features/lyrics` uses `StemAudioCorruptionChecker` and `OnlineLyricsReplacementPicker`, and `features/project` uses `ProjectOnlineLyricsFetcher`, all wired in `lib/app/`.
+  - `ProjectDetailActionPanel` keeps its legacy `生成歌词` button when `onFetchOnlineLyrics` is not injected so older callers/tests remain compatible.
+  - Manual desktop/mobile verification across the `AGENTS.md` responsive viewport matrix (`390x844` to `2560x1440`), live audio audition toggling, and real-song online lyric preview/replacement remain pending user check.
+- Commit: Promote online-first lyrics flow and default audition to original mix with stem cleanup

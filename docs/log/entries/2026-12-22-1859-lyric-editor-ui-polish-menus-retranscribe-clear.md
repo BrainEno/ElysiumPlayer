@@ -1,0 +1,34 @@
+# [2026-12-22 18:59] Polish lyric editor menus, remove duplicates, and add retranscribe/clear actions
+
+- Scope: Overhauled the lyric editor (`歌词校对`) menus and layout to look cleaner and more spacious, eliminated duplicate `一键校对` and `本地代理校对（MCP）` entries from the wide-screen `校对` dropdown and duplicate `一键校对修复` chip from the wide-screen recognition summary card, fixed right-edge subtitle clipping in dropdown menus, left-aligned the candidate summary line, added breathing room above the inspector review button, and added in-editor full-song 「重新识别」 (with progress dialog and cancellation) and undoable 「清空当前歌词」 (with confirmation).
+- Files:
+  - `lib/features/lyrics/domain/services/project_lyric_retranscription.dart`
+  - `lib/features/lyrics/presentation/lyric_editor_dependencies.dart`
+  - `lib/app/lyric_editor_assembly.dart`
+  - `lib/features/lyrics/presentation/controllers/lyric_editor_document_controller.dart`
+  - `lib/features/lyrics/presentation/controllers/lyric_editor_retranscribe_flow.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_menu_style.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_proofread_menu_button.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_toolbar.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_recognition_summary_card.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_list_pane.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_list_states.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_inspector_pane.dart`
+  - `lib/features/lyrics/presentation/widgets/lyric_editor_content.dart`
+  - `lib/features/lyrics/presentation/screens/lyric_editor_screen.dart`
+  - `test/features/lyrics/presentation/widgets/lyric_proofread_menu_button_test.dart`
+  - `test/features/lyrics/presentation/widgets/lyric_editor_toolbar_test.dart`
+  - `test/features/lyrics/presentation/widgets/lyric_editor_menus_and_actions_test.dart`
+  - `docs/log/entries/2026-12-22-1859-lyric-editor-ui-polish-menus-retranscribe-clear.md`
+  - `docs/work_log.md`
+  - `docs/work_log_archive.md`
+- Validation:
+  - `dart format` (17 created/modified Dart files) => passed (7 formatted, 0 errors).
+  - `flutter analyze` (17 created/modified Dart files) => 0 errors, 0 warnings (4 pre-existing `use_key_in_widget_constructors` info lints in `lyric_inspector_pane.dart`).
+  - `flutter test test/architecture_layer_imports_contract_test.dart test/architecture/feature_dependency_graph_test.dart test/architecture/screen_size_budget_test.dart test/features/lyrics/presentation/` => 968/968 passed.
+- Notes:
+  - `ProjectLyricRetranscriber` keeps `features/lyrics` decoupled from `features/transcription` (bridged only in `lib/app/lyric_editor_assembly.dart`).
+  - `clearLines()` preserves `alignmentBackup` in document metadata while stripping stale recognition/candidate diagnostics, and supports full `Ctrl+Z` / snackbar undo.
+  - Visual verification on the live desktop/mobile app across the `AGENTS.md` responsive viewport matrix (`390×844` through `2560×1440`) remains a manual follow-up check.
+  - Branch also contains uncommitted Round 2 ASR changes (`2026-12-22-1835`); keep commits separated or commit together intentionally.
+- Commit: Polish lyric editor menus and add retranscribe and clear actions

@@ -30,6 +30,9 @@ class AutoProofreadStrings {
   static const String highConfidenceHint =
       '也可以只应用这份歌词里与识别结果高度一致的改动，其余行保持不动，'
       '时间轴仍用本地识别结果。';
+  static const String adoptOnlineLabel = '直接采用在线歌词';
+  static const String adoptOnlineHint =
+      '如果当前识别草稿已严重失真（例如全是噪音或重复幻觉），可直接采用这份带时间轴的在线歌词覆盖草稿，并自动保留撤销备份。';
 
   static String searching(OnlineLyricQuery query) =>
       '正在联网查找「${_song(query)}」的歌词并校对…';
@@ -122,6 +125,12 @@ class AutoProofreadHighConfidenceOnly extends AutoProofreadFallback {
   const AutoProofreadHighConfidenceOnly();
 }
 
+/// Replace the entire (likely corrupted) draft with the timed online LRC,
+/// keeping an undo backup of the previous draft.
+class AutoProofreadAdoptOnline extends AutoProofreadFallback {
+  const AutoProofreadAdoptOnline();
+}
+
 const AutoProofreadFallback _salvageChoice = AutoProofreadHighConfidenceOnly();
 
 /// Asks what to do when the search found no lyric that matches; null when
@@ -180,6 +189,8 @@ class _AutoProofreadFallbackDialogState
     final theme = Theme.of(context);
     final outcome = widget.outcome;
     final best = outcome.bestCandidate;
+    final bestIsTimed =
+        best != null && RegExp(r'\[\d+:\d+').hasMatch(best.candidate.lyricText);
     final offlineChanges = outcome.result.hasChanges;
     return AlertDialog(
       title: Text(AutoProofreadStrings.lyricNote(outcome) ?? '没有找到歌词'),
@@ -192,6 +203,10 @@ class _AutoProofreadFallbackDialogState
             Text(
               best == null
                   ? '歌名或歌手可能写得不准确。改正后可以重新查找，也可以粘贴你手头的歌词。'
+                  : outcome.lyricStatus == AutoProofreadLyricStatus.rejected
+                  ? '找到的在线歌词「${best.candidate.displayName}」与当前识别草稿差异过大'
+                        '（对齐后可能打乱时间轴），因此未自动改写。若本地草稿已损坏，'
+                        '可直接采用在线带时间轴歌词并保留撤销备份。'
                   : '最接近的是「${best.candidate.displayName}」，只有'
                         '${(best.draftCoverage * 100).round()}% 的识别内容能对上，'
                         '可能是同名的另一首歌。改正歌名或歌手后再找一次？',
@@ -205,6 +220,15 @@ class _AutoProofreadFallbackDialogState
                   color: AppColors.textTertiary,
                 ),
               ),
+              if (bestIsTimed) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  AutoProofreadStrings.adoptOnlineHint,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+              ],
             ],
             const SizedBox(height: AppSpacing.md),
             TextField(
@@ -251,6 +275,13 @@ class _AutoProofreadFallbackDialogState
           TextButton(
             onPressed: () => Navigator.of(context).pop(_salvageChoice),
             child: const Text(AutoProofreadStrings.highConfidenceLabel),
+          ),
+        if (bestIsTimed)
+          OutlinedButton(
+            key: const ValueKey('auto_proofread_adopt_online_button'),
+            onPressed: () =>
+                Navigator.of(context).pop(const AutoProofreadAdoptOnline()),
+            child: const Text(AutoProofreadStrings.adoptOnlineLabel),
           ),
         FilledButton(onPressed: _retry, child: const Text('重新查找')),
       ],

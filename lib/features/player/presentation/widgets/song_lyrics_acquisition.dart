@@ -37,6 +37,7 @@ Future<AcquiredSongLyrics?> acquireSongLyrics(
   List<OnlineLyricQuery> fallbackQueries = const [],
   SongLyricsLookup? lookup,
   SongLyricsPreviewPlayback? playback,
+  VoidCallback? onFallbackToLocalAsr,
 }) async {
   switch (choice) {
     case LyricsSourceChoice.online:
@@ -47,6 +48,7 @@ Future<AcquiredSongLyrics?> acquireSongLyrics(
         query: query,
         fallbackQueries: fallbackQueries,
         playback: playback,
+        onFallbackToLocalAsr: onFallbackToLocalAsr,
       );
       if (picked == null) return null;
       return AcquiredSongLyrics(
@@ -133,6 +135,7 @@ Future<ProjectManifest?> addLyricsToProject(
   SongLyricsPreviewPlayback? playback,
   LyricsSourceChoice? choice,
   SongTagReader? tagReader,
+  VoidCallback? onFallbackToLocalAsr,
 }) async {
   final audioAsset = project.audioAsset;
   if (audioAsset == null) return null;
@@ -168,6 +171,7 @@ Future<ProjectManifest?> addLyricsToProject(
     playback: playback,
     query: queries.first,
     fallbackQueries: queries.skip(1).toList(),
+    onFallbackToLocalAsr: onFallbackToLocalAsr,
   );
   if (lyrics == null) return null;
 

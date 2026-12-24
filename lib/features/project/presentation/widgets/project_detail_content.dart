@@ -65,6 +65,12 @@ class ProjectDetailContent extends StatelessWidget {
   /// Null hides 导出歌词 (D-089).
   final VoidCallback? onExport;
 
+  /// Primary online-lyrics match & preview when the project has no lyrics.
+  final VoidCallback? onFetchOnlineLyrics;
+
+  /// Imports a local LRC/SRT/VTT/ASS/TXT lyric file.
+  final VoidCallback? onImportLyricsFile;
+
   /// 重跑识别 engine buttons (round 68); null hides them.
   final VoidCallback? onRerunQwen;
   final VoidCallback? onRerunWhisper;
@@ -99,6 +105,8 @@ class ProjectDetailContent extends StatelessWidget {
     required this.onConfigureTranscription,
     required this.onOpenEditor,
     this.onExport,
+    this.onFetchOnlineLyrics,
+    this.onImportLyricsFile,
     this.onRerunQwen,
     this.onRerunWhisper,
     this.rerunCandidateCount = 0,
@@ -222,6 +230,8 @@ class ProjectDetailContent extends StatelessWidget {
                                   onConfigureTranscription,
                               onOpenEditor: onOpenEditor,
                               onExport: onExport,
+                              onFetchOnlineLyrics: onFetchOnlineLyrics,
+                              onImportLyricsFile: onImportLyricsFile,
                               onRerunQwen: onRerunQwen,
                               onRerunWhisper: onRerunWhisper,
                               rerunCandidateCount: rerunCandidateCount,

@@ -11,6 +11,7 @@ import '../../../player/domain/services/audio_path_canonicalizer.dart';
 import '../../../player/domain/services/playback_lyrics_project_linker.dart';
 import '../../../player/domain/services/playback_session_service.dart';
 import '../../../project/domain/models/audio_asset.dart';
+import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/spoken_language.dart';
@@ -495,15 +496,72 @@ class LocalProjectTranscriptionWorkflow
       _checkCancelled();
       // From here a project write may commit; do not report cancellation.
       _phase = _WorkflowPhase.committing;
-      final draft = gapFill?.document ?? checked?.document ?? result.lyrics;
-      // A one-line "lyrics" draft is how the Roadhouse Blues failure looked
-      // from the UI. The sanity assessment only labels such a draft so the
-      // run report and diagnostics can point at the audio chain; it never
-      // edits or drops recognised lines.
-      final sanity = const TranscriptSanity().assess(
+      var effectiveResult = result;
+      var effectiveInputPath = inputPath;
+      var draft = gapFill?.document ?? checked?.document ?? result.lyrics;
+      var sanity = const TranscriptSanity().assess(
         lines: draft.lines,
         audioDuration: runProject.audioAsset?.duration,
       );
+      // Safety net: if a separated vocal stem yields a suspect draft (e.g.
+      // 8x "Thank you." or unreliable vocal profile), retry once on the
+      // original mix and adopt it whenever it is healthier.
+      var retriedOnOriginalMix = false;
+      final vocalProfileUnreliable =
+          checked?.report.skipReason == VocalCheckSkipReason.unreliableProfile;
+      if (inputPath != mixInput && (sanity.suspect || vocalProfileUnreliable)) {
+        _announce(
+          '分离人声识别疑似异常，正在改用原曲重新识别',
+          stage: TranscriptionStage.transcribing,
+        );
+        final mixOutDir = Directory(
+          '${outputDirectory.path}${Platform.pathSeparator}mix_fallback',
+        );
+        await mixOutDir.create(recursive: true);
+        final mixLanguage =
+            (spokenLanguage == null ||
+                (spokenLanguage.source != SpokenLanguageSource.configured &&
+                    spokenLanguage.source != SpokenLanguageSource.project))
+            ? await _resolveSpokenLanguage(
+                TranscriptionRequest(
+                  inputAudioPath: mixInput,
+                  outputDirectory: mixOutDir.path,
+                  config: runtimeConfig,
+                  recognitionHints: hints,
+                ),
+                project,
+              )
+            : spokenLanguage;
+        _checkCancelled();
+        final mixConfig = SpokenLanguagePolicy.applyResolution(
+          runtimeConfig,
+          mixLanguage,
+        );
+        final mixResult = await _transcriptionService.transcribe(
+          TranscriptionRequest(
+            inputAudioPath: mixInput,
+            outputDirectory: mixOutDir.path,
+            config: mixConfig,
+            recognitionHints: hints,
+          ),
+        );
+        _checkCancelled();
+        final mixSanity = const TranscriptSanity().assess(
+          lines: mixResult.lyrics.lines,
+          audioDuration: runProject.audioAsset?.duration,
+        );
+        final adoptMix =
+            (!mixSanity.suspect && sanity.suspect) ||
+            _uniqueNormalizedRunes(mixResult.lyrics.lines) >
+                _uniqueNormalizedRunes(draft.lines);
+        if (adoptMix) {
+          effectiveResult = mixResult;
+          effectiveInputPath = mixInput;
+          draft = mixResult.lyrics;
+          sanity = mixSanity;
+          retriedOnOriginalMix = true;
+        }
+      }
       _announce(
         sanity.suspect ? '正在保存歌词草稿（识别文本疑似异常，建议核对）' : '正在保存歌词草稿',
         stage: TranscriptionStage.parsing,
@@ -557,7 +615,7 @@ class LocalProjectTranscriptionWorkflow
                 editableLyrics.metadata,
               )?.name,
               'generatedAt': DateTime.now().toIso8601String(),
-              'detectedLanguage': result.detectedLanguage,
+              'detectedLanguage': effectiveResult.detectedLanguage,
               SpokenLanguageResolution.metadataKey: spokenLanguage?.toJson(),
               'chineseScript': {
                 'preference': scriptPlan.preference.name,
@@ -566,12 +624,13 @@ class LocalProjectTranscriptionWorkflow
                 'inconsistentLinesBefore': scriptPlan.profile.inconsistentLines,
                 'noopReason': scriptPlan.noopReason?.name,
               },
-              'inputPath': inputPath,
+              'inputPath': effectiveInputPath,
+              if (retriedOnOriginalMix) 'retriedOnOriginalMix': true,
               'vocalSeparation': separation?.toJson(),
               'vocalCheck': checked?.report.toJson(),
               'vocalGapFill': gapFill?.report.toJson(),
-              'normalizedAudioPath': result.normalizedAudioPath,
-              'rawJsonPath': result.rawJsonPath,
+              'normalizedAudioPath': effectiveResult.normalizedAudioPath,
+              'rawJsonPath': effectiveResult.rawJsonPath,
               'primaryModel':
                   runtimeConfig.mode == TranscriptionMode.whisperOnly
                   ? TranscriptionModelIdentity.whisperLabel(
@@ -774,6 +833,20 @@ class LocalProjectTranscriptionWorkflow
       ),
     );
     return filled;
+  }
+
+  static int _uniqueNormalizedRunes(List<LyricLine> lines) {
+    final unique = <String>{};
+    var runes = 0;
+    for (final line in lines) {
+      final norm = line.text.toLowerCase().replaceAll(
+        RegExp(r'[\s\p{P}]+', unicode: true),
+        '',
+      );
+      if (norm.isEmpty || !unique.add(norm)) continue;
+      runes += norm.runes.length;
+    }
+    return runes;
   }
 
   Future<void> _finishUncommittedRun(

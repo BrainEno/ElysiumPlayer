@@ -298,7 +298,7 @@ class LyricTextCleanupService {
 
     for (var index = 0; index < document.lines.length; index++) {
       final line = document.lines[index];
-      final removalRule = _removalRule(line.text, rules);
+      final removalRule = _removalRule(line, rules);
       if (removalRule != null) {
         if (protectedIndices.contains(index)) {
           skipped.add(index);
@@ -375,19 +375,19 @@ class LyricTextCleanupService {
     return current;
   }
 
-  /// Which removal rule, if any, deletes a row with [text].
+  /// Which removal rule, if any, deletes [line].
   LyricTextCleanupRule? _removalRule(
-    String text,
+    LyricLine line,
     Set<LyricTextCleanupRule> rules,
   ) {
-    final trimmed = text.trim();
+    final trimmed = line.text.trim();
     if (trimmed.isEmpty) {
       return rules.contains(LyricTextCleanupRule.removeEmptyLines)
           ? LyricTextCleanupRule.removeEmptyLines
           : null;
     }
     if (rules.contains(LyricTextCleanupRule.removeAsrBoilerplate) &&
-        isAsrBoilerplate(trimmed)) {
+        (isAsrBoilerplate(trimmed) || _isTimingAnomalousHallucination(line))) {
       return LyricTextCleanupRule.removeAsrBoilerplate;
     }
     if (rules.contains(LyricTextCleanupRule.removeAnnotationOnlyLines) &&
@@ -395,6 +395,36 @@ class LyricTextCleanupService {
       return LyricTextCleanupRule.removeAnnotationOnlyLines;
     }
     return null;
+  }
+
+  static final RegExp _genericOutroPhrase = RegExp(
+    r'^(thank\s+you|thanks|thanks\s+for\s+watching|you|bye|bye[- ]bye|goodbye|'
+    r'thank\s+you\s+for\s+watching|thank\s+you\s+very\s+much)[.!。！…\s]*$',
+    caseSensitive: false,
+  );
+
+  /// Catches Whisper's 12–30 s solo/instrumental hallucinations (e.g.
+  /// `02:26.86 -> 02:56.86 "Thank you"`, `02:56.86 -> 03:26.86 "I'm a man of my word"`).
+  static bool _isTimingAnomalousHallucination(LyricLine line) {
+    final text = line.text.trim();
+    if (text.isEmpty) return false;
+    final lineDuration = line.endTime - line.startTime;
+    if (lineDuration >= const Duration(seconds: 12) &&
+        _genericOutroPhrase.hasMatch(text)) {
+      return true;
+    }
+    if (lineDuration < const Duration(seconds: 26)) return false;
+    final seconds = lineDuration.inMilliseconds / 1000.0;
+    if (seconds <= 0) return false;
+    final compactLen = text.replaceAll(RegExp(r'\s+'), '').runes.length;
+    final words = text
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .length;
+    return compactLen <= 25 &&
+        words <= 6 &&
+        (words / seconds) < 0.25 &&
+        (compactLen / seconds) < 1.2;
   }
 
   /// Whether [text] is, almost entirely, a known recogniser caption.

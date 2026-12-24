@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 import '../../../project/domain/models/lyric_document.dart';
+import '../../../project/domain/models/lyric_timing.dart';
 import '../../domain/models/lyric_edit_history.dart';
 import '../../domain/services/lyric_indexed_review_metadata.dart';
 import '../../domain/services/lyric_line_batch_service.dart';
@@ -11,6 +12,7 @@ import '../../domain/services/lyric_manual_edit_marker_service.dart';
 import '../../domain/services/lyric_metadata_json_sanitizer.dart';
 import '../../domain/services/lyric_review_decision_service.dart';
 import '../../domain/services/lyric_timeline_insertion_service.dart';
+import '../../domain/services/reference_alignment_restore_service.dart';
 
 /// A whole-editor state capture, used by "undo the last batch change".
 ///
@@ -885,6 +887,78 @@ class LyricEditorDocumentController extends ChangeNotifier {
     _hasChanges = snapshot.hasChanges;
     _alignmentSnapshot = null;
     _documentRevision++;
+    notifyListeners();
+    return const LyricEditResult(clearsAudition: true);
+  }
+
+  /// Clears all lyric lines in one undoable step, resetting the offset and
+  /// dropping stale recognition/candidate metadata while keeping any saved
+  /// alignment backup so the user can still recover it if desired.
+  LyricEditResult clearLines() {
+    final current = _document;
+    if (current == null || current.lines.isEmpty) {
+      return const LyricEditResult.notApplied(message: '当前没有可清空的歌词');
+    }
+    _recordEdit('清空当前歌词');
+    final metadata = <String, dynamic>{
+      if (current.metadata.containsKey('alignmentBackup'))
+        'alignmentBackup': current.metadata['alignmentBackup'],
+    };
+    _document = current.copyWith(
+      lines: const <LyricLine>[],
+      globalOffset: Duration.zero,
+      metadata: metadata,
+    );
+    _manuallyEditedLineIds.clear();
+    _clearBatch();
+    _selectedLineIndex = null;
+    _markEdited();
+    notifyListeners();
+    return const LyricEditResult(clearsAudition: true);
+  }
+
+  /// Replaces the entire lyric document in one undoable step, preserving a
+  /// single-slot [kReferenceAlignmentBackupKey] snapshot when the previous
+  /// document had lyrics so the user can restore via the proofread menu too.
+  LyricEditResult replaceWithBackup(
+    LyricDocument replacement, {
+    required String label,
+    String reason = 'online-replace',
+  }) {
+    final current = _document ?? _emptyDocument;
+    _recordEdit(label);
+    final nextMetadata = Map<String, dynamic>.from(replacement.metadata);
+    if (current.lines.isNotEmpty) {
+      final cleanPreviousMeta = Map<String, dynamic>.from(current.metadata)
+        ..remove(kReferenceAlignmentBackupKey);
+      final backupDoc = LyricDocument(
+        language: current.language,
+        lines: current.lines,
+        globalOffset: current.globalOffset,
+        metadata: cleanPreviousMeta,
+      );
+      nextMetadata[kReferenceAlignmentBackupKey] = <String, dynamic>{
+        'createdAt': _clock().toUtc().toIso8601String(),
+        'reason': reason,
+        'source': '${replacement.metadata['onlineSource'] ?? 'online'}',
+        'format': replacement.isTimed ? 'lrc' : 'txt',
+        'timed': replacement.isTimed,
+        'referenceOffsetMs': 0,
+        'lineCount': backupDoc.lines.length,
+        'document': backupDoc.toJson(),
+      };
+    } else if (current.metadata.containsKey(kReferenceAlignmentBackupKey)) {
+      nextMetadata[kReferenceAlignmentBackupKey] =
+          current.metadata[kReferenceAlignmentBackupKey];
+    }
+    final assigned = markerService.assignMissingLineIds(
+      replacement.copyWith(metadata: nextMetadata),
+    );
+    _document = assigned;
+    _manuallyEditedLineIds.clear();
+    _clearBatch();
+    _selectedLineIndex = assigned.lines.isEmpty ? null : 0;
+    _markEdited();
     notifyListeners();
     return const LyricEditResult(clearsAudition: true);
   }

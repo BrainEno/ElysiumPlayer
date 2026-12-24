@@ -21,6 +21,15 @@ import '../../transcription/presentation/transcription_screen_dependencies.dart'
 typedef ProjectLyricExporter =
     Future<void> Function(BuildContext context, ProjectManifest project);
 
+/// Fetches online lyrics or imports a lyric file directly into [project]
+/// without letting the project feature import lyrics/player UI.
+typedef ProjectOnlineLyricsFetcher =
+    Future<ProjectManifest?> Function(
+      BuildContext context,
+      ProjectManifest project, {
+      VoidCallback? onFallbackToLocalAsr,
+    });
+
 /// Services required by the project detail and local transcription actions.
 class ProjectDetailDependencies {
   final ProjectRepository projectRepository;
@@ -41,6 +50,12 @@ class ProjectDetailDependencies {
   /// export action.
   final ProjectLyricExporter? exportLyrics;
 
+  /// First-class online-lyrics match & preview for a project without lyrics.
+  final ProjectOnlineLyricsFetcher? fetchOnlineLyrics;
+
+  /// Imports a local LRC/SRT/VTT/ASS/TXT lyric file into the project.
+  final ProjectOnlineLyricsFetcher? importLyricsFile;
+
   /// 重跑识别: runs one chosen engine and leaves a reviewable candidate
   /// (round 68); null hides the engine buttons.
   final IndependentRerunReview? independentRerun;
@@ -60,6 +75,8 @@ class ProjectDetailDependencies {
     this.deletionService,
     this.reviewCounter,
     this.exportLyrics,
+    this.fetchOnlineLyrics,
+    this.importLyricsFile,
     this.independentRerun,
   });
 }

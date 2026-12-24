@@ -23,6 +23,9 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showUndoSnackBar(
       key: key,
       content: Text(message),
       duration: undoSnackBarDuration,
+      persist: false,
+      behavior: SnackBarBehavior.floating,
+      showCloseIcon: true,
       action: SnackBarAction(
         label: '撤销',
         onPressed: () async {

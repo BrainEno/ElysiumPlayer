@@ -25,6 +25,7 @@ class LyricEditorAuditionFlow {
     required this.isMounted,
     required this.selectLine,
     required this.showMessage,
+    this.preferredSource,
   });
 
   final LineAuditionController audition;
@@ -43,25 +44,81 @@ class LyricEditorAuditionFlow {
   /// Shows a short message to the user.
   final void Function(String message) showMessage;
 
+  /// Preferred source (`original` or `vocals`) for audition playback.
+  final AudioSourceType Function()? preferredSource;
+
   static const String _unplayable = '该时间范围超出音频有效时长或时间区间无效，无法试听。';
 
-  /// The queue entry that plays [project]'s own audio, the vocal stem first
-  /// when there is one.
+  /// The queue entry that plays [project]'s own audio. Defaults to
+  /// [AudioSourceType.original] so corrupted historical stems never play
+  /// brick-wall noise by default; users can opt in to vocals explicitly.
   static PlaybackItem playbackItemFor(
     ProjectManifest project,
-    AudioAsset audioAsset,
-  ) => PlaybackItem(
-    id: 'project:${project.id}',
-    title: project.name,
-    artist: project.artist,
-    projectId: project.id,
-    artworkPath: audioAsset.thumbnailPath,
-    hasLyrics: project.hasLyrics,
-    audioAsset: audioAsset,
-    preferredSource: audioAsset.vocalPath != null
+    AudioAsset audioAsset, {
+    AudioSourceType? preferredSource,
+  }) {
+    final resolved =
+        preferredSource == AudioSourceType.vocals &&
+            audioAsset.vocalPath != null
         ? AudioSourceType.vocals
-        : AudioSourceType.original,
-  );
+        : AudioSourceType.original;
+    return PlaybackItem(
+      id: 'project:${project.id}',
+      title: project.name,
+      artist: project.artist,
+      projectId: project.id,
+      artworkPath: audioAsset.thumbnailPath,
+      hasLyrics: project.hasLyrics,
+      audioAsset: audioAsset,
+      preferredSource: resolved,
+    );
+  }
+
+  /// Clears corrupted `vocalPath` / `instrumentalPath` bindings from [asset].
+  /// Returns `null` when all existing stem bindings look healthy.
+  static AudioAsset? sanitizeCorruptedStems(
+    AudioAsset asset,
+    bool Function(String path) isCorrupted,
+  ) {
+    final badVocal = asset.vocalPath != null && isCorrupted(asset.vocalPath!);
+    final badInstrumental =
+        asset.instrumentalPath != null && isCorrupted(asset.instrumentalPath!);
+    if (!badVocal && !badInstrumental) return null;
+    final nextVocal = badVocal ? null : asset.vocalPath;
+    final nextInstrumental = badInstrumental ? null : asset.instrumentalPath;
+    final nextMetadata = Map<String, dynamic>.from(asset.metadata);
+    if (nextVocal == null && nextInstrumental == null) {
+      nextMetadata.remove('vocalSeparation');
+    }
+    return AudioAsset(
+      originalPath: asset.originalPath,
+      normalizedPath: asset.normalizedPath,
+      vocalPath: nextVocal,
+      instrumentalPath: nextInstrumental,
+      thumbnailPath: asset.thumbnailPath,
+      format: asset.format,
+      sampleRate: asset.sampleRate,
+      bitDepth: asset.bitDepth,
+      duration: asset.duration,
+      metadata: nextMetadata,
+    );
+  }
+
+  /// Switches the active project's audition source when it is loaded.
+  Future<void> switchAuditionSource(
+    ProjectManifest project,
+    AudioSourceType source,
+  ) async {
+    if (playbackSession.currentState.currentItem?.projectId != project.id) {
+      return;
+    }
+    try {
+      await audioService.switchSource(source);
+    } catch (error) {
+      if (!isMounted()) return;
+      showMessage('切换试听音源失败：$error');
+    }
+  }
 
   /// How long [project]'s audio is: what the player measured while it is
   /// playing this project ([current] is the queue's song), else what the
@@ -344,7 +401,11 @@ class LyricEditorAuditionFlow {
     AudioAsset audioAsset, {
     Duration? startAt,
   }) => playbackSession.playItem(
-    playbackItemFor(project, audioAsset),
+    playbackItemFor(
+      project,
+      audioAsset,
+      preferredSource: preferredSource?.call() ?? AudioSourceType.original,
+    ),
     resumeFrom: startAt,
   );
 }

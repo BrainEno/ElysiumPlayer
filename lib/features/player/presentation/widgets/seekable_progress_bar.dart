@@ -22,6 +22,7 @@ class SeekableProgressBar extends StatefulWidget {
   final bool compact;
   final bool enabled;
   final bool mini;
+  final bool showPreciseTime;
   final double? hitHeight;
   final Color? activeColor;
   final Color? inactiveColor;
@@ -33,6 +34,7 @@ class SeekableProgressBar extends StatefulWidget {
     required this.onSeek,
     this.compact = false,
     this.enabled = true,
+    this.showPreciseTime = false,
     this.hitHeight,
     this.activeColor,
     this.inactiveColor,
@@ -49,6 +51,7 @@ class SeekableProgressBar extends StatefulWidget {
     this.inactiveColor,
   }) : mini = true,
        compact = true,
+       showPreciseTime = false,
        thumbColor = null;
 
   @override
@@ -83,11 +86,20 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
         ? Duration(milliseconds: (hintFraction * durationMs).round())
         : null;
     final hitHeight = widget.hitHeight ?? (widget.mini ? 16.0 : 32.0);
-    final trackHeight = widget.mini ? 3.0 : (widget.compact ? 3.0 : 4.0);
+    final trackHeight = widget.mini
+        ? 3.0
+        : widget.showPreciseTime
+        ? 4.0
+        : (widget.compact ? 3.0 : 4.0);
     final activeColor = widget.activeColor ?? AppColors.accent;
     final inactiveColor = widget.inactiveColor ?? AppColors.bgHighlight;
-    final thumbRadius = widget.mini ? 0.0 : (widget.compact ? 5.0 : 7.0);
+    final thumbRadius = widget.mini
+        ? 0.0
+        : widget.showPreciseTime
+        ? 6.0
+        : (widget.compact ? 5.0 : 7.0);
     final thumbColor = widget.thumbColor ?? activeColor;
+    final hintWidth = widget.showPreciseTime ? 68.0 : 52.0;
 
     final bar = LayoutBuilder(
       builder: (context, constraints) {
@@ -170,9 +182,10 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
                     ),
                   if (_canSeek && hintFraction != null)
                     _TimeHint(
-                      left: _hintLeft(width, hintFraction),
+                      left: _hintLeft(width, hintFraction, hintWidth),
                       top: -(AppSpacing.xs + 18),
-                      label: _formatDuration(hintPosition ?? Duration.zero),
+                      width: hintWidth,
+                      label: _formatTime(hintPosition ?? Duration.zero),
                     ),
                 ],
               ),
@@ -189,13 +202,13 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
           slider: true,
           enabled: _canSeek,
           label: '播放进度',
-          value: _formatDuration(displayPosition),
-          increasedValue: _formatDuration(
+          value: _formatTime(displayPosition),
+          increasedValue: _formatTime(
             _clampToDuration(
               widget.state.position + const Duration(seconds: 5),
             ),
           ),
-          decreasedValue: _formatDuration(
+          decreasedValue: _formatTime(
             _clampToDuration(
               widget.state.position - const Duration(seconds: 5),
             ),
@@ -209,20 +222,55 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
             child: Row(
               children: [
-                Text(
-                  _formatDuration(displayPosition),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.textTertiary,
+                if (widget.showPreciseTime)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.bgSurface,
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusSmall,
+                      ),
+                      border: Border.all(color: AppColors.borderSubtle),
+                    ),
+                    child: Text(
+                      _formatTime(displayPosition),
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    _formatTime(displayPosition),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: AppColors.textTertiary,
+                    ),
                   ),
-                ),
                 const Spacer(),
                 Text(
                   widget.state.duration != null
-                      ? _formatDuration(widget.state.duration!)
-                      : '--:--',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.textTertiary,
-                  ),
+                      ? _formatTime(widget.state.duration!)
+                      : (widget.showPreciseTime ? '--:--.--' : '--:--'),
+                  style:
+                      (widget.showPreciseTime
+                              ? Theme.of(context).textTheme.labelMedium
+                              : Theme.of(context).textTheme.labelSmall)
+                          ?.copyWith(
+                            color: widget.showPreciseTime
+                                ? AppColors.textSecondary
+                                : AppColors.textTertiary,
+                            fontWeight: widget.showPreciseTime
+                                ? FontWeight.w600
+                                : null,
+                            fontFeatures: widget.showPreciseTime
+                                ? const [FontFeature.tabularFigures()]
+                                : null,
+                          ),
                 ),
               ],
             ),
@@ -238,8 +286,7 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
     );
   }
 
-  double _hintLeft(double width, double fraction) {
-    const hintWidth = 52.0;
+  double _hintLeft(double width, double fraction, double hintWidth) {
     return (fraction * width - hintWidth / 2).clamp(
       0.0,
       math.max(0.0, width - hintWidth),
@@ -298,19 +345,37 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
     return target;
   }
 
+  String _formatTime(Duration d) =>
+      widget.showPreciseTime ? _formatPreciseDuration(d) : _formatDuration(d);
+
   static String _formatDuration(Duration d) {
     final minutes = d.inMinutes.toString().padLeft(2, '0');
     final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return '$minutes:$seconds';
+  }
+
+  static String _formatPreciseDuration(Duration d) {
+    final minutes = d.inMinutes.toString().padLeft(2, '0');
+    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final centiseconds = (d.inMilliseconds.remainder(1000) ~/ 10)
+        .toString()
+        .padLeft(2, '0');
+    return '$minutes:$seconds.$centiseconds';
   }
 }
 
 class _TimeHint extends StatelessWidget {
   final double left;
   final double top;
+  final double width;
   final String label;
 
-  const _TimeHint({required this.left, required this.top, required this.label});
+  const _TimeHint({
+    required this.left,
+    required this.top,
+    required this.width,
+    required this.label,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -319,7 +384,7 @@ class _TimeHint extends StatelessWidget {
       top: top,
       child: IgnorePointer(
         child: Container(
-          width: 52,
+          width: width,
           padding: const EdgeInsets.symmetric(vertical: 2),
           alignment: Alignment.center,
           decoration: BoxDecoration(
