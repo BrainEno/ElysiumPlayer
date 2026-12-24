@@ -92,6 +92,7 @@ class LocalProjectVocalSeparator implements ProjectVocalSeparator {
       separatorRevision: _runtime.separatorRevision,
       facts: facts,
       requireAccompaniment: requireAccompaniment,
+      provider: config.vocalSeparationProvider,
     );
     switch (plan.action) {
       case VocalSeparationAction.skip:

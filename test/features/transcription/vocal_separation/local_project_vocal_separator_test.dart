@@ -662,6 +662,32 @@ void main() {
     expect(args[providerIdx + 1], 'cpu');
   });
 
+  test('cpu mode does not trigger a redundant retry on silent output', () async {
+    final fixture = await _fixture();
+    fixture.processes.separator = (arguments, process) async {
+      await _writeStems(arguments);
+      process.emit('LF_PROVIDER cpu');
+      process.emit(
+        'LF_STATS mix_rms=0.2 vocals_rms=0.0001 accompaniment_rms=0.2 seconds=10',
+      );
+      process.emit('LF_DONE vocals=x');
+      process.finish(0);
+    };
+    final result = await fixture.run(
+      config: _config.copyWith(
+        vocalSeparationProvider: VocalSeparationProvider.cpu,
+      ),
+    );
+    expect(result.outcome.status, VocalSeparationStatus.failed);
+    expect(result.outcome.failure, VocalSeparationFailure.silentStem);
+    final separatorCalls = fixture.processes.calls
+        .where((call) => call.contains('--provider'))
+        .toList();
+    expect(separatorCalls, hasLength(1));
+    final providerIdx = separatorCalls.single.indexOf('--provider');
+    expect(separatorCalls.single[providerIdx + 1], 'cpu');
+  });
+
   test('the silent-stem threshold is about -30 dB', () {
     expect(LocalProjectVocalSeparator.silentStemRatio, closeTo(0.0316, 0.002));
     expect(VocalSeparationPlanner.maxDuration, const Duration(minutes: 15));
