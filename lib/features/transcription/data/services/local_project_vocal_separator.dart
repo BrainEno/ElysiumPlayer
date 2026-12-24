@@ -12,7 +12,7 @@ import '../../domain/services/vocal_stem_auditor.dart';
 import 'asr_process_supervisor.dart' show AsrProcessStarter;
 import 'pcm_wav_channel_stats.dart';
 import 'separator_output_parser.dart';
-import 'vocal_separator_runtime.dart';
+import 'vocal_separator_runtime_contract.dart';
 
 /// Separates the lead vocal with `lyricforge-separator` (D-043).
 ///
