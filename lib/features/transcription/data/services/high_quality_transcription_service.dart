@@ -1933,39 +1933,40 @@ class HighQualityTranscriptionService implements TranscriptionService {
 
     final secTokens = _comparisonTokens(secondary.text);
 
-    // Single-primary containment guard: when a secondary row lies wholly
-    // inside one primary row's time span, suppress competing hypotheses,
-    // short fuzzy duplicates (e.g. "Moonlight dry" inside "Moonlight drive
-    // baby Moonlight drive"), and sub-second single-token boundary stubs
-    // (e.g. "roll" inside a long Whisper line), while preserving genuinely
-    // novel ad-libs that share no lexical content with the primary row.
-    for (final idx in overlapping) {
+    // Single-primary containment guard: when a secondary row overlaps only
+    // one primary row and lies wholly inside its time span, suppress competing
+    // hypotheses, short fuzzy duplicates (e.g. "Moonlight dry" inside
+    // "Moonlight drive baby Moonlight drive"), and sub-second single-token
+    // boundary stubs (e.g. "roll" inside a long Whisper line), while preserving
+    // genuinely novel ad-libs and cross-boundary grazing suggestions.
+    if (overlapping.length == 1) {
+      final idx = overlapping.single;
       final primaryLine = primaryLines[idx];
-      if (!_spanContains(primaryLine, secondary)) continue;
-
-      if (secTokens.length <= 1 && secMs < 1000) {
-        return (indices: [idx], reason: 'contained_short_stub');
-      }
-
-      final singlePriTokens = _comparisonTokens(primaryLine.text);
-      if (secTokens.isEmpty || singlePriTokens.isEmpty) continue;
-
-      final singleContainment = _fuzzyTokenContainment(
-        secTokens,
-        singlePriTokens,
-      );
-      if (secTokens.length >= 2 && secTokens.length <= 4) {
-        final hasContentMatch = _hasMatchedContentToken(
-          secTokens,
-          singlePriTokens,
-        );
-        if (singleContainment >= 0.50 && hasContentMatch) {
-          return (indices: [idx], reason: 'contained_fuzzy_duplicate');
+      if (_spanContains(primaryLine, secondary)) {
+        if (secTokens.length <= 1 && secMs < 1000) {
+          return (indices: [idx], reason: 'contained_short_stub');
         }
-      } else if (secTokens.length >= 5) {
-        if (singleContainment >= 0.40 ||
-            _hasContiguousTokenRun(secTokens, singlePriTokens, minRun: 3)) {
-          return (indices: [idx], reason: 'contained_competing_hypothesis');
+
+        final singlePriTokens = _comparisonTokens(primaryLine.text);
+        if (secTokens.isNotEmpty && singlePriTokens.isNotEmpty) {
+          final singleContainment = _fuzzyTokenContainment(
+            secTokens,
+            singlePriTokens,
+          );
+          if (secTokens.length >= 2 && secTokens.length <= 4) {
+            final hasContentMatch = _hasMatchedContentToken(
+              secTokens,
+              singlePriTokens,
+            );
+            if (singleContainment >= 0.50 && hasContentMatch) {
+              return (indices: [idx], reason: 'contained_fuzzy_duplicate');
+            }
+          } else if (secTokens.length >= 5) {
+            if (singleContainment >= 0.40 ||
+                _hasContiguousTokenRun(secTokens, singlePriTokens, minRun: 3)) {
+              return (indices: [idx], reason: 'contained_competing_hypothesis');
+            }
+          }
         }
       }
     }
