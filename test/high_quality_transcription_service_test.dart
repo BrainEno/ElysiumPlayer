@@ -2730,6 +2730,148 @@ void main() {
         await service.dispose();
       }
     });
+
+    group('secondary containment and grazing overlap guards', () {
+      test(
+        'drops contained fuzzy duplicate, competing hypothesis, and short stub',
+        () async {
+          final whisperLines = [
+            const LyricLine(
+              startTime: Duration(milliseconds: 144730),
+              endTime: Duration(milliseconds: 152490),
+              text: 'Moonlight drive baby Moonlight drive',
+            ),
+            const LyricLine(
+              startTime: Duration(milliseconds: 174560),
+              endTime: Duration(milliseconds: 189840),
+              text:
+                  'When I woke up this morning I got myself a beer '
+                  'The future is uncertain and the end is always near',
+            ),
+          ];
+          final qwenLines = [
+            const LyricLine(
+              startTime: Duration(milliseconds: 147520),
+              endTime: Duration(milliseconds: 151240),
+              text: 'Moonlight dry',
+            ),
+            const LyricLine(
+              startTime: Duration(milliseconds: 181920),
+              endTime: Duration(milliseconds: 187730),
+              text: 'Let the future come soon The end is always near Let it',
+            ),
+            const LyricLine(
+              startTime: Duration(milliseconds: 187730),
+              endTime: Duration(milliseconds: 188400),
+              text: 'roll',
+            ),
+          ];
+
+          final service = HighQualityTranscriptionService(
+            primary: _FakeTranscriptionService(result: _resultLines(qwenLines)),
+            fallback: _FakeTranscriptionService(
+              result: _resultLines(whisperLines),
+            ),
+          );
+          try {
+            final result = await service.transcribe(
+              _request(
+                tempDirectory.path,
+                engineOrder: TranscriptionEngineOrder.whisperPrimary,
+              ),
+            );
+            expect(result.lyrics.lines.map((l) => l.text).toList(), [
+              'Moonlight drive baby Moonlight drive',
+              'When I woke up this morning I got myself a beer '
+                  'The future is uncertain and the end is always near',
+            ]);
+          } finally {
+            await service.dispose();
+          }
+        },
+      );
+
+      test(
+        'clamps grazing secondary boundary without dropping novel text or nested ad-libs',
+        () async {
+          final whisperLines = [
+            const LyricLine(
+              startTime: Duration(milliseconds: 0),
+              endTime: Duration(milliseconds: 6960),
+              text: 'Ladies and gentlemen from Los Angeles',
+            ),
+            const LyricLine(
+              startTime: Duration(milliseconds: 30000),
+              endTime: Duration(milliseconds: 40000),
+              text: 'Yeah we are going to the roadhouse',
+            ),
+          ];
+          final qwenLines = [
+            const LyricLine(
+              startTime: Duration(milliseconds: 5600),
+              endTime: Duration(milliseconds: 27760),
+              text: 'Keep your eyes on the road your hands upon the wheel',
+              words: [
+                LyricWordTiming(
+                  text: 'Keep',
+                  start: Duration(milliseconds: 5600),
+                  end: Duration(milliseconds: 6200),
+                ),
+                LyricWordTiming(
+                  text: 'your',
+                  start: Duration(milliseconds: 6200),
+                  end: Duration(milliseconds: 7200),
+                ),
+                LyricWordTiming(
+                  text: 'wheel',
+                  start: Duration(milliseconds: 26800),
+                  end: Duration(milliseconds: 27760),
+                ),
+              ],
+            ),
+            // Wholly nested but genuinely novel ad-lib: should still be kept.
+            const LyricLine(
+              startTime: Duration(milliseconds: 33000),
+              endTime: Duration(milliseconds: 35500),
+              text: 'sing a little song',
+            ),
+          ];
+
+          final service = HighQualityTranscriptionService(
+            primary: _FakeTranscriptionService(result: _resultLines(qwenLines)),
+            fallback: _FakeTranscriptionService(
+              result: _resultLines(whisperLines),
+            ),
+          );
+          try {
+            final result = await service.transcribe(
+              _request(
+                tempDirectory.path,
+                engineOrder: TranscriptionEngineOrder.whisperPrimary,
+              ),
+            );
+            final texts = result.lyrics.lines.map((l) => l.text).toList();
+            expect(
+              texts,
+              contains('Keep your eyes on the road your hands upon the wheel'),
+            );
+            expect(texts, contains('sing a little song'));
+
+            final clamped = result.lyrics.lines.firstWhere(
+              (l) => l.text.startsWith('Keep your eyes'),
+            );
+            expect(clamped.startTime, const Duration(milliseconds: 6960));
+            expect(clamped.endTime, const Duration(milliseconds: 27760));
+            for (final w in clamped.words) {
+              expect(w.start >= clamped.startTime, isTrue);
+              expect(w.end <= clamped.endTime, isTrue);
+            }
+          } finally {
+            await service.dispose();
+          }
+        },
+      );
+    });
   });
 }
 

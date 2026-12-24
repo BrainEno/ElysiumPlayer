@@ -468,4 +468,74 @@ void main() {
       expect(result.report.summary, contains('1 处未识别'));
     });
   });
+
+  group('hallucination filtering', () {
+    test(
+      'drops credit-like, non-lexical vocalization, and sub-600ms stub lines',
+      () {
+        final filtered = VocalGapFiller.filterRecognizedLines([
+          _row('© transcript Emily Beynon', 8000, 11000),
+          _row('Thank you.', 8000, 9500),
+          _row('Oh, oh, oh, oh', 8000, 10500),
+          _row('Oh, oh, oh, oh, oh.', 8000, 11500),
+          _row('Yeah.', 8000, 9200),
+          _row('you', 8000, 8500),
+          _row('Asher lady', 8200, 11200),
+          _row('All right, all right, all right.', 8200, 11800),
+          _row('先找到的', 8100, 10800),
+        ]);
+        expect(filtered.map((l) => l.text).toList(), [
+          'Asher lady',
+          'All right, all right, all right.',
+          '先找到的',
+        ]);
+      },
+    );
+
+    test(
+      'falls back to next engine when primary returns only filtered hallucinations',
+      () async {
+        final recognizer = _Recognizer({
+          LyricSpanEngine.qwen: [
+            [_row('© transcript Emily Beynon', 8100, 10800)],
+          ],
+          LyricSpanEngine.whisper: [
+            [_row('Asher lady', 8200, 10500)],
+          ],
+        });
+        final result = await filler.fill(
+          _draft(const [gap]),
+          engines: const [LyricSpanEngine.qwen, LyricSpanEngine.whisper],
+          recognize: recognizer.call,
+        );
+        expect(recognizer.calls, hasLength(2));
+        expect(result.report.filledSpans, 1);
+        expect(result.report.spans.single.engine, LyricSpanEngine.whisper);
+        expect(result.document.lines[1].text, 'Asher lady');
+      },
+    );
+
+    test(
+      'leaves gap empty when all engines return only non-lexical noise',
+      () async {
+        final recognizer = _Recognizer({
+          LyricSpanEngine.qwen: [
+            [_row('Oh, oh, oh, oh', 8100, 10800)],
+          ],
+          LyricSpanEngine.whisper: [
+            [_row('you', 8100, 8550)],
+          ],
+        });
+        final result = await filler.fill(
+          _draft(const [gap]),
+          engines: const [LyricSpanEngine.qwen, LyricSpanEngine.whisper],
+          recognize: recognizer.call,
+        );
+        expect(recognizer.calls, hasLength(2));
+        expect(result.report.filledSpans, 0);
+        expect(result.report.spans.single.outcome, VocalGapFillOutcome.empty);
+        expect(result.document.lines, hasLength(2));
+      },
+    );
+  });
 }

@@ -3,6 +3,7 @@ import '../../../lyrics/domain/services/lyric_span_rerecognition.dart';
 import '../../../lyrics/domain/services/lyric_vocal_check_actions.dart';
 import '../../../lyrics/domain/services/lyric_vocal_gap_batch.dart';
 import '../../../project/domain/models/lyric_document.dart';
+import '../models/transcript_sanity.dart';
 import '../models/vocal_gap_fill_models.dart';
 
 /// Recognises `[start, end)` of the vocal audio — on the audio's timeline —
@@ -230,9 +231,13 @@ class VocalGapFiller {
           end: audio.end,
           engine: engine,
         );
+        final filtered = filterRecognizedLines(lines);
         final insertion = batch.actions.insertion(
           window,
-          recognized: LyricVocalCheckActions.toDocumentTimeline(lines, offset),
+          recognized: LyricVocalCheckActions.toDocumentTimeline(
+            filtered,
+            offset,
+          ),
         );
         if (!insertion.isEmpty) {
           return _Attempt(
@@ -324,6 +329,83 @@ class VocalGapFiller {
       ),
       report,
     );
+  }
+
+  static const Set<String> _nonLexicalFillers = {
+    'oh',
+    'ooh',
+    'oooh',
+    'ah',
+    'aah',
+    'aaah',
+    'uh',
+    'uhh',
+    'mm',
+    'mmm',
+    'hm',
+    'hmm',
+    'la',
+    'na',
+    'da',
+    'woah',
+    'whoa',
+    'yeah',
+    'yea',
+    'hey',
+    'ha',
+    'huh',
+    'o',
+    'a',
+    '嗯',
+    '啊',
+    '哦',
+    '呀',
+    '啦',
+    '哈',
+    '喂',
+    '噢',
+    '唔',
+  };
+
+  static final RegExp _tokenPattern = RegExp(
+    r"[a-z0-9\u00C0-\u024F\u0400-\u04FF']+|"
+    r'[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]',
+    caseSensitive: false,
+  );
+
+  static final RegExp _latinWordPattern = RegExp(r"^[a-z']+$");
+
+  /// Drops obvious gap-fill hallucinations before insertion:
+  /// - subtitle/watermark/credit stamps ([TranscriptSanity.creditLikePattern],
+  ///   e.g. `© transcript Emily Beynon`, `Thank you.`, `Subtitles by...`),
+  /// - pure non-lexical vocalization loops (e.g. `Oh, oh, oh, oh`),
+  /// - sub-600ms single-word Latin/ASCII stubs (e.g. a 0.5s `you`).
+  ///
+  /// Returning an empty list lets [_recognize] fall back to the next engine
+  /// instead of polluting the draft with hallucinated text.
+  static List<LyricLine> filterRecognizedLines(List<LyricLine> lines) {
+    final kept = <LyricLine>[];
+    for (final line in lines) {
+      final text = line.text.trim();
+      if (text.isEmpty) continue;
+      if (TranscriptSanity.creditLikePattern.hasMatch(text)) continue;
+
+      final tokens = [
+        for (final match in _tokenPattern.allMatches(text.toLowerCase()))
+          match.group(0)!,
+      ];
+      if (tokens.isEmpty) continue;
+      if (tokens.every(_nonLexicalFillers.contains)) continue;
+
+      final durationMs = (line.endTime - line.startTime).inMilliseconds;
+      if (tokens.length == 1 &&
+          durationMs < 600 &&
+          _latinWordPattern.hasMatch(tokens.first)) {
+        continue;
+      }
+      kept.add(line);
+    }
+    return kept;
   }
 
   static VocalGapFillSpanReport _recount(
