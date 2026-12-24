@@ -1,5 +1,5 @@
 /// Reproducible lyric recognition, vocal-separation, A/B comparison,
-/// proofreading, and live MCP round-trip benchmark CLI.
+/// smart line splitting, proofreading, and live MCP round-trip benchmark CLI.
 ///
 /// Usage:
 ///   dart run tool/lyric_benchmark_workflow.dart eval-song \
@@ -37,6 +37,7 @@ import 'package:lyric_forge_ktv/features/lyrics/domain/services/lyric_audition_w
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/lyric_draft_health_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/lyric_timeline_validator.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_lyric_text_parser.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/services/smart_lyric_line_splitter.dart';
 import 'package:lyric_forge_ktv/features/project/data/repositories/memory_project_repository.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/audio_asset.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/lyric_document.dart';
@@ -47,7 +48,9 @@ import 'package:lyric_forge_ktv/features/transcription/data/services/local_proje
 import 'package:lyric_forge_ktv/features/transcription/data/services/local_transcription_vocal_check.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/local_transcription_vocal_gap_fill.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/native_transcription_profile_resolver.dart';
+import 'package:lyric_forge_ktv/features/transcription/data/services/pcm_wav_channel_stats.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/qwen3_asr_native_transcription_service.dart';
+import 'package:lyric_forge_ktv/features/transcription/data/services/vocal_separator_runtime_contract.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/whisper_cpp_transcription_service.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/whisper_spoken_language_detector.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/spoken_language.dart';
@@ -56,6 +59,11 @@ import 'package:lyric_forge_ktv/features/transcription/domain/models/transcripti
 import 'package:lyric_forge_ktv/features/transcription/domain/models/transcription_models.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/vocal_gap_fill_models.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/vocal_separation_models.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/services/asr_runtime_manager.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/services/project_vocal_separator.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/services/spoken_language_detector.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/services/transcription_service.dart';
+import 'package:lyric_forge_ktv/features/transcription/domain/services/transcription_vocal_check.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/services/transcription_vocal_gap_fill.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/services/vocal_activity_lyric_gate.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/services/vocal_stem_auditor.dart';
@@ -64,6 +72,65 @@ import 'lyric_benchmark_pipeline.dart';
 
 const _tokenizer = LyricTokenizer();
 const _maxEditCells = 12000000;
+const _longLineThresholdMs = 6500;
+
+/// Injectable dependency bundle for [runBenchmarkEvaluation] and
+/// [runAbBenchmark]. Production CLI runs use the default real services;
+/// end-to-end tests can inject lightweight doubles without duplicating
+/// orchestration logic.
+class BenchmarkPipelineDependencies {
+  final VocalSeparatorRuntime Function(Directory root)? createSeparatorRuntime;
+  final ProjectVocalSeparator Function({
+    required VocalSeparatorRuntime runtime,
+    required VocalStemAuditor auditor,
+    required PcmWavChannelStatsReader statsReader,
+  })?
+  createSeparator;
+  final SpokenLanguageDetector Function()? createLanguageDetector;
+  final ({TranscriptionService service, TranscriptionService? sharedQwen})
+  Function()?
+  createTranscriptionServices;
+  final TranscriptionVocalCheck Function()? createVocalCheck;
+  final TranscriptionVocalGapFill Function(TranscriptionService? sharedQwen)?
+  createVocalGapFill;
+  final Future<AsrRuntimeStatus> Function(
+    TranscriptionConfig config,
+    String managedRoot,
+  )?
+  inspectRuntimeStatus;
+  final SmartLyricLineSplitter lineSplitter;
+  final ChineseScriptUnificationService scriptUnification;
+  final Future<Duration?> Function(String ffmpeg, String audioPath)?
+  probeDuration;
+  final bool runMcpRoundTrip;
+  final Stream<void>? cancelSignal;
+  final void Function(String line)? log;
+
+  const BenchmarkPipelineDependencies({
+    this.createSeparatorRuntime,
+    this.createSeparator,
+    this.createLanguageDetector,
+    this.createTranscriptionServices,
+    this.createVocalCheck,
+    this.createVocalGapFill,
+    this.inspectRuntimeStatus,
+    this.lineSplitter = const SmartLyricLineSplitter(),
+    this.scriptUnification = const ChineseScriptUnificationService(),
+    this.probeDuration,
+    this.runMcpRoundTrip = true,
+    this.cancelSignal,
+    this.log,
+  });
+
+  void _log(String line) {
+    final sink = log;
+    if (sink != null) {
+      sink(line);
+    } else {
+      stdout.writeln(line);
+    }
+  }
+}
 
 Future<void> main(List<String> args) async {
   if (args.isEmpty) {
@@ -106,7 +173,7 @@ void _printUsage() {
 
 Future<void> _evalSong(Map<String, String> flags) async {
   final vocalSeparation = isBenchmarkFlagEnabled(flags, 'vocal-separation');
-  final report = await _runSingleEvaluation(
+  final report = await runBenchmarkEvaluation(
     flags: flags,
     vocalSeparation: vocalSeparation,
   );
@@ -116,50 +183,72 @@ Future<void> _evalSong(Map<String, String> flags) async {
   final raw = stages['rawAsr'] as Map<String, dynamic>;
   final fin = (stages['finalAsr'] ?? raw) as Map<String, dynamic>;
   final pr = stages['oneClickProofread'] as Map<String, dynamic>;
-  final mcp = stages['mcpAutoProofread'] as Map<String, dynamic>;
+  final mcp = stages['mcpAutoProofread'] as Map<String, dynamic>?;
   final reportPath = report['reportPath'] as String;
   stdout.writeln(
-    'DONE $title [${report['inputAudioKind']}] '
+    'DONE $title [${report['inputAudioKind']} / ${report['status']}] '
     '| Raw CER=${_pct(raw['cerFolded'])} WER=${_pct(raw['wer'])} '
     '| Final CER=${_pct(fin['cerFolded'])} WER=${_pct(fin['wer'])} '
     '| Proofread CER=${_pct(pr['cerFolded'])} WER=${_pct(pr['wer'])} '
-    '| MCP CER=${_pct(mcp['cerFolded'])} Issues=${mcp['timelineIssueCount']} '
-    '| Audition=${_pct(mcp['auditionableRatio'])} '
+    '${mcp == null ? '' : '| MCP CER=${_pct(mcp['cerFolded'])} Issues=${mcp['timelineIssueCount']} '}'
     '| Report: $reportPath',
   );
 }
 
 Future<void> _abSong(Map<String, String> flags) async {
+  final abReport = await runAbBenchmark(flags: flags);
+  if (abReport == null) return;
+  if (abReport['abValid'] != true) {
+    stderr.writeln(
+      'A/B run invalid: ${(abReport['invalidReasons'] as List?)?.join('; ')}',
+    );
+    exitCode = 1;
+  }
+}
+
+/// Runs a repeatable A/B comparison (Path A: Mix → ASR → Post-processing vs
+/// Path B: Mix → Vocal Separation → Stem Audit → ASR → Vocal Check → Gap Fill
+/// → Smart Line Split → Script Unification) using identical audio, reference
+/// lyrics, scoring algorithm, and recognition parameters.
+Future<Map<String, dynamic>?> runAbBenchmark({
+  required Map<String, String> flags,
+  BenchmarkPipelineDependencies dependencies =
+      const BenchmarkPipelineDependencies(),
+}) async {
   if (flags['settings'] == null || !await File(flags['settings']!).exists()) {
     stderr.writeln('ab-song requires a valid --settings <json>');
     exitCode = 66;
-    return;
+    return null;
   }
   if (flags['reuse-asr'] != null) {
     stderr.writeln('ab-song cannot be combined with --reuse-asr');
     exitCode = 64;
-    return;
+    return null;
   }
 
-  stdout.writeln('=== A/B Path A: Original Mix → ASR → Post-processing ===');
-  final pathA = await _runSingleEvaluation(
+  dependencies._log(
+    '=== A/B Path A: Original Mix → ASR → Smart Split → Post-processing ===',
+  );
+  final pathA = await runBenchmarkEvaluation(
     flags: flags,
     vocalSeparation: false,
     customSubdir: 'path_a_mix',
     useSettingsLanguageByDefault: true,
+    dependencies: dependencies,
   );
-  if (pathA == null) return;
+  if (pathA == null) return null;
 
-  stdout.writeln(
-    '=== A/B Path B: Mix → Vocal Separation → Stem Audit → ASR → Vocal Check → Gap Fill → Post-processing ===',
+  dependencies._log(
+    '=== A/B Path B: Mix → Vocal Separation → Stem Audit → ASR → Vocal Check → Gap Fill → Smart Split → Post-processing ===',
   );
-  final pathB = await _runSingleEvaluation(
+  final pathB = await runBenchmarkEvaluation(
     flags: flags,
     vocalSeparation: true,
     customSubdir: 'path_b_vocal_separated',
     useSettingsLanguageByDefault: true,
+    dependencies: dependencies,
   );
-  if (pathB == null) return;
+  if (pathB == null) return null;
 
   final title = pathA['title'] as String;
   final slug = _slug(title);
@@ -178,6 +267,7 @@ Future<void> _abSong(Map<String, String> flags) async {
         ? null
         : Duration(milliseconds: durationMs),
     referencePath: flags['ref']!,
+    referenceSha256: pathA['referenceSha256'] as String?,
     pathA: pathA,
     pathB: pathB,
   );
@@ -192,16 +282,22 @@ Future<void> _abSong(Map<String, String> flags) async {
   final abMdPath = '${songRoot.path}${Platform.pathSeparator}$slug.ab.md';
   await File(abMdPath).writeAsString(markdown);
 
-  stdout.writeln(markdown);
-  stdout.writeln('A/B JSON: $abJsonPath');
-  stdout.writeln('A/B MD:   $abMdPath');
+  dependencies._log(markdown);
+  dependencies._log('A/B JSON: $abJsonPath');
+  dependencies._log('A/B MD:   $abMdPath');
+  return abReport;
 }
 
-Future<Map<String, dynamic>?> _runSingleEvaluation({
+/// Runs a single benchmark evaluation (mix or vocal-separated) with full
+/// microsecond-precision stage instrumentation, [SmartLyricLineSplitter]
+/// post-processing, and isolated cache paths.
+Future<Map<String, dynamic>?> runBenchmarkEvaluation({
   required Map<String, String> flags,
   required bool vocalSeparation,
   String? customSubdir,
   bool useSettingsLanguageByDefault = false,
+  BenchmarkPipelineDependencies dependencies =
+      const BenchmarkPipelineDependencies(),
 }) async {
   final audioPath = flags['audio'];
   final refPath = flags['ref'];
@@ -242,12 +338,15 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
   final audioBytes = await audioFile.readAsBytes();
   final audioSha256 = sha256.convert(audioBytes).toString();
   final refText = await refFile.readAsString();
+  final referenceSha256 = sha256.convert(utf8.encode(refText)).toString();
   final parser = ReferenceLyricTextParser(LocalLyricFileImportService());
   final parsedRef = parser.parsePasted(refText, title: title, artist: artist);
   final refPlain = parsedRef.lines.map((l) => l.text).join('\n');
 
   final stopwatch = Stopwatch()..start();
   LyricDocument rawDoc;
+  LyricDocument? afterGapFillDoc;
+  LyricDocument? afterSmartSplitDoc;
   LyricDocument finalAsrDoc;
   Duration? audioDuration;
   String asrSource = 'fresh';
@@ -259,17 +358,22 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
   var effectiveLanguage = flags['language'] ?? 'en';
 
   int? vocalSeparationMs;
-  int? vocalStemAuditMs;
+  int? vocalStemMeasurementUs;
+  int? vocalStemAuditDecisionUs;
   int? languageDetectionMs;
   int? vocalCheckMs;
   int? vocalGapFillMs;
-  int? postProcessingMs;
+  int? smartLineSplitUs;
+  int? otherPostProcessingUs;
   VocalSeparationOutcome? separationOutcome;
   VocalStemAuditReport? stemAuditReport;
   SpokenLanguageResolution? spokenLanguage;
   VocalCheckReport? vocalCheckReport;
   VocalGapFillReport? vocalGapFillReport;
+  SmartLineSplitResult? smartSplitResult;
+  Map<String, dynamic>? smartSplitSummary;
   var retriedOnOriginalMix = false;
+  var vocalSeparationSucceeded = false;
 
   final reusePath = flags['reuse-asr'];
   if (reusePath != null) {
@@ -277,7 +381,12 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
         jsonDecode(await File(reusePath).readAsString())
             as Map<String, dynamic>;
     rawDoc = LyricDocument.fromJson(jsonMap);
-    finalAsrDoc = rawDoc;
+    final splitWatch = Stopwatch()..start();
+    smartSplitResult = dependencies.lineSplitter.splitDocument(rawDoc);
+    splitWatch.stop();
+    smartLineSplitUs = splitWatch.elapsedMicroseconds;
+    afterSmartSplitDoc = smartSplitResult.document;
+    finalAsrDoc = afterSmartSplitDoc;
     asrSource = 'reused:$reusePath';
     asrCacheHit = true;
   } else {
@@ -301,45 +410,64 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
       config = config.copyWith(language: effectiveLanguage);
     }
 
-    audioDuration = await _probeDuration(config.ffmpegExecutable, audioPath);
+    audioDuration = await (dependencies.probeDuration ?? _probeDuration)(
+      config.ffmpegExecutable,
+      audioPath,
+    );
     await Directory(layout.asrDir).create(recursive: true);
 
     final downmixProbe = AsrStereoDownmixProbe();
-    final qwenService = Qwen3AsrNativeTranscriptionService(
-      downmixProbe: downmixProbe,
-    );
-    final whisperService = WhisperCppTranscriptionService(
-      downmixProbe: downmixProbe,
-    );
-    final service = HighQualityTranscriptionService(
-      primary: qwenService,
-      fallback: whisperService,
-    );
-    final languageDetector = WhisperSpokenLanguageDetector(
-      downmixProbe: downmixProbe,
-    );
-    LocalProjectVocalSeparator? separator;
-    LocalTranscriptionVocalGapFill? gapFillService;
+    final createdAsr = dependencies.createTranscriptionServices?.call();
+    final TranscriptionService service;
+    final TranscriptionService? sharedQwen;
+    if (createdAsr != null) {
+      service = createdAsr.service;
+      sharedQwen = createdAsr.sharedQwen;
+    } else {
+      final qwenService = Qwen3AsrNativeTranscriptionService(
+        downmixProbe: downmixProbe,
+      );
+      final whisperService = WhisperCppTranscriptionService(
+        downmixProbe: downmixProbe,
+      );
+      service = HighQualityTranscriptionService(
+        primary: qwenService,
+        fallback: whisperService,
+      );
+      sharedQwen = qwenService;
+    }
+    final languageDetector =
+        dependencies.createLanguageDetector?.call() ??
+        WhisperSpokenLanguageDetector(downmixProbe: downmixProbe);
+    ProjectVocalSeparator? separator;
+    TranscriptionVocalGapFill? gapFillService;
 
-    StreamSubscription<ProcessSignal>? sigintSub;
+    StreamSubscription<Object?>? cancelSub;
     var cancelledBySignal = false;
-    try {
-      sigintSub = ProcessSignal.sigint.watch().listen((_) {
-        cancelledBySignal = true;
-        stderr.writeln(
-          '\nCancellation requested (SIGINT); stopping pipeline...',
-        );
-        unawaited(separator?.cancel());
-        unawaited(languageDetector.cancel());
-        unawaited(service.cancel());
-        unawaited(gapFillService?.cancel());
-      });
-    } on SignalException {
-      // Some non-interactive runners do not expose SIGINT watch.
+    void triggerCancel() {
+      if (cancelledBySignal) return;
+      cancelledBySignal = true;
+      stderr.writeln(
+        '\nCancellation requested; stopping benchmark pipeline...',
+      );
+      unawaited(separator?.cancel());
+      unawaited(languageDetector.cancel());
+      unawaited(service.cancel());
+      unawaited(gapFillService?.cancel());
+    }
+
+    if (dependencies.cancelSignal != null) {
+      cancelSub = dependencies.cancelSignal!.listen((_) => triggerCancel());
+    } else {
+      try {
+        cancelSub = ProcessSignal.sigint.watch().listen((_) => triggerCancel());
+      } on SignalException {
+        // Some non-interactive runners do not expose SIGINT watch.
+      }
     }
 
     final sub = service.progressStream.listen((p) {
-      stdout.writeln(
+      dependencies._log(
         '[${p.stage.name} ${(p.progress * 100).toStringAsFixed(0)}%] ${p.message}',
       );
     });
@@ -351,7 +479,8 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
         config: config,
       );
 
-      // Step 1: Production vocal separation + Stem Auditor (only when enabled).
+      // Step 1: Production vocal separation + Stem Measurement & Auditor
+      // (only when enabled).
       if (vocalSeparation) {
         final stemsDir = Directory(layout.stemsDir!);
         await stemsDir.create(recursive: true);
@@ -372,12 +501,22 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
           audioAsset: cachedAsset,
         );
 
+        final timingStatsReader = TimingPcmWavChannelStatsReader();
         final timingAuditor = TimingVocalStemAuditor();
-        final runtime = CliVocalSeparatorRuntime(rootDirectory: separatorRoot);
-        separator = LocalProjectVocalSeparator(
-          runtime: runtime,
-          auditor: timingAuditor,
-        );
+        final runtime =
+            dependencies.createSeparatorRuntime?.call(separatorRoot) ??
+            CliVocalSeparatorRuntime(rootDirectory: separatorRoot);
+        separator =
+            dependencies.createSeparator?.call(
+              runtime: runtime,
+              auditor: timingAuditor,
+              statsReader: timingStatsReader,
+            ) ??
+            LocalProjectVocalSeparator(
+              runtime: runtime,
+              auditor: timingAuditor,
+              statsReader: timingStatsReader,
+            );
 
         final sepWatch = Stopwatch()..start();
         final prepared = await separator.separate(
@@ -387,14 +526,15 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
           ),
           workDirectory: stemsDir.path,
           onProgress: (p) {
-            stdout.writeln(
+            dependencies._log(
               '[separate ${(p.progress * 100).toStringAsFixed(0)}%] ${p.message}',
             );
           },
         );
         sepWatch.stop();
         vocalSeparationMs = sepWatch.elapsedMilliseconds;
-        vocalStemAuditMs = timingAuditor.elapsedMs;
+        vocalStemMeasurementUs = timingStatsReader.elapsedUs;
+        vocalStemAuditDecisionUs = timingAuditor.elapsedUs;
         stemAuditReport = timingAuditor.lastReport;
         separationOutcome = prepared.outcome;
         vocalStemCacheHit =
@@ -402,6 +542,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
 
         if (separationOutcome.usesSeparatedVocal &&
             separationOutcome.vocalPath != null) {
+          vocalSeparationSucceeded = true;
           effectiveInputPath = separationOutcome.vocalPath!;
           inputAudioKind = BenchmarkAudioInputKind.separatedVocal;
           if (prepared.updatedAudio != null) {
@@ -411,7 +552,11 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
             );
           }
         }
-        stdout.writeln('[separate] ${separationOutcome.summary}');
+        dependencies._log('[separate] ${separationOutcome.summary}');
+      }
+
+      if (cancelledBySignal) {
+        throw const TranscriptionException.cancelled('歌词识别已取消');
       }
 
       // Step 2: Desktop-consistent language detection when language is auto.
@@ -432,9 +577,13 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
           config,
           spokenLanguage,
         );
-        stdout.writeln(
+        dependencies._log(
           '[language] ${spokenLanguage.summary} -> ${recognitionConfig.language}',
         );
+      }
+
+      if (cancelledBySignal) {
+        throw const TranscriptionException.cancelled('歌词识别已取消');
       }
 
       // Step 3: Dual-engine ASR (Qwen3-ASR + Whisper second opinion).
@@ -452,12 +601,19 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
       rawDoc = asrResult.lyrics;
       var workingDoc = rawDoc;
 
+      if (cancelledBySignal) {
+        throw const TranscriptionException.cancelled('歌词识别已取消');
+      }
+
       // Step 4: Vocal activity check (only on separated vocal input).
       VocalCheckResult? checked;
       if (vocalSeparation &&
           inputAudioKind == BenchmarkAudioInputKind.separatedVocal) {
+        final vocalCheck =
+            dependencies.createVocalCheck?.call() ??
+            const LocalTranscriptionVocalCheck();
         final checkWatch = Stopwatch()..start();
-        checked = await const LocalTranscriptionVocalCheck().check(
+        checked = await vocalCheck.check(
           workingDoc,
           audioPaths: [asrResult.normalizedAudioPath, effectiveInputPath],
         );
@@ -465,7 +621,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
         vocalCheckMs = checkWatch.elapsedMilliseconds;
         vocalCheckReport = checked.report;
         workingDoc = checked.document;
-        stdout.writeln(
+        dependencies._log(
           '[vocal-check] applied=${checked.report.applied} '
           'uncoveredSpans=${checked.report.record.uncoveredSpans.length} '
           'skip=${checked.report.skipReason?.name ?? 'none'}',
@@ -475,22 +631,30 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
         if (config.vocalGapFill != VocalGapFillPreference.off &&
             checked.report.applied &&
             checked.report.record.uncoveredSpans.isNotEmpty) {
-          final resolvedProfile = await NativeTranscriptionProfileResolver()
-              .resolve(recognitionConfig);
-          final runtimeStatus = inspectCliAsrRuntimeStatus(
-            config: recognitionConfig,
-            profile: resolvedProfile,
-            managedRoot: separatorRoot.parent.path,
-          );
+          final AsrRuntimeStatus runtimeStatus;
+          if (dependencies.inspectRuntimeStatus != null) {
+            runtimeStatus = await dependencies.inspectRuntimeStatus!(
+              recognitionConfig,
+              separatorRoot.parent.path,
+            );
+          } else {
+            final resolvedProfile = await NativeTranscriptionProfileResolver()
+                .resolve(recognitionConfig);
+            runtimeStatus = inspectCliAsrRuntimeStatus(
+              config: recognitionConfig,
+              profile: resolvedProfile,
+              managedRoot: separatorRoot.parent.path,
+            );
+          }
           final engines = vocalGapFillEngines(
             config: recognitionConfig,
             status: runtimeStatus,
             degraded: TranscriptionQualityMetadata.isDegraded(rawDoc.metadata),
           );
           if (engines.isNotEmpty) {
-            gapFillService = LocalTranscriptionVocalGapFill(
-              sharedQwen: qwenService,
-            );
+            gapFillService =
+                dependencies.createVocalGapFill?.call(sharedQwen) ??
+                LocalTranscriptionVocalGapFill(sharedQwen: sharedQwen);
             final gapWatch = Stopwatch()..start();
             final filled = await gapFillService.fill(
               workingDoc,
@@ -504,7 +668,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
                     ? audioDuration
                     : null,
                 onProgress: (p) {
-                  stdout.writeln(
+                  dependencies._log(
                     '[gap-fill ${(p.progress * 100).toStringAsFixed(0)}%] ${p.message}',
                   );
                 },
@@ -514,7 +678,8 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
             vocalGapFillMs = gapWatch.elapsedMilliseconds;
             vocalGapFillReport = filled.report;
             workingDoc = filled.document;
-            stdout.writeln('[gap-fill] ${filled.report.summary}');
+            afterGapFillDoc = workingDoc;
+            dependencies._log('[gap-fill] ${filled.report.summary}');
           } else {
             vocalGapFillReport = const VocalGapFillReport.skipped(
               VocalGapFillSkipReason.noEngine,
@@ -543,7 +708,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
         final vocalProfileUnreliable =
             checked.report.skipReason == VocalCheckSkipReason.unreliableProfile;
         if (sanity.suspect || vocalProfileUnreliable) {
-          stdout.writeln(
+          dependencies._log(
             '[safety-net] Separated vocal draft suspect/unreliable; retrying on original mix...',
           );
           final mixFallbackDir = Directory(
@@ -570,20 +735,70 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
             effectiveInputPath = audioPath;
             inputAudioKind = BenchmarkAudioInputKind.mix;
             workingDoc = mixResult.lyrics;
+            afterGapFillDoc = null;
             retriedOnOriginalMix = true;
           }
         }
       }
 
-      // Step 6: Production post-processing (Chinese script unification).
-      final postWatch = Stopwatch()..start();
-      final scriptPlan = const ChineseScriptUnificationService().plan(
-        workingDoc,
+      if (cancelledBySignal) {
+        throw const TranscriptionException.cancelled('歌词识别已取消');
+      }
+
+      // Step 6: Production post-processing in exact desktop workflow order:
+      //   6a. SmartLyricLineSplitter.splitDocument()
+      //   6b. ChineseScriptUnificationService.plan().applyTo()
+      final preSplitDoc = workingDoc;
+      final splitWatch = Stopwatch()..start();
+      smartSplitResult = dependencies.lineSplitter.splitDocument(preSplitDoc);
+      splitWatch.stop();
+      smartLineSplitUs = splitWatch.elapsedMicroseconds;
+      afterSmartSplitDoc = smartSplitResult.document;
+
+      final scriptWatch = Stopwatch()..start();
+      final scriptPlan = dependencies.scriptUnification.plan(
+        afterSmartSplitDoc,
         preference: recognitionConfig.chineseScriptPreference,
       );
-      finalAsrDoc = scriptPlan.applyTo(workingDoc);
-      postWatch.stop();
-      postProcessingMs = postWatch.elapsedMilliseconds;
+      finalAsrDoc = scriptPlan.applyTo(afterSmartSplitDoc);
+      scriptWatch.stop();
+      otherPostProcessingUs = scriptWatch.elapsedMicroseconds;
+
+      final preSplitValidation = const LyricTimelineValidator().validate(
+        lines: preSplitDoc.lines,
+        audioDuration: audioDuration,
+        globalOffset: preSplitDoc.globalOffset ?? Duration.zero,
+      );
+      final postSplitValidation = const LyricTimelineValidator().validate(
+        lines: afterSmartSplitDoc.lines,
+        audioDuration: audioDuration,
+        globalOffset: afterSmartSplitDoc.globalOffset ?? Duration.zero,
+      );
+      smartSplitSummary = <String, dynamic>{
+        'executed': true,
+        'linesBefore': preSplitDoc.lines.length,
+        'linesAfter': afterSmartSplitDoc.lines.length,
+        'splitLineCount': smartSplitResult.splitLineCount,
+        'addedLineCount': smartSplitResult.addedLineCount,
+        'timelineIssuesBefore': preSplitValidation.issues.length,
+        'timelineIssuesAfter': postSplitValidation.issues.length,
+        'maxLineDurationMsBefore': _maxLineDurationMs(preSplitDoc.lines),
+        'maxLineDurationMsAfter': _maxLineDurationMs(afterSmartSplitDoc.lines),
+        'longLinesOver6500msBefore': _countLongLines(
+          preSplitDoc.lines,
+          _longLineThresholdMs,
+        ),
+        'longLinesOver6500msAfter': _countLongLines(
+          afterSmartSplitDoc.lines,
+          _longLineThresholdMs,
+        ),
+        'events': [for (final e in smartSplitResult.events) e.toJson()],
+      };
+      dependencies._log(
+        '[smart-split] lines ${preSplitDoc.lines.length} -> ${afterSmartSplitDoc.lines.length} '
+        '(split=${smartSplitResult.splitLineCount}, added=+${smartSplitResult.addedLineCount}, '
+        'issues ${preSplitValidation.issues.length} -> ${postSplitValidation.issues.length})',
+      );
 
       await File(layout.rawAsrPath).writeAsString(
         const JsonEncoder.withIndent('  ').convert(rawDoc.toJson()),
@@ -602,7 +817,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
       }
       rethrow;
     } finally {
-      await sigintSub?.cancel();
+      await cancelSub?.cancel();
       await sub.cancel();
       await service.dispose();
     }
@@ -614,20 +829,70 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
       final settingsJson =
           jsonDecode(await settingsFile.readAsString()) as Map<String, dynamic>;
       final ffmpeg = settingsJson['ffmpegExecutable']?.toString() ?? 'ffmpeg';
-      audioDuration = await _probeDuration(ffmpeg, audioPath);
+      audioDuration = await (dependencies.probeDuration ?? _probeDuration)(
+        ffmpeg,
+        audioPath,
+      );
     }
   }
   if (audioDuration == null && finalAsrDoc.lines.isNotEmpty) {
     audioDuration = finalAsrDoc.lines.last.endTime;
   }
 
+  // Ensure smartSplitSummary is also populated on --reuse-asr runs.
+  if (smartSplitSummary == null) {
+    final preVal = const LyricTimelineValidator().validate(
+      lines: rawDoc.lines,
+      audioDuration: audioDuration,
+      globalOffset: rawDoc.globalOffset ?? Duration.zero,
+    );
+    final postVal = const LyricTimelineValidator().validate(
+      lines: afterSmartSplitDoc.lines,
+      audioDuration: audioDuration,
+      globalOffset: afterSmartSplitDoc.globalOffset ?? Duration.zero,
+    );
+    smartSplitSummary = <String, dynamic>{
+      'executed': true,
+      'linesBefore': rawDoc.lines.length,
+      'linesAfter': afterSmartSplitDoc.lines.length,
+      'splitLineCount': smartSplitResult.splitLineCount,
+      'addedLineCount': smartSplitResult.addedLineCount,
+      'timelineIssuesBefore': preVal.issues.length,
+      'timelineIssuesAfter': postVal.issues.length,
+      'maxLineDurationMsBefore': _maxLineDurationMs(rawDoc.lines),
+      'maxLineDurationMsAfter': _maxLineDurationMs(afterSmartSplitDoc.lines),
+      'longLinesOver6500msBefore': _countLongLines(
+        rawDoc.lines,
+        _longLineThresholdMs,
+      ),
+      'longLinesOver6500msAfter': _countLongLines(
+        afterSmartSplitDoc.lines,
+        _longLineThresholdMs,
+      ),
+      'events': [for (final e in smartSplitResult.events) e.toJson()],
+    };
+  }
+
   final engineTelemetry = AsrEngineTelemetry.fromDocumentMetadata(
     rawDoc.metadata,
   );
 
-  // Stage 1: Raw ASR & Final (post-processed) ASR metrics.
+  // Stage 1: Raw ASR, After Gap Fill, After Smart Split, and Final ASR
+  // (all strictly blind to reference lyrics and MCP proofreading).
   final rawMetrics = _evaluateDocument(
     doc: rawDoc,
+    referenceText: refPlain,
+    audioDuration: audioDuration,
+  );
+  final afterGapFillMetrics = afterGapFillDoc == null
+      ? null
+      : _evaluateDocument(
+          doc: afterGapFillDoc,
+          referenceText: refPlain,
+          audioDuration: audioDuration,
+        );
+  final afterSmartSplitMetrics = _evaluateDocument(
+    doc: afterSmartSplitDoc,
     referenceText: refPlain,
     audioDuration: audioDuration,
   );
@@ -637,7 +902,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
     audioDuration: audioDuration,
   );
 
-  // Stage 2: One-Click Proofread metrics.
+  // Stage 2: One-Click Proofread metrics (kept separate from Raw/Final ASR).
   final matcher = OnlineLyricMatcher(parser: parser);
   final candidate = OnlineLyricCandidate(
     source: OnlineLyricSourceKind.lrclib,
@@ -670,38 +935,57 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
     audioDuration: audioDuration,
   );
 
-  // Stage 3: Live loopback MCP round-trip verification.
-  final mcpResult = await _runMcpRoundTrip(
-    title: title,
-    artist: artist,
-    audioPath: audioPath,
-    audioDuration: audioDuration,
-    rawDoc: finalAsrDoc,
-    refText: refText,
-    matcher: matcher,
-  );
-  final mcpDoc = mcpResult.finalDocument;
-  final mcpMetrics = _evaluateDocument(
-    doc: mcpDoc,
-    referenceText: refPlain,
-    audioDuration: audioDuration,
-  );
+  // Stage 3: Live loopback MCP round-trip verification (strictly separate).
+  Map<String, dynamic>? mcpStage;
+  if (dependencies.runMcpRoundTrip) {
+    final mcpResult = await _runMcpRoundTrip(
+      title: title,
+      artist: artist,
+      audioPath: audioPath,
+      audioDuration: audioDuration,
+      rawDoc: finalAsrDoc,
+      refText: refText,
+      matcher: matcher,
+    );
+    final mcpMetrics = _evaluateDocument(
+      doc: mcpResult.finalDocument,
+      referenceText: refPlain,
+      audioDuration: audioDuration,
+    );
+    mcpStage = <String, dynamic>{
+      ...mcpMetrics,
+      'roundTripOk': mcpResult.ok,
+      'toolCount': mcpResult.toolCount,
+      'hasBackup': mcpResult.hasBackup,
+      'hasProvenance': mcpResult.hasProvenance,
+      'timelineIssueCount': mcpResult.timelineIssueCount,
+    };
+  }
 
   stopwatch.stop();
-  final timings = BenchmarkStageTimings(
+  final timings = BenchmarkStageTimings.fromCounters(
     vocalSeparationMs: vocalSeparationMs,
-    vocalStemAuditMs: vocalStemAuditMs,
+    vocalStemMeasurementUs: vocalStemMeasurementUs,
+    vocalStemAuditDecisionUs: vocalStemAuditDecisionUs,
     languageDetectionMs: languageDetectionMs,
     qwenAsrMs: engineTelemetry.qwenAsrMs,
     whisperAsrMs: engineTelemetry.whisperAsrMs,
     vocalCheckMs: vocalCheckMs,
     vocalGapFillMs: vocalGapFillMs,
-    postProcessingMs: postProcessingMs,
+    smartLineSplitUs: smartLineSplitUs,
+    otherPostProcessingUs: otherPostProcessingUs,
     totalElapsedMs: stopwatch.elapsedMilliseconds,
   );
 
+  final runStatus = !vocalSeparation
+      ? 'ok'
+      : vocalSeparationSucceeded
+      ? (retriedOnOriginalMix ? 'degraded_mix_retry' : 'ok')
+      : 'degraded_mix_fallback';
+
   final report = <String, dynamic>{
-    'schemaVersion': 2,
+    'schemaVersion': 3,
+    'status': runStatus,
     'title': title,
     'artist': artist,
     'language': effectiveLanguage,
@@ -709,7 +993,11 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
     'effectiveInputPath': effectiveInputPath,
     'inputAudioKind': inputAudioKind.wireName,
     'vocalSeparationEnabled': vocalSeparation,
+    'vocalSeparationSucceeded': vocalSeparation
+        ? vocalSeparationSucceeded
+        : null,
     'audioSha256': audioSha256,
+    'referenceSha256': referenceSha256,
     'audioDurationMs': audioDuration?.inMilliseconds,
     'asrSource': asrSource,
     'asrElapsedMs': asrElapsedMs,
@@ -728,6 +1016,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
     'spokenLanguage': spokenLanguage?.toJson(),
     'vocalCheck': vocalCheckReport?.toJson(),
     'vocalGapFill': vocalGapFillReport?.toJson(),
+    'smartLineSplit': smartSplitSummary,
     'referenceLineCount': parsedRef.lines.length,
     'referenceTimed': parsedRef.timed,
     'referenceMatch': match == null
@@ -740,6 +1029,8 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
           },
     'stages': <String, dynamic>{
       'rawAsr': rawMetrics,
+      'afterGapFill': afterGapFillMetrics,
+      'afterSmartSplit': afterSmartSplitMetrics,
       'finalAsr': finalAsrMetrics,
       'oneClickProofread': <String, dynamic>{
         ...proofreadMetrics,
@@ -749,14 +1040,7 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
         'timelineFixes': pass.timelineFixes,
         'uncertainLines': pass.uncertainLines,
       },
-      'mcpAutoProofread': <String, dynamic>{
-        ...mcpMetrics,
-        'roundTripOk': mcpResult.ok,
-        'toolCount': mcpResult.toolCount,
-        'hasBackup': mcpResult.hasBackup,
-        'hasProvenance': mcpResult.hasProvenance,
-        'timelineIssueCount': mcpResult.timelineIssueCount,
-      },
+      'mcpAutoProofread': mcpStage,
     },
     'reportPath': layout.reportPath,
   };
@@ -766,6 +1050,25 @@ Future<Map<String, dynamic>?> _runSingleEvaluation({
     const JsonEncoder.withIndent('  ').convert(report),
   );
   return report;
+}
+
+int _maxLineDurationMs(List<LyricLine> lines) {
+  var maxMs = 0;
+  for (final line in lines) {
+    final ms = (line.endTime - line.startTime).inMilliseconds;
+    if (ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+int _countLongLines(List<LyricLine> lines, int thresholdMs) {
+  var count = 0;
+  for (final line in lines) {
+    if ((line.endTime - line.startTime).inMilliseconds > thresholdMs) {
+      count++;
+    }
+  }
+  return count;
 }
 
 Future<AudioAsset> _loadCachedStemAsset({
@@ -995,6 +1298,8 @@ Map<String, dynamic> _evaluateDocument({
     'wer': _round4(wer),
     'tokenF1': _round4(f1),
     ...tokenDiff.toJson(),
+    'maxLineDurationMs': _maxLineDurationMs(doc.lines),
+    'longLinesOver6500ms': _countLongLines(doc.lines, _longLineThresholdMs),
     'captionRows': health.captionRows,
     'loopRows': health.loopRows,
     'timelineIssues': validation.issues.length,
@@ -1122,19 +1427,20 @@ Future<void> _summarize(Map<String, String> flags) async {
       ..writeln('# LyricForgeKTV Benchmark Summary')
       ..writeln()
       ..writeln(
-        '| Song | Input | Provider | Raw CER | Raw WER | Final CER | Final WER | Proofread CER | MCP CER | Timeline Issues (Raw → MCP) | Auditionable % | Sep Time | ASR Time | Total Time |',
+        '| Song | Input | Provider | Raw CER | Raw WER | SmartSplit Lines | Final CER | Final WER | Proofread CER | MCP CER | Timeline Issues (Raw → Final → MCP) | Sep Time | ASR Time | Total Time |',
       )
       ..writeln(
-        '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: |',
+        '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: |',
       );
     for (final file in singleFiles) {
       final data =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       final stages = data['stages'] as Map<String, dynamic>;
       final raw = stages['rawAsr'] as Map<String, dynamic>;
+      final split = stages['afterSmartSplit'] as Map<String, dynamic>?;
       final fin = (stages['finalAsr'] ?? raw) as Map<String, dynamic>;
       final pr = stages['oneClickProofread'] as Map<String, dynamic>;
-      final mcp = stages['mcpAutoProofread'] as Map<String, dynamic>;
+      final mcp = stages['mcpAutoProofread'] as Map<String, dynamic>?;
       final timings =
           (data['stageTimings'] as Map<String, dynamic>?) ?? const {};
       final sepMs = timings['vocalSeparationMs'];
@@ -1145,18 +1451,20 @@ Future<void> _summarize(Map<String, String> flags) async {
           .toStringAsFixed(1);
       final totalSec = ((data['totalElapsedMs'] as num? ?? 0) / 1000)
           .toStringAsFixed(1);
+      final mcpCer = mcp == null ? '—' : _pct(mcp['cerFolded']);
+      final mcpIssues = mcp == null ? '—' : '${mcp['timelineIssueCount']}';
       buf.writeln(
         '| ${data['title']} '
         '| ${data['inputAudioKind'] ?? 'mix'} '
         '| ${data['actualSeparationProvider'] ?? '—'} '
         '| ${_pct(raw['cerFolded'])} '
         '| ${_pct(raw['wer'])} '
+        '| ${split?['lineCount'] ?? '—'} '
         '| ${_pct(fin['cerFolded'])} '
         '| ${_pct(fin['wer'])} '
         '| ${_pct(pr['cerFolded'])} '
-        '| ${_pct(mcp['cerFolded'])} '
-        '| ${raw['timelineIssues']} → ${mcp['timelineIssueCount']} '
-        '| ${_pct(mcp['auditionableRatio'])} '
+        '| $mcpCer '
+        '| ${raw['timelineIssues']} → ${fin['timelineIssues']} → $mcpIssues '
         '| $sepSec '
         '| ${asrSec}s '
         '| ${totalSec}s |',

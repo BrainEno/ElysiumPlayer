@@ -1,9 +1,10 @@
-/// Shared models, timing instrumentation, cache-isolation helpers, and A/B
-/// comparison builders for `tool/lyric_benchmark_workflow.dart`.
+/// Shared models, microsecond-precision timing instrumentation, cache-isolation
+/// helpers, and A/B comparison builders for `tool/lyric_benchmark_workflow.dart`.
 library;
 
 import 'dart:io';
 
+import 'package:lyric_forge_ktv/features/transcription/data/services/pcm_wav_channel_stats.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/separator_manifest.dart';
 import 'package:lyric_forge_ktv/features/transcription/data/services/vocal_separator_runtime_contract.dart';
 import 'package:lyric_forge_ktv/features/transcription/domain/models/asr_engine_run_record.dart';
@@ -21,41 +22,135 @@ enum BenchmarkAudioInputKind {
   final String wireName;
 }
 
+double _usToMs(int microseconds) =>
+    (microseconds / 1000.0 * 1000).round() / 1000.0;
+
 /// Exact stage timings for one benchmark run.
 ///
 /// Any stage that did not execute MUST remain `null` (never `0`) so reports
 /// never disguise skipped or disabled stages as zero-millisecond successes.
+///
+/// Sub-millisecond stages (stem measurement, stem audit decision, smart line
+/// splitting, script unification) are captured with microsecond precision and
+/// serialized in milliseconds with up to 3 decimal places.
+///
+/// Definitions:
+/// - `vocalStemMeasurementMs`: WAV file I/O, PCM decoding, and RMS/Peak
+///   calculation inside `PcmWavChannelStatsReader.read()`.
+/// - `vocalStemAuditDecisionMs`: pure threshold judgment inside
+///   `VocalStemAuditor.audit()` / `auditReusableVocalStem()`.
+/// - `vocalStemAuditTotalMs`: non-overlapping sum of `vocalStemMeasurementMs`
+///   and `vocalStemAuditDecisionMs` (`null` if neither ran).
+/// - `asrInferenceMs`: sum of executed ASR engine inference times
+///   (`qwenAsrMs` + `whisperAsrMs`), distinct from `totalElapsedMs` (full
+///   end-to-end workflow time including separation, language detection, vocal
+///   check, gap fill, post-processing, and evaluation).
 class BenchmarkStageTimings {
   final int? vocalSeparationMs;
-  final int? vocalStemAuditMs;
+  final double? vocalStemMeasurementMs;
+  final double? vocalStemAuditDecisionMs;
+  final double? vocalStemAuditTotalMs;
   final int? languageDetectionMs;
   final int? qwenAsrMs;
   final int? whisperAsrMs;
+  final int? asrInferenceMs;
   final int? vocalCheckMs;
   final int? vocalGapFillMs;
-  final int? postProcessingMs;
+  final double? smartLineSplitMs;
+  final double? otherPostProcessingMs;
+  final double? postProcessingMs;
   final int totalElapsedMs;
 
   const BenchmarkStageTimings({
     this.vocalSeparationMs,
-    this.vocalStemAuditMs,
+    this.vocalStemMeasurementMs,
+    this.vocalStemAuditDecisionMs,
+    this.vocalStemAuditTotalMs,
     this.languageDetectionMs,
     this.qwenAsrMs,
     this.whisperAsrMs,
+    this.asrInferenceMs,
     this.vocalCheckMs,
     this.vocalGapFillMs,
+    this.smartLineSplitMs,
+    this.otherPostProcessingMs,
     this.postProcessingMs,
     required this.totalElapsedMs,
   });
 
+  /// Builds [BenchmarkStageTimings] from raw microsecond/millisecond counters
+  /// so derived totals (`vocalStemAuditTotalMs`, `asrInferenceMs`,
+  /// `postProcessingMs`) stay mathematically consistent without double-counting.
+  factory BenchmarkStageTimings.fromCounters({
+    int? vocalSeparationMs,
+    int? vocalStemMeasurementUs,
+    int? vocalStemAuditDecisionUs,
+    int? languageDetectionMs,
+    int? qwenAsrMs,
+    int? whisperAsrMs,
+    int? vocalCheckMs,
+    int? vocalGapFillMs,
+    int? smartLineSplitUs,
+    int? otherPostProcessingUs,
+    required int totalElapsedMs,
+  }) {
+    final measurementMs = vocalStemMeasurementUs == null
+        ? null
+        : _usToMs(vocalStemMeasurementUs);
+    final decisionMs = vocalStemAuditDecisionUs == null
+        ? null
+        : _usToMs(vocalStemAuditDecisionUs);
+    final auditTotalMs =
+        (vocalStemMeasurementUs == null && vocalStemAuditDecisionUs == null)
+        ? null
+        : _usToMs(
+            (vocalStemMeasurementUs ?? 0) + (vocalStemAuditDecisionUs ?? 0),
+          );
+    final inferenceMs = (qwenAsrMs == null && whisperAsrMs == null)
+        ? null
+        : (qwenAsrMs ?? 0) + (whisperAsrMs ?? 0);
+    final splitMs = smartLineSplitUs == null ? null : _usToMs(smartLineSplitUs);
+    final otherPostMs = otherPostProcessingUs == null
+        ? null
+        : _usToMs(otherPostProcessingUs);
+    final postTotalMs =
+        (smartLineSplitUs == null && otherPostProcessingUs == null)
+        ? null
+        : _usToMs((smartLineSplitUs ?? 0) + (otherPostProcessingUs ?? 0));
+
+    return BenchmarkStageTimings(
+      vocalSeparationMs: vocalSeparationMs,
+      vocalStemMeasurementMs: measurementMs,
+      vocalStemAuditDecisionMs: decisionMs,
+      vocalStemAuditTotalMs: auditTotalMs,
+      languageDetectionMs: languageDetectionMs,
+      qwenAsrMs: qwenAsrMs,
+      whisperAsrMs: whisperAsrMs,
+      asrInferenceMs: inferenceMs,
+      vocalCheckMs: vocalCheckMs,
+      vocalGapFillMs: vocalGapFillMs,
+      smartLineSplitMs: splitMs,
+      otherPostProcessingMs: otherPostMs,
+      postProcessingMs: postTotalMs,
+      totalElapsedMs: totalElapsedMs,
+    );
+  }
+
   Map<String, Object?> toJson() => {
     'vocalSeparationMs': vocalSeparationMs,
-    'vocalStemAuditMs': vocalStemAuditMs,
+    'vocalStemMeasurementMs': vocalStemMeasurementMs,
+    'vocalStemAuditDecisionMs': vocalStemAuditDecisionMs,
+    'vocalStemAuditTotalMs': vocalStemAuditTotalMs,
+    // Legacy alias kept aligned with vocalStemAuditTotalMs (null when skipped).
+    'vocalStemAuditMs': vocalStemAuditTotalMs,
     'languageDetectionMs': languageDetectionMs,
     'qwenAsrMs': qwenAsrMs,
     'whisperAsrMs': whisperAsrMs,
+    'asrInferenceMs': asrInferenceMs,
     'vocalCheckMs': vocalCheckMs,
     'vocalGapFillMs': vocalGapFillMs,
+    'smartLineSplitMs': smartLineSplitMs,
+    'otherPostProcessingMs': otherPostProcessingMs,
     'postProcessingMs': postProcessingMs,
     'totalElapsedMs': totalElapsedMs,
   };
@@ -189,26 +284,79 @@ class BenchmarkCacheLayout {
   }
 }
 
+/// Wraps the production [PcmWavChannelStatsReader] without altering WAV parsing
+/// or double-reading files, measuring exact microsecond wall-clock time spent
+/// reading/decoding WAV files and computing RMS/Peak stats.
+class TimingPcmWavChannelStatsReader extends PcmWavChannelStatsReader {
+  TimingPcmWavChannelStatsReader({
+    super.chunkBytes,
+    Stopwatch Function()? stopwatch,
+  }) : _stopwatch = stopwatch ?? Stopwatch.new;
+
+  final Stopwatch Function() _stopwatch;
+  int _elapsedUs = 0;
+  int _invocations = 0;
+  int _failures = 0;
+
+  /// Total microseconds spent reading and measuring WAV stems, or `null` if
+  /// never invoked.
+  int? get elapsedUs => _invocations == 0 ? null : _elapsedUs;
+
+  /// Total milliseconds (3-decimal precision) spent measuring WAV stems, or
+  /// `null` if never invoked.
+  double? get elapsedMs => _invocations == 0 ? null : _usToMs(_elapsedUs);
+
+  int get invocations => _invocations;
+  int get failures => _failures;
+
+  void reset() {
+    _elapsedUs = 0;
+    _invocations = 0;
+    _failures = 0;
+  }
+
+  @override
+  Future<PcmWavChannelStats> read(String path) async {
+    final sw = _stopwatch()..start();
+    try {
+      return await super.read(path);
+    } catch (_) {
+      _failures++;
+      rethrow;
+    } finally {
+      sw.stop();
+      _invocations++;
+      _elapsedUs += sw.elapsedMicroseconds;
+    }
+  }
+}
+
 /// Wraps the production [VocalStemAuditor] without altering any threshold or
-/// decision, measuring exact wall-clock time spent auditing written stems.
+/// decision, measuring exact microsecond wall-clock time spent on threshold
+/// decisions over measured stems.
 class TimingVocalStemAuditor extends VocalStemAuditor {
   TimingVocalStemAuditor({Stopwatch Function()? stopwatch})
     : _stopwatch = stopwatch ?? Stopwatch.new;
 
   final Stopwatch Function() _stopwatch;
-  int _elapsedMs = 0;
+  int _elapsedUs = 0;
   int _invocations = 0;
   VocalStemAuditReport? _lastReport;
 
-  /// Total milliseconds spent auditing stems, or `null` if never invoked.
-  int? get elapsedMs => _invocations == 0 ? null : _elapsedMs;
+  /// Total microseconds spent in audit threshold decisions, or `null` if never
+  /// invoked.
+  int? get elapsedUs => _invocations == 0 ? null : _elapsedUs;
+
+  /// Total milliseconds (3-decimal precision) spent in audit threshold
+  /// decisions, or `null` if never invoked.
+  double? get elapsedMs => _invocations == 0 ? null : _usToMs(_elapsedUs);
 
   int get invocations => _invocations;
 
   VocalStemAuditReport? get lastReport => _lastReport;
 
   void reset() {
-    _elapsedMs = 0;
+    _elapsedUs = 0;
     _invocations = 0;
     _lastReport = null;
   }
@@ -231,7 +379,7 @@ class TimingVocalStemAuditor extends VocalStemAuditor {
     } finally {
       sw.stop();
       _invocations++;
-      _elapsedMs += sw.elapsedMilliseconds;
+      _elapsedUs += sw.elapsedMicroseconds;
     }
   }
 
@@ -245,7 +393,7 @@ class TimingVocalStemAuditor extends VocalStemAuditor {
     } finally {
       sw.stop();
       _invocations++;
-      _elapsedMs += sw.elapsedMilliseconds;
+      _elapsedUs += sw.elapsedMicroseconds;
     }
   }
 }
@@ -346,13 +494,6 @@ bool isBenchmarkFlagEnabled(Map<String, String> flags, String key) {
 
 /// Discovers the desktop VocalSeparator root directory for CLI runs without
 /// invoking Flutter's `path_provider` binding.
-///
-/// Search order:
-/// 1. Explicit `--separator-root` override.
-/// 2. Sibling/ancestor `VocalSeparator` next to configured ASR runtime/model
-///    paths (matches `VocalSeparatorLocation` under the shared ASRRuntime root).
-/// 3. Standard platform app-support path (`%APPDATA%\BrainEno\Elysium Player\LyricForge\VocalSeparator`
-///    on Windows).
 Directory resolveSeparatorRootDirectory({
   String? explicitRoot,
   required TranscriptionConfig config,
@@ -400,6 +541,11 @@ Directory resolveSeparatorRootDirectory({
 
 /// Builds a structured A/B comparison payload from Path A (original mix) and
 /// Path B (full vocal-separation pipeline) run reports.
+///
+/// Validates that both paths share the exact same `audioSha256` and
+/// `referenceSha256`, and marks the comparison invalid when Path B vocal
+/// separation failed so a degraded fallback is never presented as a valid
+/// vocal-separation A/B success.
 Map<String, dynamic> buildAbComparisonReport({
   required String title,
   required String artist,
@@ -408,6 +554,7 @@ Map<String, dynamic> buildAbComparisonReport({
   required String audioSha256,
   required Duration? audioDuration,
   required String referencePath,
+  String? referenceSha256,
   required Map<String, dynamic> pathA,
   required Map<String, dynamic> pathB,
 }) {
@@ -418,19 +565,43 @@ Map<String, dynamic> buildAbComparisonReport({
   final aFinal = (aStages['finalAsr'] ?? aRaw) as Map<String, dynamic>;
   final bFinal = (bStages['finalAsr'] ?? bRaw) as Map<String, dynamic>;
 
+  final sameAudio =
+      pathA['audioSha256'] == audioSha256 &&
+      pathB['audioSha256'] == audioSha256;
+  final sameRef =
+      referenceSha256 == null ||
+      (pathA['referenceSha256'] == referenceSha256 &&
+          pathB['referenceSha256'] == referenceSha256);
+  final pathBSepOk =
+      pathB['vocalSeparationSucceeded'] == true ||
+      pathB['inputAudioKind'] ==
+          BenchmarkAudioInputKind.separatedVocal.wireName;
+
+  final invalidReasons = <String>[
+    if (!sameAudio) 'Path A and Path B audio SHA-256 mismatch',
+    if (!sameRef) 'Path A and Path B reference lyric SHA-256 mismatch',
+    if (!pathBSepOk)
+      'Path B vocal separation did not produce a usable vocal stem '
+          '(${(pathB['vocalSeparation'] as Map?)?['failure'] ?? (pathB['vocalSeparation'] as Map?)?['status'] ?? 'unknown'})',
+  ];
+  final abValid = invalidReasons.isEmpty;
+
   double? delta(Object? bVal, Object? aVal) {
-    if (bVal is! num || aVal is! num) return null;
+    if (!abValid || bVal is! num || aVal is! num) return null;
     return ((bVal - aVal) * 10000).round() / 10000;
   }
 
   int? intDelta(Object? bVal, Object? aVal) {
-    if (bVal is! num || aVal is! num) return null;
+    if (!abValid || bVal is! num || aVal is! num) return null;
     return bVal.round() - aVal.round();
   }
 
   return <String, dynamic>{
-    'schemaVersion': 2,
+    'schemaVersion': 3,
     'kind': 'ab_comparison',
+    'status': abValid ? 'ok' : 'invalid_ab_run',
+    'abValid': abValid,
+    if (invalidReasons.isNotEmpty) 'invalidReasons': invalidReasons,
     'title': title,
     'artist': artist,
     'language': language,
@@ -438,6 +609,7 @@ Map<String, dynamic> buildAbComparisonReport({
     'audioSha256': audioSha256,
     'audioDurationMs': audioDuration?.inMilliseconds,
     'referencePath': referencePath,
+    'referenceSha256': ?referenceSha256,
     'pathA': pathA,
     'pathB': pathB,
     'comparison': <String, dynamic>{
@@ -466,49 +638,94 @@ Map<String, dynamic> buildAbComparisonReport({
   };
 }
 
-/// Renders a concise Markdown comparison table for one or more A/B reports.
+/// Renders a concise Markdown comparison table for one or more A/B reports,
+/// matching the JSON metrics verbatim (strictly excluding MCP proofread metrics
+/// from Raw / Gap Fill / Smart Split / Final ASR columns).
 String renderAbComparisonMarkdown(List<Map<String, dynamic>> abReports) {
   String pct(Object? value) {
     if (value is! num) return 'n/a';
     return '${(value * 100).toStringAsFixed(1)}%';
   }
 
-  String ms(Object? value) {
+  String sec(Object? value) {
     if (value is! num) return '—';
     return '${(value / 1000).toStringAsFixed(1)}s';
   }
 
+  String msPrecise(Object? value) {
+    if (value is! num) return '—';
+    return value < 10
+        ? '${value.toStringAsFixed(2)}ms'
+        : '${value.toStringAsFixed(1)}ms';
+  }
+
   final buf = StringBuffer()
     ..writeln('# LyricForgeKTV A/B Vocal Separation Benchmark')
-    ..writeln()
+    ..writeln();
+
+  for (final report in abReports) {
+    if (report['abValid'] == false) {
+      final reasons = (report['invalidReasons'] as List?)?.join('; ') ?? '';
+      buf.writeln(
+        '> **WARNING (${report['title']})**: Invalid A/B comparison — $reasons',
+      );
+      buf.writeln();
+    }
+  }
+
+  buf
     ..writeln(
-      '| Song | Path | Input | Provider | Engines | Raw CER | Raw WER | Final CER | Final WER | Lines | Missing / Extra | Timeline Issues | Sep Time | ASR Time | Total Time | Cache (Stem/ASR) |',
+      '| Song | Path | Status | Input | Provider | Engines | Raw CER/WER | GapFill CER/WER | SmartSplit CER/WER | Final CER/WER | Lines (Raw→Split→Final) | Split Events | Missing / Extra | Timeline Issues (Raw→Final) | Sep Time | Stem Measure / Audit | ASR Inference | Total Time | Cache (Stem/ASR) |',
     )
     ..writeln(
-      '| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | :---: |',
+      '| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | :---: | ---: | :---: | :---: | ---: | :---: | ---: | ---: | :---: |',
     );
 
   void writeRow(String song, String label, Map<String, dynamic> run) {
     final stages = run['stages'] as Map<String, dynamic>;
     final raw = stages['rawAsr'] as Map<String, dynamic>;
+    final gap = stages['afterGapFill'] as Map<String, dynamic>?;
+    final split = stages['afterSmartSplit'] as Map<String, dynamic>?;
     final fin = (stages['finalAsr'] ?? raw) as Map<String, dynamic>;
+    final splitMeta =
+        (run['smartLineSplit'] as Map<String, dynamic>?) ?? const {};
     final timings = (run['stageTimings'] as Map<String, dynamic>?) ?? const {};
     final cache = (run['cache'] as Map<String, dynamic>?) ?? const {};
     final engines = (run['actualAsrEngines'] as List?)?.join(' + ') ?? '—';
     final provider = run['actualSeparationProvider']?.toString() ?? '—';
     final inputKind = run['inputAudioKind']?.toString() ?? 'mix';
+    final status = run['status']?.toString() ?? 'ok';
     final stemHit = cache['vocalStemCacheHit'] == true ? 'hit' : 'miss';
     final asrHit = cache['asrCacheHit'] == true ? 'hit' : 'miss';
+    final gapCell = gap == null
+        ? '—'
+        : '${pct(gap['cerFolded'])} / ${pct(gap['wer'])}';
+    final splitCell = split == null
+        ? '—'
+        : '${pct(split['cerFolded'])} / ${pct(split['wer'])}';
+    final splitLines = split?['lineCount'] ?? '—';
+    final splitEvents = splitMeta['splitLineCount'] ?? 0;
+    final addedLines = splitMeta['addedLineCount'] ?? 0;
+    final measureAudit =
+        timings['vocalStemMeasurementMs'] == null &&
+            timings['vocalStemAuditDecisionMs'] == null
+        ? '—'
+        : '${msPrecise(timings['vocalStemMeasurementMs'])} / ${msPrecise(timings['vocalStemAuditDecisionMs'])}';
+
     buf.writeln(
-      '| $song | $label | $inputKind | $provider | $engines '
-      '| ${pct(raw['cerFolded'])} | ${pct(raw['wer'])} '
-      '| ${pct(fin['cerFolded'])} | ${pct(fin['wer'])} '
-      '| ${fin['lineCount']} '
+      '| $song | $label | $status | $inputKind | $provider | $engines '
+      '| ${pct(raw['cerFolded'])} / ${pct(raw['wer'])} '
+      '| $gapCell '
+      '| $splitCell '
+      '| ${pct(fin['cerFolded'])} / ${pct(fin['wer'])} '
+      '| ${raw['lineCount']}→$splitLines→${fin['lineCount']} '
+      '| $splitEvents (+$addedLines) '
       '| ${fin['missingTokenCount'] ?? '—'} / ${fin['extraTokenCount'] ?? '—'} '
-      '| ${fin['timelineIssues']} '
-      '| ${ms(timings['vocalSeparationMs'])} '
-      '| ${ms(run['asrElapsedMs'])} '
-      '| ${ms(timings['totalElapsedMs'] ?? run['totalElapsedMs'])} '
+      '| ${raw['timelineIssues']} → ${fin['timelineIssues']} '
+      '| ${sec(timings['vocalSeparationMs'])} '
+      '| $measureAudit '
+      '| ${sec(timings['asrInferenceMs'] ?? run['asrElapsedMs'])} '
+      '| ${sec(timings['totalElapsedMs'] ?? run['totalElapsedMs'])} '
       '| $stemHit / $asrHit |',
     );
   }
