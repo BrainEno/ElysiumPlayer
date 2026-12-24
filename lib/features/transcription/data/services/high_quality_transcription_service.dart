@@ -1762,10 +1762,20 @@ class HighQualityTranscriptionService implements TranscriptionService {
         });
         continue;
       }
+      final fittedLine = _fitSecondaryIntoFreeGap(line, primaryLines);
+      if (fittedLine == null) {
+        segmentationOnly.add({
+          'text': line.text,
+          'startMs': line.startTime.inMilliseconds,
+          'endMs': line.endTime.inMilliseconds,
+          'reason': 'subsumed_by_primary_span',
+        });
+        continue;
+      }
       entries.add(
         _MergedTimelineEntry(
-          line: line.copyWith(
-            confidence: line.confidence.clamp(0, 60).toInt(),
+          line: fittedLine.copyWith(
+            confidence: fittedLine.confidence.clamp(0, 60).toInt(),
             // The clamped value is this service's review policy, not the
             // engine's score, so it is labelled as a heuristic.
             confidenceSource: LyricConfidenceSource.heuristic,
@@ -1792,12 +1802,17 @@ class HighQualityTranscriptionService implements TranscriptionService {
       return (left.primaryIndex ?? 0).compareTo(right.primaryIndex ?? 0);
     });
 
+    final nonOverlappingEntries = _enforceNonOverlappingTimeline(
+      entries,
+      segmentationOnly: segmentationOnly,
+    );
+
     final primaryIndexToMergedIndex = <int, int>{};
     final secondaryOnlyLineIndices = <int>[];
     final suggestions = <SecondaryOnlySuggestion>[];
     final mergedLines = <LyricLine>[];
-    for (var index = 0; index < entries.length; index++) {
-      final entry = entries[index];
+    for (var index = 0; index < nonOverlappingEntries.length; index++) {
+      final entry = nonOverlappingEntries[index];
       mergedLines.add(entry.line);
       final primaryIndex = entry.primaryIndex;
       if (primaryIndex != null) {
@@ -1824,6 +1839,199 @@ class HighQualityTranscriptionService implements TranscriptionService {
       suggestions: List.unmodifiable(suggestions),
       segmentationOnly: List.unmodifiable(segmentationOnly),
     );
+  }
+
+  static const Duration _minSecondaryFreeGap = Duration(milliseconds: 150);
+
+  /// Fits a secondary-only line into the largest uncovered time interval left
+  /// by [primaryLines] inside `[secondary.startTime, secondary.endTime]`.
+  ///
+  /// When primary lines completely cover the secondary span:
+  /// - If the secondary text substantially repeats overlapping primary words
+  ///   (lexical containment >= 0.45), returns null so it is suppressed as a
+  ///   re-segmentation duplicate instead of colliding on the timeline.
+  /// - If the secondary text is genuinely novel (e.g. an ad-lib heard only by
+  ///   the second engine), returns it unchanged so
+  ///   [_enforceNonOverlappingTimeline] keeps it while resolving the overlap.
+  LyricLine? _fitSecondaryIntoFreeGap(
+    LyricLine secondary,
+    List<LyricLine> primaryLines,
+  ) {
+    final secStart = secondary.startTime;
+    final secEnd = secondary.endTime;
+    var gaps = <(Duration, Duration)>[(secStart, secEnd)];
+    final overlappingPrimary = <LyricLine>[];
+
+    for (final primary in primaryLines) {
+      if (primary.endTime <= secStart || primary.startTime >= secEnd) continue;
+      overlappingPrimary.add(primary);
+      final nextGaps = <(Duration, Duration)>[];
+      for (final (gStart, gEnd) in gaps) {
+        if (primary.endTime <= gStart || primary.startTime >= gEnd) {
+          nextGaps.add((gStart, gEnd));
+          continue;
+        }
+        if (primary.startTime > gStart) {
+          nextGaps.add((gStart, primary.startTime));
+        }
+        if (primary.endTime < gEnd) {
+          nextGaps.add((primary.endTime, gEnd));
+        }
+      }
+      gaps = nextGaps;
+    }
+
+    if (overlappingPrimary.isEmpty) return secondary;
+
+    if (gaps.isNotEmpty) {
+      var bestStart = gaps.first.$1;
+      var bestEnd = gaps.first.$2;
+      var bestDur = bestEnd - bestStart;
+      for (var i = 1; i < gaps.length; i++) {
+        final (s, e) = gaps[i];
+        final d = e - s;
+        if (d > bestDur) {
+          bestStart = s;
+          bestEnd = e;
+          bestDur = d;
+        }
+      }
+      if (bestDur >= _minSecondaryFreeGap) {
+        if (bestStart == secStart && bestEnd == secEnd) return secondary;
+        return _clampLineToSpan(secondary, bestStart, bestEnd);
+      }
+    }
+
+    // No free gap left: drop only if this row duplicates overlapping primary
+    // words; preserve genuinely novel secondary-only lyrics (ad-libs).
+    final secTokens = _comparisonTokens(secondary.text);
+    final priTokens = _comparisonTokens(
+      [for (final p in overlappingPrimary) p.text].join(' '),
+    );
+    if (secTokens.isNotEmpty &&
+        priTokens.isNotEmpty &&
+        _fuzzyTokenContainment(secTokens, priTokens) >= 0.45) {
+      return null;
+    }
+    return secondary;
+  }
+
+  /// Ensures adjacent merged entries never overlap on the timeline while
+  /// preserving every surviving row.
+  static List<_MergedTimelineEntry> _enforceNonOverlappingTimeline(
+    List<_MergedTimelineEntry> sortedEntries, {
+    required List<Map<String, dynamic>> segmentationOnly,
+  }) {
+    if (sortedEntries.length <= 1) return sortedEntries;
+    final result = <_MergedTimelineEntry>[];
+    for (final entry in sortedEntries) {
+      if (result.isEmpty) {
+        result.add(entry);
+        continue;
+      }
+      final prev = result.last;
+      if (entry.line.startTime >= prev.line.endTime) {
+        result.add(entry);
+        continue;
+      }
+      if (entry.secondaryOnly) {
+        // If this secondary row has enough room after prev.endTime, trim its
+        // start; otherwise trim prev.endTime to entry.startTime (keeping both
+        // rows non-overlapping in order).
+        final afterPrevDur = entry.line.endTime - prev.line.endTime;
+        if (afterPrevDur >= _minSecondaryFreeGap) {
+          result.add(
+            _MergedTimelineEntry(
+              line: _clampLineToSpan(
+                entry.line,
+                prev.line.endTime,
+                entry.line.endTime,
+              ),
+              primaryIndex: entry.primaryIndex,
+              secondaryOnly: true,
+              engineConfidence: entry.engineConfidence,
+            ),
+          );
+        } else if (entry.line.startTime >
+            prev.line.startTime + _minSecondaryFreeGap) {
+          result[result.length - 1] = _MergedTimelineEntry(
+            line: _clampLineToSpan(
+              prev.line,
+              prev.line.startTime,
+              entry.line.startTime,
+            ),
+            primaryIndex: prev.primaryIndex,
+            secondaryOnly: prev.secondaryOnly,
+            engineConfidence: prev.engineConfidence,
+          );
+          result.add(entry);
+        } else {
+          // Both start at virtually the same instant: place the secondary row
+          // immediately after prev so neither overlaps nor disappears.
+          final origDur = entry.line.endTime - entry.line.startTime;
+          final slotDur = origDur >= _minSecondaryFreeGap
+              ? origDur
+              : _minSecondaryFreeGap;
+          result.add(
+            _MergedTimelineEntry(
+              line: _clampLineToSpan(
+                entry.line,
+                prev.line.endTime,
+                prev.line.endTime + slotDur,
+              ),
+              primaryIndex: entry.primaryIndex,
+              secondaryOnly: true,
+              engineConfidence: entry.engineConfidence,
+            ),
+          );
+        }
+      } else if (prev.secondaryOnly) {
+        final newEnd = entry.line.startTime;
+        final newStart = prev.line.startTime;
+        if (newEnd - newStart < _minSecondaryFreeGap) {
+          segmentationOnly.add({
+            'text': prev.line.text,
+            'startMs': prev.line.startTime.inMilliseconds,
+            'endMs': prev.line.endTime.inMilliseconds,
+            'reason': 'collapsed_by_primary_overlap',
+          });
+          result.removeLast();
+        } else {
+          result[result.length - 1] = _MergedTimelineEntry(
+            line: _clampLineToSpan(prev.line, newStart, newEnd),
+            primaryIndex: prev.primaryIndex,
+            secondaryOnly: true,
+            engineConfidence: prev.engineConfidence,
+          );
+        }
+        result.add(entry);
+      } else {
+        // Both rows belong to the primary engine; preserve primary timing
+        // verbatim so fusion never mutates untouched primary timestamps.
+        result.add(entry);
+      }
+    }
+    return result;
+  }
+
+  static LyricLine _clampLineToSpan(
+    LyricLine line,
+    Duration start,
+    Duration end,
+  ) {
+    final clampedWords = line.words.isEmpty
+        ? line.words
+        : [
+            for (final w in line.words)
+              LyricWordTiming(
+                text: w.text,
+                start: w.start < start
+                    ? start
+                    : (w.start > end ? end : w.start),
+                end: w.end < start ? start : (w.end > end ? end : w.end),
+              ),
+          ];
+    return line.copyWith(startTime: start, endTime: end, words: clampedWords);
   }
 
   /// Returns the primary row indices whose concatenated text contains the

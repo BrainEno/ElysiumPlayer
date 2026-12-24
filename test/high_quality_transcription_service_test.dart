@@ -2117,6 +2117,93 @@ void main() {
       },
     );
     test(
+      'eliminates inter-line timeline overlaps when fusing secondary-only rows',
+      () async {
+        final primaryLines = <LyricLine>[
+          LyricLine(
+            text: 'your hands upon the wheel',
+            startTime: const Duration(milliseconds: 30000),
+            endTime: const Duration(milliseconds: 32060),
+            confidence: 88,
+          ),
+          LyricLine(
+            text: 'keep your eyes on the road',
+            startTime: const Duration(milliseconds: 32060),
+            endTime: const Duration(milliseconds: 37120),
+            confidence: 86,
+          ),
+          LyricLine(
+            text: 'hands upon the wheel',
+            startTime: const Duration(milliseconds: 37120),
+            endTime: const Duration(milliseconds: 38940),
+            confidence: 84,
+          ),
+        ];
+        final secondaryLines = <LyricLine>[
+          // Partially overlaps primaryLines[0]: should be clamped to [27504, 30000].
+          LyricLine(
+            text: 'oh keep your eyes on the road',
+            startTime: const Duration(milliseconds: 27504),
+            endTime: const Duration(milliseconds: 31344),
+            confidence: 80,
+          ),
+          // Completely subsumed fuzzy duplicate across primaryLines[1..2]: dropped.
+          LyricLine(
+            text: 'keep your eyes on road and hands upon wheel',
+            startTime: const Duration(milliseconds: 32704),
+            endTime: const Duration(milliseconds: 38864),
+            confidence: 80,
+          ),
+          // Genuinely novel ad-lib inside primaryLines[1]: survives without overlap.
+          LyricLine(
+            text: 'yeah alright baby',
+            startTime: const Duration(milliseconds: 34000),
+            endTime: const Duration(milliseconds: 35000),
+            confidence: 80,
+          ),
+        ];
+        final service = HighQualityTranscriptionService(
+          primary: _FakeTranscriptionService(
+            result: _resultLines(secondaryLines),
+          ),
+          fallback: _FakeTranscriptionService(
+            result: _resultLines(primaryLines),
+          ),
+        );
+
+        try {
+          final result = await service.transcribe(
+            _request(
+              tempDirectory.path,
+              engineOrder: TranscriptionEngineOrder.whisperPrimary,
+            ),
+          );
+          final lines = result.lyrics.lines;
+          expect(
+            lines.any((l) => l.text.contains('oh keep your eyes')),
+            isTrue,
+          );
+          expect(lines.any((l) => l.text == 'yeah alright baby'), isTrue);
+          expect(
+            lines.any(
+              (l) => l.text == 'keep your eyes on road and hands upon wheel',
+            ),
+            isFalse,
+          );
+          for (var i = 0; i + 1 < lines.length; i++) {
+            expect(
+              lines[i].endTime <= lines[i + 1].startTime,
+              isTrue,
+              reason:
+                  'line $i (${lines[i].endTime}) overlapped line ${i + 1} (${lines[i + 1].startTime})',
+            );
+          }
+        } finally {
+          await service.dispose();
+        }
+      },
+    );
+    test(
       'normalization timeout is an environment failure and removes partial WAV',
       () async {
         final input = File(
