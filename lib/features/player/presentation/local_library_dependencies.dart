@@ -1,4 +1,5 @@
 import '../../../core/onboarding/getting_started_store.dart';
+import '../../lyrics/domain/online/online_lyric_match_cache.dart';
 import '../../lyrics/domain/online/song_lyrics_lookup.dart';
 import '../../lyrics/domain/online/song_tags.dart';
 import '../../lyrics/domain/services/lyric_file_import_service.dart';
@@ -38,12 +39,17 @@ class LyricsImportDependencies {
   /// nothing (D-055); null searches by the name only.
   final SongTagReader? songTagReader;
 
+  /// Optional persistent offline cache for online lyric matches and negative
+  /// misses; null runs without persistent cross-session caching.
+  final OnlineLyricMatchCache? onlineLyricMatchCache;
+
   const LyricsImportDependencies({
     required this.lyricsResolver,
     required this.importer,
     this.songLyricsLookup,
     this.audioPlayer,
     this.songTagReader,
+    this.onlineLyricMatchCache,
   });
 }
 

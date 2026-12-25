@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 import 'diagnostics_assembly.dart';
 import 'ktv_recording_assembly.dart';
 import 'online_lyric_diagnostics_assembly.dart';
@@ -11,6 +13,10 @@ import '../core/onboarding/file_getting_started_store.dart';
 import '../core/onboarding/getting_started_store.dart';
 import '../core/theme/app_appearance.dart';
 import '../features/lyrics/data/services/local_lyric_file_export_service.dart';
+import '../features/lyrics/data/services/local_multiformat_lyric_export_service.dart';
+import '../features/lyrics/domain/services/multiformat_lyric_export_service.dart';
+import '../features/lyrics/data/services/online_lyrics/file_online_lyric_match_cache.dart';
+import '../features/lyrics/domain/online/online_lyric_match_cache.dart';
 import '../features/lyrics/domain/online/source_health.dart';
 import '../features/lyrics/data/services/local_lyric_file_import_service.dart';
 import '../features/lyrics/domain/services/lyric_file_export_service.dart';
@@ -83,6 +89,7 @@ import '../features/transcription/data/services/storage_preflight_asr_runtime_ma
 import '../features/transcription/data/services/timed_transcription_service.dart';
 import '../features/transcription/data/services/vocal_separator_location.dart';
 import '../features/transcription/data/services/vocal_separator_runtime.dart';
+import '../features/transcription/data/services/wav_postprocess_runner.dart';
 import '../features/transcription/data/services/whisper_cpp_transcription_service.dart';
 import '../features/transcription/data/services/whisper_spoken_language_detector.dart';
 import '../features/transcription/domain/services/asr_end_to_end_smoke_test_service.dart';
@@ -185,6 +192,8 @@ class AppServices {
   /// 导入音频或视频 on iOS and Android (D-056); null on desktop.
   MediaImportService? mediaImportService;
   late final LyricFileExportService lyricFileExportService;
+  late final MultiformatLyricExportService multiformatLyricExportService;
+  late final OnlineLyricMatchCache onlineLyricMatchCache;
 
   /// The 曲库目录 setting (decision D-033).
   late final LibraryFolderSettings libraryFolderSettings;
@@ -293,6 +302,15 @@ class AppServices {
     }
     localMediaMetadataRepository = FileLocalMediaMetadataRepository();
     lyricFileImportService = LocalLyricFileImportService();
+    onlineLyricMatchCache = LazyFileOnlineLyricMatchCache(
+      resolveFile: () async {
+        final dir = await getApplicationSupportDirectory();
+        await dir.create(recursive: true);
+        return File(
+          '${dir.path}${Platform.pathSeparator}online_lyric_match_cache.json',
+        );
+      },
+    );
     libraryFolderSettings = LibraryFolderSettings(
       store: const FileLibraryFolderStore(),
       library: localMediaLibraryRepository,
@@ -304,6 +322,10 @@ class AppServices {
     lyricFileExportService = LocalLyricFileExportService(
       initialDirectory: libraryFolderSettings.currentPath,
     );
+    multiformatLyricExportService = LocalMultiformatLyricExportService(
+      initialDirectory: libraryFolderSettings.currentPath,
+    );
+    unawaited(multiformatLyricExportService.recoverPendingTransactions());
     final filePlayHistoryRepository = FilePlayHistoryRepository();
     playHistoryRepository = filePlayHistoryRepository;
     localMediaRelinkService = FileLocalMediaRelinkService(
@@ -538,6 +560,7 @@ class AppServices {
     languageDetector: separateVocals
         ? WhisperSpokenLanguageDetector(downmixProbe: downmixProbe)
         : null,
+    acousticPostprocessor: separateVocals ? const WavPostprocessRunner() : null,
   );
 }
 

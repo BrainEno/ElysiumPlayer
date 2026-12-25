@@ -38,7 +38,11 @@ import '../widgets/lyric_editor_atoms.dart';
 import '../widgets/lyric_editor_content.dart';
 import '../widgets/lyric_editor_review_controls.dart';
 import '../widgets/lyric_editor_toolbar.dart';
+import '../../domain/workbench/dual_asr_diff_workbench.dart';
+import '../../domain/workbench/waveform_timeline_model.dart';
+import '../widgets/dual_asr_diff_workbench_panel.dart';
 import '../widgets/lyric_line_delete_undo.dart';
+import '../widgets/waveform_timeline_canvas.dart';
 import '../widgets/lyric_proofread_dialog.dart';
 
 class LyricEditorScreen extends StatefulWidget {
@@ -90,6 +94,10 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   bool _followPlayback = true;
   AudioSourceType _auditionSource = AudioSourceType.original;
   LyricReviewFilter _filter = LyricReviewFilter.all;
+  bool _showWaveformTimeline = false;
+  WaveformEnvelope? _waveformEnvelope;
+  bool _loadingWaveform = false;
+  String? _waveformLoadedPath;
 
   LyricDocument? get _editingDocument => _editor.document;
   int? get _selectedLineIndex => _editor.selectedLineIndex;
@@ -328,6 +336,167 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     // The export marker bumped the manifest revision without touching the
     // document; track it so the next save is not a phantom conflict.
     if (updated != null) _save.projectRevision = updated.revision;
+  }
+
+  Future<void> _exportMultiformatLyrics(ProjectManifest project) async {
+    final service = widget.dependencies.multiformatLyricExport;
+    if (service == null) return;
+    final updated = await _lyricExport.exportMultiformat(
+      context,
+      service: service,
+      projects: _repository,
+      project: project,
+      document: _editingDocument,
+    );
+    if (updated != null) _save.projectRevision = updated.revision;
+  }
+
+  String? _resolveWaveformAudioPath(ProjectManifest project) {
+    final vocal = project.audioAsset?.vocalPath;
+    if (vocal != null && vocal.trim().isNotEmpty) return vocal;
+    final tx = project.metadata['transcription'];
+    if (tx is Map) {
+      final normalized = tx['normalizedAudioPath'];
+      if (normalized is String && normalized.trim().isNotEmpty) {
+        return normalized;
+      }
+    }
+    return project.audioAsset?.originalPath;
+  }
+
+  Future<void> _toggleWaveformTimeline(ProjectManifest project) async {
+    final next = !_showWaveformTimeline;
+    setState(() => _showWaveformTimeline = next);
+    if (!next) return;
+    final loader = widget.dependencies.waveformLoader;
+    final path = _resolveWaveformAudioPath(project);
+    if (loader == null || path == null || path == _waveformLoadedPath) return;
+    setState(() => _loadingWaveform = true);
+    try {
+      final envelope = await loader(path);
+      if (!mounted) return;
+      setState(() {
+        _waveformEnvelope = envelope;
+        _waveformLoadedPath = path;
+        _loadingWaveform = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _waveformEnvelope = WaveformEnvelope.empty;
+        _waveformLoadedPath = path;
+        _loadingWaveform = false;
+      });
+    }
+  }
+
+  Widget? _buildWaveformPanel(
+    ProjectManifest project,
+    LyricDocument document, {
+    required Duration playhead,
+  }) {
+    if (!_showWaveformTimeline) return null;
+    if (_loadingWaveform) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    final envelope = _waveformEnvelope;
+    if (envelope == null || envelope.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Text(
+          '当前工程音频暂不支持 PCM 波形提取（需要 WAV 人声轨或归一化 WAV）。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
+    }
+    return WaveformTimelineCanvas(
+      envelope: envelope,
+      lines: document.lines,
+      playhead: playhead,
+      selectedLineIndex: _selectedLineIndex,
+      onSeek: _audio.seek,
+      onSelectLine: (index) => _editor.select(index),
+      onAuditionLine: (index) => _audio.previewLine(project, index),
+      onSegmentChanged: (edit) {
+        final current = _editingDocument;
+        if (current == null ||
+            edit.lineIndex < 0 ||
+            edit.lineIndex >= current.lines.length) {
+          return;
+        }
+        final line = current.lines[edit.lineIndex];
+        _updateLine(
+          edit.lineIndex,
+          line.copyWith(startTime: edit.startTime, endTime: edit.endTime),
+        );
+      },
+    );
+  }
+
+  Future<void> _openDualAsrDiffWorkbench(ProjectManifest project) async {
+    final loader = widget.dependencies.projectProofreadEvidenceLoader;
+    final document = _editingDocument;
+    if (loader == null || document == null || document.lines.isEmpty) return;
+    final evidence = await loader(
+      projectId: project.id,
+      expectedProjectRevision: _save.projectRevision ?? project.revision,
+      draft: document,
+    );
+    if (!mounted) return;
+    final secondary = evidence.secondary;
+    if (secondary == null || secondary.lines.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('当前工程暂无双引擎 ASR 对比证据可供裁决')));
+      return;
+    }
+    final report = const DualAsrDiffWorkbench().compare(
+      primary: evidence.primary ?? document,
+      secondary: secondary,
+      primaryLabel: evidence.primaryEngine ?? '主引擎',
+      secondaryLabel: evidence.secondaryEngine ?? '辅引擎',
+    );
+    final reconciled = await showDialog<LyricDocument>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: SizedBox(
+          width: 920,
+          height: 620,
+          child: DualAsrDiffWorkbenchPanel(
+            initialReport: report,
+            language: document.language,
+            onApplyAdjudication: (doc) => Navigator.of(dialogContext).pop(doc),
+            onAuditionRow: (row) {
+              final target = row.primaryLine ?? row.secondaryLine;
+              if (target != null) {
+                unawaited(_audio.seek(target.startTime));
+              }
+            },
+          ),
+        ),
+      ),
+    );
+    if (reconciled == null || !mounted) return;
+    _applyRowEdit(
+      _editor.replaceDocument(
+        reconciled,
+        label: '双引擎逐行裁决',
+        selectedLineIndex: reconciled.lines.isEmpty ? null : 0,
+      ),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已应用双引擎裁决结果（${reconciled.lines.length} 行）')),
+    );
   }
 
   Future<void> _openReferenceAlignment(ProjectManifest project) async {
@@ -974,6 +1143,31 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                                 ),
                         ),
                         onExport: () => _exportLyrics(project),
+                        onMultiformatExport:
+                            widget.dependencies.multiformatLyricExport == null
+                            ? null
+                            : () => _exportMultiformatLyrics(project),
+                        waveformPanel: _buildWaveformPanel(
+                          project,
+                          document,
+                          playhead: playbackBelongsToProject
+                              ? playback.position
+                              : Duration.zero,
+                        ),
+                        showWaveformTimeline: _showWaveformTimeline,
+                        onToggleWaveformTimeline:
+                            widget.dependencies.waveformLoader == null
+                            ? null
+                            : () => unawaited(_toggleWaveformTimeline(project)),
+                        onDualAsrDiffWorkbench:
+                            widget
+                                        .dependencies
+                                        .projectProofreadEvidenceLoader ==
+                                    null ||
+                                document.lines.isEmpty
+                            ? null
+                            : () =>
+                                  unawaited(_openDualAsrDiffWorkbench(project)),
                         onRetranscribe:
                             widget.dependencies.retranscriber == null ||
                                 project.audioAsset == null ||

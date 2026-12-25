@@ -23,6 +23,7 @@ import '../../domain/models/transcription_models.dart';
 import '../../domain/models/transcription_run_progress.dart';
 import '../../domain/models/vocal_gap_fill_models.dart';
 import '../../domain/models/vocal_separation_models.dart';
+import '../../domain/postprocess/transcription_postprocess_pipeline.dart';
 import '../../domain/services/asr_resource_coordinator.dart';
 import '../../domain/services/asr_runtime_manager.dart';
 import '../../domain/services/project_accompaniment_generator.dart';
@@ -37,6 +38,7 @@ import '../../domain/services/transcription_vocal_gap_fill.dart';
 import '../../domain/services/vocal_activity_lyric_gate.dart';
 import 'project_recognition_hints.dart';
 import 'project_transcription_input.dart';
+import 'wav_postprocess_runner.dart';
 
 enum _WorkflowPhase {
   idle,
@@ -89,6 +91,12 @@ class LocalProjectTranscriptionWorkflow
   /// 自动检测 (D-061). Null leaves the language to the engines.
   final SpokenLanguageDetector? _languageDetector;
 
+  /// Optional acoustic vocal-envelope post-processor: snaps line boundaries
+  /// to vocal energy, resolves timeline overlaps, guards against hallucinations
+  /// and bleed, and recalibrates line confidences before line splitting.
+  final WavPostprocessRunner? _acousticPostprocessor;
+  final PostprocessPipelineConfig _acousticPostprocessConfig;
+
   /// Progress of the workflow's own steps (separation, gap filling), merged
   /// into [progressStream] around recognition's.
   final StreamController<TranscriptionProgress> _stepProgress =
@@ -115,6 +123,9 @@ class LocalProjectTranscriptionWorkflow
     TranscriptionVocalCheck? vocalCheck,
     TranscriptionVocalGapFill? vocalGapFill,
     SpokenLanguageDetector? languageDetector,
+    WavPostprocessRunner? acousticPostprocessor,
+    PostprocessPipelineConfig acousticPostprocessConfig =
+        const PostprocessPipelineConfig(),
   }) : _projectRepository = projectRepository,
        _transcriptionService = transcriptionService,
        _settingsStore = settingsStore,
@@ -129,7 +140,9 @@ class LocalProjectTranscriptionWorkflow
        _vocalSeparator = vocalSeparator,
        _vocalCheck = vocalCheck,
        _vocalGapFill = vocalGapFill,
-       _languageDetector = languageDetector;
+       _languageDetector = languageDetector,
+       _acousticPostprocessor = acousticPostprocessor,
+       _acousticPostprocessConfig = acousticPostprocessConfig;
 
   /// The run's progress: its own steps (preparing, separation, the vocal
   /// check, gap filling, saving) around recognition's events, each tagged
@@ -570,6 +583,20 @@ class LocalProjectTranscriptionWorkflow
         sanity.suspect ? '正在保存歌词草稿（识别文本疑似异常，建议核对）' : '正在保存歌词草稿',
         stage: TranscriptionStage.parsing,
       );
+      final acousticPostprocess = await _runAcousticPostprocess(
+        draft,
+        vocalWavPath: (!retriedOnOriginalMix && separation != null)
+            ? effectiveInputPath
+            : effectiveResult.normalizedAudioPath,
+        audioDuration: runProject.audioAsset?.duration,
+      );
+      if (acousticPostprocess != null) {
+        draft = acousticPostprocess.document;
+        sanity = const TranscriptSanity().assess(
+          lines: draft.lines,
+          audioDuration: runProject.audioAsset?.duration,
+        );
+      }
       final recognizedLyrics = draft.copyWith(
         metadata: {
           ...draft.metadata,
@@ -637,6 +664,8 @@ class LocalProjectTranscriptionWorkflow
               'vocalSeparation': separation?.toJson(),
               'vocalCheck': checked?.report.toJson(),
               'vocalGapFill': gapFill?.report.toJson(),
+              if (acousticPostprocess != null)
+                'acousticPostprocess': acousticPostprocess.toJson(),
               if (splitResult.changed)
                 'smartLineSplit': {
                   'splitLineCount': splitResult.splitLineCount,
@@ -776,6 +805,31 @@ class LocalProjectTranscriptionWorkflow
     // engines fill.
     _announce(resolution.summary, stage: TranscriptionStage.preprocessing);
     return resolution;
+  }
+
+  /// Runs acoustic post-processing (v2 pipeline: vocal onset snapping,
+  /// hallucination filtering, and linguistic recalibration) when configured.
+  /// Never fails a completed recognition run.
+  Future<WavPostprocessRunResult?> _runAcousticPostprocess(
+    LyricDocument draft, {
+    required String? vocalWavPath,
+    required Duration? audioDuration,
+  }) async {
+    final runner = _acousticPostprocessor;
+    if (runner == null || draft.lines.isEmpty) return null;
+    try {
+      return await runner.run(
+        document: draft,
+        vocalWavPath: vocalWavPath,
+        config: _acousticPostprocessConfig,
+        audioDuration: audioDuration,
+        runInIsolate: true,
+      );
+    } catch (_) {
+      // Defensive isolation: acoustic post-processing must never fail a
+      // completed recognition run.
+      return null;
+    }
   }
 
   /// The checked draft with the stretches of singing it has no row for

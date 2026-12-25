@@ -3,9 +3,13 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 
 import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
+import '../features/lyrics/data/services/wav_waveform_extractor.dart';
 import '../features/lyrics/data/services/online_lyrics/online_lyric_http.dart';
 import '../features/lyrics/data/services/online_lyrics/online_lyric_sources.dart';
+import '../features/lyrics/data/services/online_lyrics/resilient_online_lyric_source.dart';
 import '../features/lyrics/domain/online/online_lyric_candidate.dart';
+import '../features/lyrics/domain/online/online_lyric_match_cache.dart';
+import '../features/lyrics/domain/online/online_lyric_rate_limiter.dart';
 import '../features/lyrics/domain/online/online_lyric_query.dart';
 import '../features/lyrics/domain/online/song_lyrics_lookup.dart';
 import '../features/lyrics/domain/proofreading/forced_alignment_proofread_service.dart';
@@ -66,7 +70,9 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
       // The span service already holds the shared lease for its whole run.
       alignClip: _alignWithReadyRuntime(services),
     ),
-    onlineLyricSearch: buildOnlineLyricSearch(),
+    onlineLyricSearch: buildOnlineLyricSearch(
+      cache: services.onlineLyricMatchCache,
+    ),
     songTagReader: readAudioFileSongTags,
     outcomeJournal: buildOnlineLyricDiagnostics().outcomeJournal,
     agentMcp: buildAgentMcpService(services),
@@ -75,6 +81,8 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
         : null,
     isCorruptedStemFile: isCorruptedStemWavSync,
     pickOnlineLyrics: _buildOnlineLyricsReplacementPicker(services),
+    multiformatLyricExport: services.multiformatLyricExportService,
+    waveformLoader: const WavWaveformExtractor().extractFromFile,
   );
 }
 
@@ -242,7 +250,12 @@ String _retranscribeStageLabel(
 /// The lyric sites 一键校对 searches. Requests honour the same system or
 /// environment proxy as the model downloads, so a machine that can download
 /// models can also reach the lyric sites.
-OnlineLyricSearchService buildOnlineLyricSearch() {
+final OnlineLyricRateLimiter _sharedOnlineLyricRateLimiter =
+    OnlineLyricRateLimiter();
+
+OnlineLyricSearchService buildOnlineLyricSearch({
+  OnlineLyricMatchCache? cache,
+}) {
   final proxies = AsrDownloadHttpClientFactory();
   final http = IoOnlineLyricHttp(
     createClient: () async {
@@ -257,11 +270,25 @@ OnlineLyricSearchService buildOnlineLyricSearch() {
       return client..connectionTimeout = const Duration(seconds: 8);
     },
   );
+  final rawSources = <OnlineLyricSource>[
+    NeteaseLyricSource(get: http.get),
+    KugouLyricSource(get: http.get),
+    LrclibLyricSource(get: http.get),
+  ];
+  if (cache != null) {
+    return CachedOnlineLyricSearchService.resilient(
+      sources: rawSources,
+      cache: cache,
+      limiter: _sharedOnlineLyricRateLimiter,
+    );
+  }
   return OnlineLyricSearchService(
     sources: [
-      NeteaseLyricSource(get: http.get),
-      KugouLyricSource(get: http.get),
-      LrclibLyricSource(get: http.get),
+      for (final source in rawSources)
+        ResilientOnlineLyricSource(
+          inner: source,
+          limiter: _sharedOnlineLyricRateLimiter,
+        ),
     ],
   );
 }
@@ -270,7 +297,7 @@ OnlineLyricSearchService buildOnlineLyricSearch() {
 /// proxy handling as 一键校对, read with the app's own lyric parser.
 SongLyricsLookup buildSongLyricsLookup(AppServices services) {
   return SongLyricsLookup(
-    search: buildOnlineLyricSearch(),
+    search: buildOnlineLyricSearch(cache: services.onlineLyricMatchCache),
     importer: services.lyricFileImportService,
   );
 }

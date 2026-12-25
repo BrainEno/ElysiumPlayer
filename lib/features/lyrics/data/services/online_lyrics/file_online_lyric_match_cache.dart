@@ -243,3 +243,64 @@ class FileOnlineLyricMatchCache implements OnlineLyricMatchCache {
     await tempFile.rename(file.path);
   }
 }
+
+/// Lazily resolves its backing [File] on first access so synchronous DI
+/// bootstrap (such as `AppServices.initialize`) can construct a persistent
+/// [FileOnlineLyricMatchCache] without blocking on `path_provider`.
+class LazyFileOnlineLyricMatchCache implements OnlineLyricMatchCache {
+  final Future<File> Function() resolveFile;
+
+  @override
+  final OnlineLyricCachePolicy policy;
+
+  final DateTime Function()? _clock;
+
+  Future<FileOnlineLyricMatchCache>? _delegateFuture;
+
+  LazyFileOnlineLyricMatchCache({
+    required this.resolveFile,
+    this.policy = const OnlineLyricCachePolicy(),
+    DateTime Function()? clock,
+  }) : _clock = clock;
+
+  Future<FileOnlineLyricMatchCache> _delegate() {
+    return _delegateFuture ??= resolveFile().then(
+      (file) =>
+          FileOnlineLyricMatchCache(file: file, policy: policy, clock: _clock),
+    );
+  }
+
+  @override
+  Future<OnlineLyricCacheLookup> get(String cacheKey) async =>
+      (await _delegate()).get(cacheKey);
+
+  @override
+  Future<void> putPositive({
+    required String cacheKey,
+    required OnlineLyricQuery query,
+    required List<OnlineLyricCandidate> candidates,
+  }) async => (await _delegate()).putPositive(
+    cacheKey: cacheKey,
+    query: query,
+    candidates: candidates,
+  );
+
+  @override
+  Future<void> putNegative({
+    required String cacheKey,
+    required OnlineLyricQuery query,
+  }) async => (await _delegate()).putNegative(cacheKey: cacheKey, query: query);
+
+  @override
+  Future<void> invalidate(String cacheKey) async =>
+      (await _delegate()).invalidate(cacheKey);
+
+  @override
+  Future<int> pruneExpired() async => (await _delegate()).pruneExpired();
+
+  @override
+  Future<void> clear() async => (await _delegate()).clear();
+
+  @override
+  Future<OnlineLyricCacheStats> stats() async => (await _delegate()).stats();
+}
