@@ -7,6 +7,13 @@ import 'package:crypto/crypto.dart';
 /// File-name suffix used for persistent sibling transaction journals.
 const String atomicTransactionJournalSuffix = '.elysium_tx.json';
 
+/// Suffix used for temporary journal files written before replacing an
+/// existing transaction journal safely.
+const String atomicTransactionJournalTempSuffix = '.jtmp';
+
+/// Suffix used for temporary journal backups during fallback journal updates.
+const String atomicTransactionJournalBackupSuffix = '.jbak';
+
 /// Computes lowercase SHA-256 hex digest for [bytes].
 String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
 
@@ -140,10 +147,46 @@ enum AtomicTransactionPhase {
   rollbackFailed,
 }
 
+/// Result of strict schema and target-binding validation for an
+/// [AtomicTransactionJournal].
+class AtomicJournalValidationResult {
+  final AtomicTransactionJournal? journal;
+  final String? errorCode;
+  final String? errorReason;
+
+  const AtomicJournalValidationResult.valid(
+    AtomicTransactionJournal this.journal,
+  ) : errorCode = null,
+      errorReason = null;
+
+  const AtomicJournalValidationResult.invalid({
+    required String this.errorCode,
+    required String this.errorReason,
+  }) : journal = null;
+
+  bool get isValid => journal != null && errorCode == null;
+}
+
 /// Persistent transaction record written before any operation that could
 /// displace the target file.
 class AtomicTransactionJournal {
   static const int currentVersion = 1;
+  static const Set<int> supportedVersions = <int>{currentVersion};
+
+  static final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
+  static final RegExp _transactionIdPattern = RegExp(
+    r'^[A-Za-z0-9._-]{1,128}$',
+  );
+
+  static bool isValidSha256(String value) => _sha256Pattern.hasMatch(value);
+
+  static bool isValidTransactionId(String value) =>
+      _transactionIdPattern.hasMatch(value) && !value.contains('..');
+
+  static bool hasParentTraversalSegment(String rawPath) {
+    final normalized = rawPath.replaceAll('\\', '/');
+    return normalized.split('/').any((segment) => segment == '..');
+  }
 
   final int version;
   final String transactionId;
@@ -203,47 +246,280 @@ class AtomicTransactionJournal {
 
   String toJsonString() => const JsonEncoder.withIndent('  ').convert(toJson());
 
-  static AtomicTransactionJournal? tryParse(String raw) {
+  /// Strictly parses and validates schema version, field types, transaction ID,
+  /// SHA-256 digests, non-negative sizes, and known phase enum values.
+  ///
+  /// Never silently downgrades an unknown version or unknown phase.
+  static AtomicJournalValidationResult parseStrict(String raw) {
+    final Object? decoded;
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
-      final txId = decoded['transactionId'];
-      final target = decoded['targetPath'];
-      final temp = decoded['tempPath'];
-      final backup = decoded['backupPath'];
-      final newSha = decoded['newSha256'];
-      final newSize = decoded['newSizeBytes'];
-      final phaseName = decoded['phase'];
-      final createdAt = decoded['createdAtUtc'];
-      if (txId is! String ||
-          target is! String ||
-          temp is! String ||
-          backup is! String ||
-          newSha is! String ||
-          newSize is! int ||
-          phaseName is! String ||
-          createdAt is! String) {
-        return null;
-      }
-      final phase = AtomicTransactionPhase.values.firstWhere(
-        (p) => p.name == phaseName,
-        orElse: () => AtomicTransactionPhase.prepared,
+      decoded = jsonDecode(raw);
+    } catch (err) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'corruptJson',
+        errorReason: 'Transaction journal is not valid JSON: $err',
       );
-      return AtomicTransactionJournal(
-        version: (decoded['version'] as int?) ?? currentVersion,
+    }
+
+    if (decoded is! Map<String, dynamic>) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'corruptJson',
+        errorReason: 'Transaction journal root must be a JSON object.',
+      );
+    }
+
+    final version = decoded['version'];
+    if (version is! int || !supportedVersions.contains(version)) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'unsupportedVersion',
+        errorReason:
+            'Unsupported transaction journal version: $version '
+            '(supported: ${supportedVersions.join(', ')}).',
+      );
+    }
+
+    final txId = decoded['transactionId'];
+    if (txId is! String || !isValidTransactionId(txId)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidTransactionId',
+        errorReason:
+            'Transaction journal has missing or invalid transactionId.',
+      );
+    }
+
+    final target = decoded['targetPath'];
+    final temp = decoded['tempPath'];
+    final backup = decoded['backupPath'];
+    if (target is! String ||
+        target.trim().isEmpty ||
+        target.contains('\u0000') ||
+        temp is! String ||
+        temp.trim().isEmpty ||
+        temp.contains('\u0000') ||
+        backup is! String ||
+        backup.trim().isEmpty ||
+        backup.contains('\u0000')) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidPathField',
+        errorReason:
+            'Transaction journal targetPath, tempPath, and backupPath must be '
+            'non-empty strings without NUL characters.',
+      );
+    }
+
+    final newSha = decoded['newSha256'];
+    if (newSha is! String || !isValidSha256(newSha)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidSha256',
+        errorReason:
+            'Transaction journal newSha256 must be a 64-character lowercase '
+            'hex SHA-256 digest.',
+      );
+    }
+
+    final newSize = decoded['newSizeBytes'];
+    if (newSize is! int || newSize < 0) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidSize',
+        errorReason:
+            'Transaction journal newSizeBytes must be a non-negative integer.',
+      );
+    }
+
+    final originalShaRaw = decoded['originalSha256'];
+    if (originalShaRaw != null &&
+        (originalShaRaw is! String || !isValidSha256(originalShaRaw))) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidSha256',
+        errorReason:
+            'Transaction journal originalSha256 must be null or a '
+            '64-character lowercase hex SHA-256 digest.',
+      );
+    }
+
+    final originalSizeRaw = decoded['originalSizeBytes'];
+    if (originalSizeRaw != null &&
+        (originalSizeRaw is! int || originalSizeRaw < 0)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidSize',
+        errorReason:
+            'Transaction journal originalSizeBytes must be null or a '
+            'non-negative integer.',
+      );
+    }
+
+    final phaseName = decoded['phase'];
+    if (phaseName is! String) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'unknownPhase',
+        errorReason: 'Transaction journal phase must be a string.',
+      );
+    }
+    AtomicTransactionPhase? phase;
+    for (final candidate in AtomicTransactionPhase.values) {
+      if (candidate.name == phaseName) {
+        phase = candidate;
+        break;
+      }
+    }
+    if (phase == null) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'unknownPhase',
+        errorReason:
+            'Unsupported transaction journal phase "$phaseName"; refusing to '
+            'downgrade or auto-recover.',
+      );
+    }
+
+    final createdAt = decoded['createdAtUtc'];
+    if (createdAt is! String ||
+        createdAt.trim().isEmpty ||
+        DateTime.tryParse(createdAt) == null) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidTimestamp',
+        errorReason:
+            'Transaction journal createdAtUtc must be a valid ISO-8601 '
+            'timestamp.',
+      );
+    }
+
+    return AtomicJournalValidationResult.valid(
+      AtomicTransactionJournal(
+        version: version,
         transactionId: txId,
         targetPath: target,
         tempPath: temp,
         backupPath: backup,
-        originalSha256: decoded['originalSha256'] as String?,
-        originalSizeBytes: decoded['originalSizeBytes'] as int?,
+        originalSha256: originalShaRaw,
+        originalSizeBytes: originalSizeRaw,
         newSha256: newSha,
         newSizeBytes: newSize,
         phase: phase,
         createdAtUtc: createdAt,
+      ),
+    );
+  }
+
+  /// Parses [raw] strictly, returning `null` if any schema, version, phase,
+  /// digest, size, or required field check fails.
+  static AtomicTransactionJournal? tryParse(String raw) =>
+      parseStrict(raw).journal;
+
+  /// Validates that this journal is strictly bound to [expectedTargetPath] and
+  /// that [tempPath] / [backupPath] are legitimate same-directory sidecars for
+  /// this exact target and [transactionId] (no directory escape, `..` traversal,
+  /// arbitrary file targeting, or symlink redirection).
+  AtomicJournalValidationResult validateBindingForTarget(
+    String expectedTargetPath, {
+    required PathKeyedAsyncLock pathLock,
+    required bool isWindows,
+    bool Function(String path)? isSymbolicLinkCheck,
+  }) {
+    if (!supportedVersions.contains(version)) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'unsupportedVersion',
+        errorReason: 'Unsupported transaction journal version: $version.',
       );
+    }
+
+    if (!isValidTransactionId(transactionId)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'invalidTransactionId',
+        errorReason: 'Transaction journal contains invalid transactionId.',
+      );
+    }
+
+    if (hasParentTraversalSegment(tempPath)) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'sidecarPathTraversal',
+        errorReason:
+            'Transaction journal tempPath contains parent traversal (".."): '
+            '$tempPath',
+      );
+    }
+
+    if (hasParentTraversalSegment(backupPath)) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'sidecarPathTraversal',
+        errorReason:
+            'Transaction journal backupPath contains parent traversal (".."): '
+            '$backupPath',
+      );
+    }
+
+    final expectedTargetKey = pathLock.normalizeKey(
+      expectedTargetPath,
+      isWindows: isWindows,
+    );
+    final journalTargetKey = pathLock.normalizeKey(
+      targetPath,
+      isWindows: isWindows,
+    );
+    if (expectedTargetKey.isEmpty || journalTargetKey != expectedTargetKey) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'targetPathMismatch',
+        errorReason:
+            'Transaction journal targetPath "$targetPath" does not match '
+            'requested target "$expectedTargetPath".',
+      );
+    }
+
+    final isSymlink = isSymbolicLinkCheck ?? _defaultIsSymbolicLink;
+    if (isSymlink(tempPath)) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'symlinkEscape',
+        errorReason:
+            'Transaction journal tempPath "$tempPath" is a symbolic link; '
+            'refusing automatic recovery.',
+      );
+    }
+    if (isSymlink(backupPath)) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'symlinkEscape',
+        errorReason:
+            'Transaction journal backupPath "$backupPath" is a symbolic link; '
+            'refusing automatic recovery.',
+      );
+    }
+
+    final txSegment = isWindows ? transactionId.toLowerCase() : transactionId;
+    final expectedTempKey = '$expectedTargetKey.$txSegment.tmp';
+    final expectedBackupKey = '$expectedTargetKey.$txSegment.bak';
+
+    final actualTempKey = pathLock.normalizeKey(tempPath, isWindows: isWindows);
+    if (actualTempKey != expectedTempKey) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'sidecarPathViolation',
+        errorReason:
+            'Transaction journal tempPath "$tempPath" does not match expected '
+            'same-directory sidecar for target "$expectedTargetPath" and '
+            'transaction "$transactionId".',
+      );
+    }
+
+    final actualBackupKey = pathLock.normalizeKey(
+      backupPath,
+      isWindows: isWindows,
+    );
+    if (actualBackupKey != expectedBackupKey) {
+      return AtomicJournalValidationResult.invalid(
+        errorCode: 'sidecarPathViolation',
+        errorReason:
+            'Transaction journal backupPath "$backupPath" does not match '
+            'expected same-directory sidecar for target "$expectedTargetPath" '
+            'and transaction "$transactionId".',
+      );
+    }
+
+    return AtomicJournalValidationResult.valid(this);
+  }
+
+  static bool _defaultIsSymbolicLink(String path) {
+    try {
+      return FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.link;
     } catch (_) {
-      return null;
+      return false;
     }
   }
 }

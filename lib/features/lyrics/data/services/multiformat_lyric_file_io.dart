@@ -344,7 +344,7 @@ class MultiformatLyricFileIo {
         createdAtUtc: DateTime.now().toUtc().toIso8601String(),
       );
       try {
-        await fileOps.writeStringFlush(journalPath, journal.toJsonString());
+        await _persistJournalSafely(journalPath, journal);
         journalWritten = true;
       } catch (journalErr, journalStack) {
         throw AtomicFileTransactionException(
@@ -372,9 +372,19 @@ class MultiformatLyricFileIo {
         );
         if (nativeResult.succeeded) {
           targetReplaced = true;
-          await _bestEffortDeleteJournal(journalPath);
-          journalWritten = false;
-          await _bestEffortDeleteBackupAfterCommit(backupPath);
+          final backupDeleted = await _bestEffortDeleteBackupAfterCommit(
+            backupPath,
+          );
+          if (backupDeleted) {
+            await _bestEffortDeleteJournal(journalPath);
+            journalWritten = false;
+          } else {
+            keepJournalForRecovery = true;
+            await _bestEffortUpdateJournalPhase(
+              journalPath,
+              journal.copyWith(phase: AtomicTransactionPhase.committed),
+            );
+          }
           return;
         }
 
@@ -440,22 +450,12 @@ class MultiformatLyricFileIo {
         );
       }
 
-      // Best-effort advance journal phase to backedUp; prepared journal on
-      // disk already contains backupPath + digests for crash recovery.
-      try {
-        await fileOps.writeStringFlush(
-          journalPath,
-          journal
-              .copyWith(phase: AtomicTransactionPhase.backedUp)
-              .toJsonString(),
-        );
-      } catch (phaseErr) {
-        onCleanupWarning?.call(
-          AtomicReplaceStage.writeJournal,
-          journalPath,
-          phaseErr,
-        );
-      }
+      // Best-effort advance journal phase to backedUp via safe temp+replace
+      // so an interrupted update never truncates the valid prepared journal.
+      await _bestEffortUpdateJournalPhase(
+        journalPath,
+        journal.copyWith(phase: AtomicTransactionPhase.backedUp),
+      );
 
       try {
         await fileOps.rename(tmpPath, path);
@@ -477,10 +477,22 @@ class MultiformatLyricFileIo {
         );
       }
 
-      // Target has been safely replaced; remove journal and backup sidecar.
-      await _bestEffortDeleteJournal(journalPath);
-      journalWritten = false;
-      await _bestEffortDeleteBackupAfterCommit(backupPath);
+      // Target has been safely replaced; remove backup sidecar first, then
+      // remove journal only when backup cleanup succeeded so failed backup
+      // cleanup retains committed provenance for subsequent recovery.
+      final backupDeleted = await _bestEffortDeleteBackupAfterCommit(
+        backupPath,
+      );
+      if (backupDeleted) {
+        await _bestEffortDeleteJournal(journalPath);
+        journalWritten = false;
+      } else {
+        keepJournalForRecovery = true;
+        await _bestEffortUpdateJournalPhase(
+          journalPath,
+          journal.copyWith(phase: AtomicTransactionPhase.committed),
+        );
+      }
     } finally {
       if (!targetReplaced) {
         try {
@@ -588,17 +600,13 @@ class MultiformatLyricFileIo {
       );
     }
 
-    // Rollback FAILED: preserve backup AND persist rollbackFailed journal!
-    try {
-      await fileOps.writeStringFlush(
-        journalPath,
-        journal
-            .copyWith(phase: AtomicTransactionPhase.rollbackFailed)
-            .toJsonString(),
-      );
-    } catch (_) {
-      // Existing prepared/backedUp journal remains on disk if update fails.
-    }
+    // Rollback FAILED: preserve backup AND safely persist rollbackFailed
+    // journal via temp+replace so the previous valid journal is never
+    // truncated if updating fails!
+    await _bestEffortUpdateJournalPhase(
+      journalPath,
+      journal.copyWith(phase: AtomicTransactionPhase.rollbackFailed),
+    );
 
     final backupStillExists = await fileOps.exists(backupPath);
     throw AtomicFileTransactionException(
@@ -629,15 +637,32 @@ class MultiformatLyricFileIo {
     final journalPath = journalPathFor(targetPath);
     final hasJournal = await fileOps.exists(journalPath);
     AtomicTransactionJournal? journal;
-    var corruptJournal = false;
+    String? invalidJournalReason;
 
     if (hasJournal) {
       try {
         final raw = await _readString(journalPath);
-        journal = AtomicTransactionJournal.tryParse(raw);
-        if (journal == null) corruptJournal = true;
-      } catch (_) {
-        corruptJournal = true;
+        final parsed = AtomicTransactionJournal.parseStrict(raw);
+        if (!parsed.isValid) {
+          invalidJournalReason =
+              parsed.errorReason ?? 'Transaction journal failed schema check.';
+        } else {
+          final bound = parsed.journal!.validateBindingForTarget(
+            targetPath,
+            pathLock: pathLock,
+            isWindows: fileOps.isWindows,
+          );
+          if (!bound.isValid) {
+            invalidJournalReason =
+                bound.errorReason ??
+                'Transaction journal failed target-path binding validation.';
+          } else {
+            journal = bound.journal;
+          }
+        }
+      } catch (err) {
+        invalidJournalReason =
+            'Unreadable transaction journal at $journalPath: $err';
       }
     }
 
@@ -656,7 +681,7 @@ class MultiformatLyricFileIo {
       }
     }
 
-    if (corruptJournal) {
+    if (invalidJournalReason != null) {
       return AtomicRecoveryInspection(
         targetPath: targetPath,
         journalPath: journalPath,
@@ -674,8 +699,9 @@ class MultiformatLyricFileIo {
             : (targetExists ? targetPath : null),
         orphanedBackupPaths: orphanedBackups,
         summary:
-            'Corrupt or unreadable transaction journal at $journalPath; '
-            'manual intervention required (backups preserved).',
+            'Invalid or untrusted transaction journal at $journalPath '
+            '($invalidJournalReason); manual intervention required '
+            '(journal, target, and sidecars preserved untouched).',
       );
     }
 
@@ -808,28 +834,65 @@ class MultiformatLyricFileIo {
       );
     }
 
+    // Re-validate journal-to-target binding immediately before executing any
+    // filesystem mutation (delete/rename) so untrusted paths can never be used.
+    final bindingCheck = journal.validateBindingForTarget(
+      targetPath,
+      pathLock: pathLock,
+      isWindows: fileOps.isWindows,
+    );
+    if (!bindingCheck.isValid) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: inspection.targetVersion,
+        backupExists: inspection.backupExists,
+        backupPath: inspection.backupPath,
+        recoveryPerformed: false,
+        autoRecovered: false,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: inspection.authoritativeOriginalLocation,
+        state: AtomicFileTransactionState.manualInterventionRequired,
+        summary:
+            'Refusing automatic recovery due to journal binding violation '
+            '(${bindingCheck.errorCode}: ${bindingCheck.errorReason}); '
+            'no files were deleted or modified.',
+      );
+    }
+
     final journalPath = inspection.journalPath;
     final backupPath = journal.backupPath;
     final tmpPath = journal.tempPath;
 
-    // Case 1: Target already holds the committed NEW version. Clean up journal,
-    // stale temp, and redundant backup.
+    // Case 1: Target already holds the committed NEW version. Clean up stale
+    // temp and redundant backup first; only delete journal once backup cleanup
+    // succeeds so committed provenance is retained if backup is still locked.
     if (inspection.targetVersion == AtomicTargetContentVersion.updated) {
       await _bestEffortDeleteTemp(tmpPath);
-      await _bestEffortDeleteJournal(journalPath);
-      await _bestEffortDeleteBackupAfterCommit(backupPath);
+      final backupDeleted = await _bestEffortDeleteBackupAfterCommit(
+        backupPath,
+      );
+      if (backupDeleted) {
+        await _bestEffortDeleteJournal(journalPath);
+      }
+      final backupStillExists = await fileOps.exists(backupPath);
       return AtomicRecoveryResult(
         targetPath: targetPath,
         targetVersion: AtomicTargetContentVersion.updated,
-        backupExists: await fileOps.exists(backupPath),
+        backupExists: backupStillExists,
         backupPath: backupPath,
         recoveryPerformed: true,
-        autoRecovered: true,
+        autoRecovered: !backupStillExists,
         manualInterventionRequired: false,
         authoritativeOriginalLocation: targetPath,
-        summary:
-            'Transaction ${journal.transactionId} had already committed new '
-            'content; cleaned up pending journal and sidecars.',
+        state: backupStillExists
+            ? AtomicFileTransactionState.backupCleanupFailed
+            : null,
+        summary: backupStillExists
+            ? 'Transaction ${journal.transactionId} had already committed new '
+                  'content, but backup cleanup failed; journal retained for '
+                  'retry.'
+            : 'Transaction ${journal.transactionId} had already committed new '
+                  'content; cleaned up pending journal and sidecars.',
       );
     }
 
@@ -1077,17 +1140,118 @@ class MultiformatLyricFileIo {
     }
   }
 
-  Future<void> _bestEffortDeleteBackupAfterCommit(String backupPath) async {
+  /// Writes or updates [journalPath] using a same-directory temporary file and
+  /// safe replacement so an interrupted update never truncates or corrupts the
+  /// previously persisted valid journal.
+  Future<void> _persistJournalSafely(
+    String journalPath,
+    AtomicTransactionJournal journal,
+  ) async {
+    final token = _uniqueToken();
+    final tmpJournalPath =
+        '$journalPath.$token$atomicTransactionJournalTempSuffix';
+    final bakJournalPath =
+        '$journalPath.$token$atomicTransactionJournalBackupSuffix';
+    var replaced = false;
+
+    try {
+      await fileOps.writeStringFlush(tmpJournalPath, journal.toJsonString());
+
+      final journalExists = await fileOps.exists(journalPath);
+      if (!journalExists || !fileOps.isWindows) {
+        await fileOps.rename(tmpJournalPath, journalPath);
+        replaced = true;
+        return;
+      }
+
+      final winReplacer = _effectiveWindowsReplacer;
+      if (winReplacer != null) {
+        final result = winReplacer.replaceFile(
+          replacedPath: journalPath,
+          replacementPath: tmpJournalPath,
+          backupPath: null,
+        );
+        if (result.succeeded) {
+          replaced = true;
+          return;
+        }
+        throw FileSystemException(
+          result.message,
+          journalPath,
+          OSError(result.message, result.win32ErrorCode),
+        );
+      }
+
+      // Fallback safe swap when ReplaceFileW is unavailable (e.g., tests):
+      // preserve previous valid journal if the rename into place fails.
+      await fileOps.rename(journalPath, bakJournalPath);
+      try {
+        await fileOps.rename(tmpJournalPath, journalPath);
+        replaced = true;
+      } catch (_) {
+        if (await fileOps.exists(bakJournalPath) &&
+            !await fileOps.exists(journalPath)) {
+          try {
+            await fileOps.rename(bakJournalPath, journalPath);
+          } catch (_) {
+            // Preserve bakJournalPath if restore also fails.
+          }
+        }
+        rethrow;
+      }
+
+      try {
+        if (await fileOps.exists(bakJournalPath)) {
+          await fileOps.delete(bakJournalPath);
+        }
+      } catch (cleanupErr) {
+        onCleanupWarning?.call(
+          AtomicReplaceStage.cleanupJournal,
+          bakJournalPath,
+          cleanupErr,
+        );
+      }
+    } finally {
+      if (!replaced) {
+        try {
+          if (await fileOps.exists(tmpJournalPath)) {
+            await fileOps.delete(tmpJournalPath);
+          }
+        } catch (_) {
+          // Best-effort cleanup of temp journal file.
+        }
+      }
+    }
+  }
+
+  Future<void> _bestEffortUpdateJournalPhase(
+    String journalPath,
+    AtomicTransactionJournal updatedJournal,
+  ) async {
+    try {
+      await _persistJournalSafely(journalPath, updatedJournal);
+    } catch (phaseErr) {
+      onCleanupWarning?.call(
+        AtomicReplaceStage.writeJournal,
+        journalPath,
+        phaseErr,
+      );
+    }
+  }
+
+  Future<bool> _bestEffortDeleteBackupAfterCommit(String backupPath) async {
     try {
       if (await fileOps.exists(backupPath)) {
         await fileOps.delete(backupPath);
       }
+      return true;
     } catch (cleanupError) {
       onCleanupWarning?.call(
         AtomicReplaceStage.cleanupBackup,
         backupPath,
         cleanupError,
       );
+      return false;
     }
   }
 
