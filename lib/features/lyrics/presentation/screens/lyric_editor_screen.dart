@@ -29,6 +29,7 @@ import '../controllers/lyric_editor_proofreading_coordinator.dart';
 import '../controllers/lyric_editor_retranscribe_flow.dart';
 import '../controllers/lyric_batch_text_tools_coordinator.dart';
 import '../controllers/lyric_editor_save_flow.dart';
+import '../controllers/lyric_editor_workbench_flows.dart';
 import '../controllers/lyric_export_coordinator.dart';
 import '../lyric_editor_dependencies.dart';
 import '../lyric_review_strings.dart';
@@ -38,11 +39,8 @@ import '../widgets/lyric_editor_atoms.dart';
 import '../widgets/lyric_editor_content.dart';
 import '../widgets/lyric_editor_review_controls.dart';
 import '../widgets/lyric_editor_toolbar.dart';
-import '../../domain/workbench/dual_asr_diff_workbench.dart';
 import '../../domain/workbench/waveform_timeline_model.dart';
-import '../widgets/dual_asr_diff_workbench_panel.dart';
 import '../widgets/lyric_line_delete_undo.dart';
-import '../widgets/waveform_timeline_canvas.dart';
 import '../widgets/lyric_proofread_dialog.dart';
 
 class LyricEditorScreen extends StatefulWidget {
@@ -351,25 +349,12 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     if (updated != null) _save.projectRevision = updated.revision;
   }
 
-  String? _resolveWaveformAudioPath(ProjectManifest project) {
-    final vocal = project.audioAsset?.vocalPath;
-    if (vocal != null && vocal.trim().isNotEmpty) return vocal;
-    final tx = project.metadata['transcription'];
-    if (tx is Map) {
-      final normalized = tx['normalizedAudioPath'];
-      if (normalized is String && normalized.trim().isNotEmpty) {
-        return normalized;
-      }
-    }
-    return project.audioAsset?.originalPath;
-  }
-
   Future<void> _toggleWaveformTimeline(ProjectManifest project) async {
     final next = !_showWaveformTimeline;
     setState(() => _showWaveformTimeline = next);
     if (!next) return;
     final loader = widget.dependencies.waveformLoader;
-    final path = _resolveWaveformAudioPath(project);
+    final path = resolveWaveformAudioPath(project);
     if (loader == null || path == null || path == _waveformLoadedPath) return;
     setState(() => _loadingWaveform = true);
     try {
@@ -394,97 +379,43 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     ProjectManifest project,
     LyricDocument document, {
     required Duration playhead,
-  }) {
-    if (!_showWaveformTimeline) return null;
-    if (_loadingWaveform) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 12),
-        child: Center(
-          child: SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
+  }) => buildLyricEditorWaveformPanel(
+    context: context,
+    visible: _showWaveformTimeline,
+    loading: _loadingWaveform,
+    envelope: _waveformEnvelope,
+    document: document,
+    playhead: playhead,
+    selectedLineIndex: _selectedLineIndex,
+    onSeek: _audio.seek,
+    onSelectLine: _editor.select,
+    onAuditionLine: (index) => _audio.previewLine(project, index),
+    onSegmentChanged: (edit) {
+      final current = _editingDocument;
+      if (current == null ||
+          edit.lineIndex < 0 ||
+          edit.lineIndex >= current.lines.length) {
+        return;
+      }
+      final line = current.lines[edit.lineIndex];
+      _updateLine(
+        edit.lineIndex,
+        line.copyWith(startTime: edit.startTime, endTime: edit.endTime),
       );
-    }
-    final envelope = _waveformEnvelope;
-    if (envelope == null || envelope.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Text(
-          '当前工程音频暂不支持 PCM 波形提取（需要 WAV 人声轨或归一化 WAV）。',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      );
-    }
-    return WaveformTimelineCanvas(
-      envelope: envelope,
-      lines: document.lines,
-      playhead: playhead,
-      selectedLineIndex: _selectedLineIndex,
-      onSeek: _audio.seek,
-      onSelectLine: (index) => _editor.select(index),
-      onAuditionLine: (index) => _audio.previewLine(project, index),
-      onSegmentChanged: (edit) {
-        final current = _editingDocument;
-        if (current == null ||
-            edit.lineIndex < 0 ||
-            edit.lineIndex >= current.lines.length) {
-          return;
-        }
-        final line = current.lines[edit.lineIndex];
-        _updateLine(
-          edit.lineIndex,
-          line.copyWith(startTime: edit.startTime, endTime: edit.endTime),
-        );
-      },
-    );
-  }
+    },
+  );
 
   Future<void> _openDualAsrDiffWorkbench(ProjectManifest project) async {
     final loader = widget.dependencies.projectProofreadEvidenceLoader;
     final document = _editingDocument;
     if (loader == null || document == null || document.lines.isEmpty) return;
-    final evidence = await loader(
-      projectId: project.id,
-      expectedProjectRevision: _save.projectRevision ?? project.revision,
-      draft: document,
-    );
-    if (!mounted) return;
-    final secondary = evidence.secondary;
-    if (secondary == null || secondary.lines.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('当前工程暂无双引擎 ASR 对比证据可供裁决')));
-      return;
-    }
-    final report = const DualAsrDiffWorkbench().compare(
-      primary: evidence.primary ?? document,
-      secondary: secondary,
-      primaryLabel: evidence.primaryEngine ?? '主引擎',
-      secondaryLabel: evidence.secondaryEngine ?? '辅引擎',
-    );
-    final reconciled = await showDialog<LyricDocument>(
+    final reconciled = await openDualAsrDiffWorkbenchDialog(
       context: context,
-      builder: (dialogContext) => Dialog(
-        insetPadding: const EdgeInsets.all(24),
-        child: SizedBox(
-          width: 920,
-          height: 620,
-          child: DualAsrDiffWorkbenchPanel(
-            initialReport: report,
-            language: document.language,
-            onApplyAdjudication: (doc) => Navigator.of(dialogContext).pop(doc),
-            onAuditionRow: (row) {
-              final target = row.primaryLine ?? row.secondaryLine;
-              if (target != null) {
-                unawaited(_audio.seek(target.startTime));
-              }
-            },
-          ),
-        ),
-      ),
+      loader: loader,
+      project: project,
+      expectedProjectRevision: _save.projectRevision ?? project.revision,
+      document: document,
+      onSeek: _audio.seek,
     );
     if (reconciled == null || !mounted) return;
     _applyRowEdit(
