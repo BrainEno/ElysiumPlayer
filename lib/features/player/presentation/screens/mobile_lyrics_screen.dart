@@ -17,9 +17,11 @@ import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/services/media_file_names.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../controllers/mobile_batch_lyrics_controller.dart';
 import '../local_library_dependencies.dart';
 import '../widgets/local_song_lyrics_import_action.dart';
 import '../widgets/local_store_integrity_banner.dart';
+import '../widgets/mobile_batch_lyrics_banner.dart';
 
 /// The phone's 歌词 page (decision D-058).
 ///
@@ -119,11 +121,30 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
   List<MobileLyricsSong> _songs = const [];
   bool _loading = true;
   String? _error;
+  late final MobileBatchLyricsController _batchController;
 
   @override
   void initState() {
     super.initState();
+    _batchController = MobileBatchLyricsController(
+      dependencies: widget.dependencies.lyricsImport,
+      onLibraryChanged: () {
+        if (mounted) unawaited(_load());
+      },
+    )..addListener(_onBatchChanged);
     unawaited(_load());
+  }
+
+  void _onBatchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _batchController
+      ..removeListener(_onBatchChanged)
+      ..dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -174,31 +195,42 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
         if (song.hasLyrics) song,
     ];
 
-    Widget row(MobileLyricsSong song, {required bool add}) => Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: (gutter - AppSpacing.sm).clamp(0, gutter).toDouble(),
-      ),
-      child: AppSongRow(
-        key: ValueKey(MobileLyricsScreen.songKey(song.path)),
-        title: song.title,
-        subtitle: song.artist,
-        artwork: AppArtwork(
-          path: song.artworkPath,
-          borderRadius: AppArtwork.rowRadius,
+    Widget row(MobileLyricsSong song, {required bool add}) {
+      final batchOutcome = add
+          ? _batchController.outcomeForPath(song.path)
+          : null;
+      final badge = mobileBatchDecisionBadge(batchOutcome?.decision);
+      final subtitle = badge == null
+          ? song.artist
+          : (song.artist == null || song.artist!.trim().isEmpty)
+          ? badge
+          : '${song.artist} · $badge';
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: (gutter - AppSpacing.sm).clamp(0, gutter).toDouble(),
         ),
-        trailing: add
-            ? IconButton(
-                tooltip: MobileLyricsScreen.addLyricsHint,
-                onPressed: () => _addLyrics(song),
-                icon: Icon(Icons.add_rounded, color: AppColors.accent),
-              )
-            : null,
-        semanticHint: add
-            ? MobileLyricsScreen.addLyricsHint
-            : MobileLyricsScreen.playHint,
-        onTap: () => add ? _addLyrics(song) : _play(song),
-      ),
-    );
+        child: AppSongRow(
+          key: ValueKey(MobileLyricsScreen.songKey(song.path)),
+          title: song.title,
+          subtitle: subtitle,
+          artwork: AppArtwork(
+            path: song.artworkPath,
+            borderRadius: AppArtwork.rowRadius,
+          ),
+          trailing: add
+              ? IconButton(
+                  tooltip: MobileLyricsScreen.addLyricsHint,
+                  onPressed: () => _addLyrics(song),
+                  icon: Icon(Icons.add_rounded, color: AppColors.accent),
+                )
+              : null,
+          semanticHint: add
+              ? MobileLyricsScreen.addLyricsHint
+              : MobileLyricsScreen.playHint,
+          onTap: () => add ? _addLyrics(song) : _play(song),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: AppColors.bgBase,
@@ -225,6 +257,21 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
               padding: EdgeInsets.symmetric(horizontal: gutter),
               child: _TransferCard(onTap: () => TransferEntry.open(context)),
             ),
+            if (_batchController.isAvailable &&
+                (missing.isNotEmpty ||
+                    _batchController.phase != MobileBatchLyricsPhase.idle))
+              Padding(
+                padding: EdgeInsets.fromLTRB(gutter, AppSpacing.md, gutter, 0),
+                child: MobileBatchLyricsBanner(
+                  controller: _batchController,
+                  missingCount: missing.length,
+                  onStart: () => unawaited(
+                    _batchController.startBatch([
+                      for (final song in missing) song.playbackItem,
+                    ]),
+                  ),
+                ),
+              ),
             if (_error != null)
               Padding(
                 padding: EdgeInsets.fromLTRB(gutter, AppSpacing.lg, gutter, 0),
