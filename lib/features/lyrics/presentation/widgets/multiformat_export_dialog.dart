@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_typography.dart';
+import '../../../../core/theme/spacing_tokens.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/formats/karaoke_word_timing_polisher.dart';
 import '../../domain/formats/lyric_format_codec.dart';
@@ -151,15 +153,15 @@ class _MultiformatExportDialogState extends State<MultiformatExportDialog> {
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
                 ),
                 constraints: const BoxConstraints(maxHeight: 220),
                 child: SingleChildScrollView(
                   child: SelectableText(
                     preview,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
+                    style: AppTypography.applyMonospace(
+                      Theme.of(context).textTheme.bodySmall ??
+                          const TextStyle(),
                     ),
                   ),
                 ),
