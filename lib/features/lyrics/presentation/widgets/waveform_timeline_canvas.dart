@@ -299,6 +299,14 @@ class _WaveformTimelineCanvasState extends State<WaveformTimelineCanvas> {
                         playhead: widget.playhead,
                         selectedLineIndex: widget.selectedLineIndex,
                         auditionLoop: widget.auditionLoop,
+                        rulerLabelStyle:
+                            (Theme.of(context).textTheme.labelSmall ??
+                                    const TextStyle())
+                                .copyWith(color: AppColors.textTertiary),
+                        segmentLabelStyle:
+                            (Theme.of(context).textTheme.labelSmall ??
+                                    const TextStyle())
+                                .copyWith(color: AppColors.textPrimary),
                       ),
                     ),
                   ),
@@ -319,6 +327,8 @@ class _WaveformTimelinePainter extends CustomPainter {
   final Duration playhead;
   final int? selectedLineIndex;
   final ({Duration start, Duration end})? auditionLoop;
+  final TextStyle rulerLabelStyle;
+  final TextStyle segmentLabelStyle;
 
   const _WaveformTimelinePainter({
     required this.envelope,
@@ -327,6 +337,8 @@ class _WaveformTimelinePainter extends CustomPainter {
     required this.playhead,
     required this.selectedLineIndex,
     required this.auditionLoop,
+    required this.rulerLabelStyle,
+    required this.segmentLabelStyle,
   });
 
   static const double _rulerHeight = 24.0;
@@ -395,10 +407,7 @@ class _WaveformTimelinePainter extends CustomPainter {
         tickPaint,
       );
       final tp = TextPainter(
-        text: TextSpan(
-          text: _formatRulerTime(time),
-          style: TextStyle(color: AppColors.textTertiary, fontSize: 10),
-        ),
+        text: TextSpan(text: _formatRulerTime(time), style: rulerLabelStyle),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset(x + 3, 5));
@@ -502,7 +511,7 @@ class _WaveformTimelinePainter extends CustomPainter {
       final segWidth = math.max(4.0, x2 - x1);
       final rect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x1, top, segWidth, trackHeight),
-        const Radius.circular(4),
+        const Radius.circular(AppSpacing.radiusSmall),
       );
       final selected = i == selectedLineIndex;
       canvas.drawRRect(
@@ -539,10 +548,7 @@ class _WaveformTimelinePainter extends CustomPainter {
 
       if (segWidth >= 32) {
         final tp = TextPainter(
-          text: TextSpan(
-            text: line.text,
-            style: TextStyle(color: AppColors.textPrimary, fontSize: 11),
-          ),
+          text: TextSpan(text: line.text, style: segmentLabelStyle),
           maxLines: 1,
           ellipsis: '…',
           textDirection: TextDirection.ltr,
@@ -576,6 +582,8 @@ class _WaveformTimelinePainter extends CustomPainter {
         oldDelegate.lines != lines ||
         oldDelegate.playhead != playhead ||
         oldDelegate.selectedLineIndex != selectedLineIndex ||
-        oldDelegate.auditionLoop != auditionLoop;
+        oldDelegate.auditionLoop != auditionLoop ||
+        oldDelegate.rulerLabelStyle != rulerLabelStyle ||
+        oldDelegate.segmentLabelStyle != segmentLabelStyle;
   }
 }
