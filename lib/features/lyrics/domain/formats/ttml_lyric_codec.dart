@@ -211,8 +211,8 @@ class TtmlLyricCodec implements LyricFormatCodec {
     builder.processing('xml', 'version="1.0" encoding="UTF-8"');
     builder.element(
       'tt',
-      namespace: ttmlNamespace,
-      namespaces: {ttmlNamespace: null, if (needsTtmNs) ttmNamespace: 'ttm'},
+      namespaceUri: ttmlNamespace,
+      namespaceUris: {null: ttmlNamespace, if (needsTtmNs) 'ttm': ttmNamespace},
       attributes: {'xml:lang': lang},
       nest: () {
         if (hasTitle) {
@@ -224,7 +224,7 @@ class TtmlLyricCodec implements LyricFormatCodec {
                 nest: () {
                   builder.element(
                     'title',
-                    namespace: ttmNamespace,
+                    namespaceUri: ttmNamespace,
                     nest: meta.title!,
                   );
                 },
@@ -424,6 +424,7 @@ class TtmlLyricCodec implements LyricFormatCodec {
     required List<LyricFormatDiagnostic> diagnostics,
   }) {
     var seqCursor = ctx.containerBegin;
+    final useAbsoluteChildTimes = _detectAbsoluteChildTimes(parent, ctx);
 
     for (final node in parent.children) {
       if (node is XmlText) {
@@ -443,6 +444,7 @@ class TtmlLyricCodec implements LyricFormatCodec {
             parent: ctx,
             seqCursor: seqCursor,
             diagnostics: diagnostics,
+            useAbsoluteChildTimes: useAbsoluteChildTimes,
           );
           final effectiveBegin =
               spanInterval.begin ??
@@ -583,11 +585,70 @@ class TtmlLyricCodec implements LyricFormatCodec {
     return (begin: absBegin, end: absEnd);
   }
 
+  /// Determines whether direct timed `<span>` children under [parent] use
+  /// absolute document-timeline timestamps (Apple Music / iTunes convention)
+  /// or W3C TTML relative offsets from `ctx.containerBegin`.
+  ///
+  /// Evaluating this once per container prevents individual spans inside the
+  /// same `<p>` from flipping between relative and absolute interpretation.
+  bool _detectAbsoluteChildTimes(XmlElement parent, _TimeContext ctx) {
+    if (ctx.timeContainer == _TimeContainerKind.seq) return false;
+    if (ctx.containerBegin == Duration.zero) return true;
+
+    final spanBegins = <Duration>[];
+    final spanEnds = <Duration?>[];
+    for (final child in parent.childElements) {
+      if (child.name.local.toLowerCase() != 'span') continue;
+      final b = _tryParseTimeSilently(_getAttr(child, local: 'begin'));
+      final e = _tryParseTimeSilently(_getAttr(child, local: 'end'));
+      if (b != null) {
+        spanBegins.add(b);
+        spanEnds.add(e);
+      }
+    }
+    if (spanBegins.isEmpty) return false;
+
+    // Any span starting strictly before parentBegin must be a relative offset.
+    if (spanBegins.any((b) => b < ctx.containerBegin)) {
+      return false;
+    }
+
+    final parentEnd = ctx.containerEnd;
+    if (parentEnd == null) return true;
+
+    // If treating spans as relative would push any span past parentEnd while
+    // it fits within [containerBegin, parentEnd] as absolute, use absolute.
+    for (var i = 0; i < spanBegins.length; i++) {
+      final b = spanBegins[i];
+      final e = spanEnds[i];
+      if (b <= parentEnd && ctx.containerBegin + b > parentEnd) {
+        return true;
+      }
+      if (e != null && e <= parentEnd && ctx.containerBegin + e > parentEnd) {
+        return true;
+      }
+    }
+
+    // If the first span starts right at parentBegin (and none start before it),
+    // treat the container as absolute-timed spans.
+    if (spanBegins.first == ctx.containerBegin) {
+      return true;
+    }
+
+    return false;
+  }
+
+  Duration? _tryParseTimeSilently(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    return parseTtmlTime(raw);
+  }
+
   ({Duration? begin, Duration? end}) _resolveSpanInterval({
     required XmlElement span,
     required _TimeContext parent,
     required Duration seqCursor,
     required List<LyricFormatDiagnostic> diagnostics,
+    required bool useAbsoluteChildTimes,
   }) {
     final rawBegin = _getAttr(span, local: 'begin');
     final rawEnd = _getAttr(span, local: 'end');
@@ -601,11 +662,9 @@ class TtmlLyricCodec implements LyricFormatCodec {
     if (parent.timeContainer == _TimeContainerKind.seq) {
       absBegin = seqCursor + (parsedBegin ?? Duration.zero);
     } else if (parsedBegin != null) {
-      absBegin = _resolveRelativeOrAbsolute(
-        rawValue: parsedBegin,
-        parentBegin: parent.containerBegin,
-        parentEnd: parent.containerEnd,
-      );
+      absBegin = useAbsoluteChildTimes
+          ? parsedBegin
+          : parent.containerBegin + parsedBegin;
     } else if (parsedDur != null || parsedEnd != null) {
       absBegin = parent.containerBegin;
     }
@@ -615,11 +674,9 @@ class TtmlLyricCodec implements LyricFormatCodec {
       if (parent.timeContainer == _TimeContainerKind.seq) {
         absEnd = seqCursor + parsedEnd;
       } else {
-        absEnd = _resolveRelativeOrAbsolute(
-          rawValue: parsedEnd,
-          parentBegin: parent.containerBegin,
-          parentEnd: parent.containerEnd,
-        );
+        absEnd = useAbsoluteChildTimes
+            ? parsedEnd
+            : parent.containerBegin + parsedEnd;
       }
     } else if (parsedDur != null && absBegin != null) {
       absEnd = absBegin + parsedDur;
@@ -742,7 +799,7 @@ class TtmlLyricCodec implements LyricFormatCodec {
     String? namespace,
   }) {
     if (namespace != null) {
-      final exact = element.getAttribute(local, namespace: namespace);
+      final exact = element.getAttribute(local, namespaceUri: namespace);
       if (exact != null) return exact;
     }
     final target = local.toLowerCase();
