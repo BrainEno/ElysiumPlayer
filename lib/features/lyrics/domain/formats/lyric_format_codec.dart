@@ -1,6 +1,7 @@
 import '../../../project/domain/models/lyric_document.dart';
 import 'ass_karaoke_codec.dart';
 import 'enhanced_lrc_codec.dart';
+import 'lyric_format_capabilities.dart';
 import 'srt_and_vtt_codec.dart';
 import 'ttml_lyric_codec.dart';
 
@@ -276,8 +277,16 @@ class LyricFormatRegistry {
   }
 
   /// Converts raw lyric text from [sourceFormat] (or auto-detected) into
-  /// [targetFormat] in one step.
-  ({LyricParseResult parsed, String serialized}) convert({
+  /// [targetFormat] in one step and explicitly reports any attribute loss
+  /// caused by format capability differences (never silently drops data).
+  ({
+    LyricParseResult parsed,
+    String serialized,
+    LyricFileFormat sourceFormat,
+    LyricFileFormat targetFormat,
+    List<LyricConversionLoss> losses,
+  })
+  convertWithReport({
     required String content,
     required LyricFileFormat targetFormat,
     LyricFileFormat? sourceFormat,
@@ -290,17 +299,51 @@ class LyricFormatRegistry {
     final parsed = codecFor(
       resolvedSource,
     ).parse(content, defaultLanguage: defaultLanguage);
+    final mergedMeta = options.metadata ?? parsed.metadata;
     final mergedOptions = LyricSerializeOptions(
-      metadata: options.metadata ?? parsed.metadata,
+      metadata: mergedMeta,
       includeWordTimings: options.includeWordTimings,
       applyGlobalOffset: options.applyGlobalOffset,
       lineSeparator: options.lineSeparator,
       defaultTailDuration: options.defaultTailDuration,
     );
+    final losses = LyricFormatCapabilities.detectDataLosses(
+      document: parsed.document,
+      targetFormat: targetFormat,
+      metadata: mergedMeta,
+      includeWordTimings: mergedOptions.includeWordTimings,
+    );
     final serialized = codecFor(
       targetFormat,
     ).serialize(parsed.document, options: mergedOptions);
-    return (parsed: parsed, serialized: serialized);
+    return (
+      parsed: parsed,
+      serialized: serialized,
+      sourceFormat: resolvedSource,
+      targetFormat: targetFormat,
+      losses: losses,
+    );
+  }
+
+  /// Converts raw lyric text from [sourceFormat] (or auto-detected) into
+  /// [targetFormat] in one step.
+  ({LyricParseResult parsed, String serialized}) convert({
+    required String content,
+    required LyricFileFormat targetFormat,
+    LyricFileFormat? sourceFormat,
+    String? fileName,
+    String defaultLanguage = 'und',
+    LyricSerializeOptions options = const LyricSerializeOptions(),
+  }) {
+    final report = convertWithReport(
+      content: content,
+      targetFormat: targetFormat,
+      sourceFormat: sourceFormat,
+      fileName: fileName,
+      defaultLanguage: defaultLanguage,
+      options: options,
+    );
+    return (parsed: report.parsed, serialized: report.serialized);
   }
 
   /// Strips a leading UTF-8 BOM (`\uFEFF`) if present.
