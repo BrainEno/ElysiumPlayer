@@ -92,7 +92,7 @@ Dialogue: 0,bad_time,0:00:05.00,Default,,0,0,0,,Invalid timestamp row
         const codec = AssKaraokeCodec();
         final result = codec.parse(rawAss);
         expect(result.document.lines, hasLength(1));
-        expect(result.document.lines.single.text, 'Hello World');
+        expect(result.document.lines.single.text, 'Hello\nWorld');
         expect(result.warningCount, 1);
         expect(result.diagnostics.single.code, 'ASS_INVALID_TIMESTAMP');
       },

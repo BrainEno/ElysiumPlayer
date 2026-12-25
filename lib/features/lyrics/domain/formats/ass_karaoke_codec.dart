@@ -51,8 +51,10 @@ class AssStylePreset {
 ///
 /// Parses `[Script Info]` metadata and `[Events]` `Dialogue:` lines including
 /// `\k`, `\kf`, `\ko`, and `\K` karaoke centisecond tags into exact
-/// [LyricWordTiming] lists, and serializes [LyricDocument] back into standards-
-/// compliant ASS ready for KTV/FFmpeg/libass rendering.
+/// [LyricWordTiming] lists, distinguishes plain subtitles from karaoke lines,
+/// preserves `\N`/`\n` line breaks, `\h` hard spaces, and escaped `\{`/`\}`
+/// literal braces, and emits structured diagnostics on karaoke overflow or
+/// malformed events.
 class AssKaraokeCodec implements LyricFormatCodec {
   final AssStylePreset stylePreset;
 
@@ -64,9 +66,10 @@ class AssKaraokeCodec implements LyricFormatCodec {
   static final RegExp _assTimeRegex = RegExp(
     r'^(\d{1,2}):(\d{2}):(\d{2})[.:](\d{2,3})$',
   );
-
-  static final RegExp _overrideBlockRegex = RegExp(r'\{([^}]*)\}');
   static final RegExp _karaokeTagRegex = RegExp(r'\\(?:kf|ko|K|k)(\d+)');
+  static final RegExp _controlCharsRegex = RegExp(
+    r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]',
+  );
 
   @override
   LyricParseResult parse(String input, {String defaultLanguage = 'und'}) {
@@ -176,6 +179,9 @@ class AssKaraokeCodec implements LyricFormatCodec {
           continue;
         }
 
+        final safeEnd = endTime > startTime
+            ? endTime
+            : startTime + const Duration(milliseconds: 200);
         final styleName = styleIdx >= 0 ? fields[styleIdx].trim() : '';
         final isChorus = styleName.toLowerCase().contains('chorus');
         final rawText = fields[textIdx];
@@ -183,7 +189,9 @@ class AssKaraokeCodec implements LyricFormatCodec {
         final parsedText = _parseAssTextAndKaraoke(
           rawText: rawText,
           lineStart: startTime,
-          lineEnd: endTime,
+          lineEnd: safeEnd,
+          lineNumber: lineNo,
+          diagnostics: diagnostics,
         );
         if (parsedText.plainText.isEmpty) continue;
 
@@ -191,9 +199,7 @@ class AssKaraokeCodec implements LyricFormatCodec {
           LyricLine(
             text: parsedText.plainText,
             startTime: startTime,
-            endTime: endTime > startTime
-                ? endTime
-                : startTime + const Duration(milliseconds: 200),
+            endTime: safeEnd,
             isChorus: isChorus,
             words: parsedText.words,
             confidenceSource: LyricConfidenceSource.unscored,
@@ -238,12 +244,12 @@ class AssKaraokeCodec implements LyricFormatCodec {
     final out = <String>[
       '[Script Info]',
       'ScriptType: v4.00+',
-      'Title: ${meta.title ?? 'ElysiumPlayer Karaoke Lyrics'}',
+      'Title: ${_sanitizeHeaderValue(meta.title ?? 'ElysiumPlayer Karaoke Lyrics')}',
       if (meta.author != null && meta.author!.isNotEmpty)
-        'Original Script: ${meta.author}',
+        'Original Script: ${_sanitizeHeaderValue(meta.author!)}',
       if ((meta.language ?? document.language).isNotEmpty &&
           (meta.language ?? document.language) != 'und')
-        'Language: ${meta.language ?? document.language}',
+        'Language: ${_sanitizeHeaderValue(meta.language ?? document.language)}',
       'PlayResX: ${stylePreset.playResX}',
       'PlayResY: ${stylePreset.playResY}',
       'WrapStyle: 0',
@@ -270,16 +276,19 @@ class AssKaraokeCodec implements LyricFormatCodec {
     for (final line in document.lines) {
       final start = LyricFormatRegistry.applyOffset(line.startTime, shift);
       final end = LyricFormatRegistry.applyOffset(line.endTime, shift);
+      final safeEnd = end > start
+          ? end
+          : start + const Duration(milliseconds: 200);
       final style = line.isChorus
           ? stylePreset.chorusStyleName
           : stylePreset.defaultStyleName;
 
       final textPayload = options.includeWordTimings && line.words.isNotEmpty
-          ? _serializeKaraokeWords(line.words, start, shift)
+          ? _serializeKaraokeWords(line.words, start, safeEnd, shift)
           : _escapeAssText(line.text);
 
       out.add(
-        'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},'
+        'Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(safeEnd)},'
         '$style,,0,0,0,,$textPayload',
       );
     }
@@ -320,6 +329,7 @@ class AssKaraokeCodec implements LyricFormatCodec {
   String _serializeKaraokeWords(
     List<LyricWordTiming> words,
     Duration lineStart,
+    Duration lineEnd,
     Duration? shift,
   ) {
     final buf = StringBuffer();
@@ -328,18 +338,20 @@ class AssKaraokeCodec implements LyricFormatCodec {
 
     for (var i = 0; i < words.length; i++) {
       final w = words[i];
-      final wStart = LyricFormatRegistry.applyOffset(w.start, shift);
-      final wEnd = LyricFormatRegistry.applyOffset(w.end, shift);
+      var wStart = LyricFormatRegistry.applyOffset(w.start, shift);
+      var wEnd = LyricFormatRegistry.applyOffset(w.end, shift);
+      if (wStart < lineStart) wStart = lineStart;
+      if (wEnd > lineEnd) wEnd = lineEnd;
 
       if (wStart > cursor) {
         final gapCs = ((wStart - cursor).inMilliseconds / 10).round();
         if (gapCs > 0) {
           buf.write('{$tag$gapCs}');
-          cursor = wStart;
+          cursor = cursor + Duration(milliseconds: gapCs * 10);
         }
       }
 
-      final durMs = math.max(10, (wEnd - wStart).inMilliseconds);
+      final durMs = math.max(10, (wEnd - cursor).inMilliseconds);
       final durCs = math.max(1, (durMs / 10).round());
       final escaped = _escapeAssText(w.text);
       final trailingSpace =
@@ -350,73 +362,175 @@ class AssKaraokeCodec implements LyricFormatCodec {
           ? ' '
           : '';
       buf.write('{$tag$durCs}$escaped$trailingSpace');
-      cursor = wEnd > cursor
-          ? wEnd
-          : cursor + Duration(milliseconds: durCs * 10);
+      cursor = cursor + Duration(milliseconds: durCs * 10);
     }
 
     return buf.toString();
   }
 
+  /// Scans ASS dialogue text character-by-character so escaped braces (`\{`,
+  /// `\}`), hard/soft line breaks (`\N`, `\n`), hard spaces (`\h`), non-karaoke
+  /// style overrides, and combined karaoke tags (`\k`/`\kf`/`\ko`/`\K`) are all
+  /// parsed accurately without corrupting ordinary lyric punctuation.
   ({String plainText, List<LyricWordTiming> words}) _parseAssTextAndKaraoke({
     required String rawText,
     required Duration lineStart,
     required Duration lineEnd,
+    required int lineNumber,
+    required List<LyricFormatDiagnostic> diagnostics,
   }) {
-    final matches = _overrideBlockRegex.allMatches(rawText).toList();
-    if (matches.isEmpty) {
-      return (plainText: _unescapeAssText(rawText).trim(), words: const []);
-    }
-
+    final tokens = _tokenizeAssText(rawText);
     final words = <LyricWordTiming>[];
     final plainBuf = StringBuffer();
     var cursor = lineStart;
     var foundKaraokeTag = false;
-    var textPos = 0;
+    var overflowReported = false;
+    Duration? pendingKaraokeDur;
 
-    for (var i = 0; i < matches.length; i++) {
-      final m = matches[i];
-      if (m.start > textPos) {
-        final before = _unescapeAssText(rawText.substring(textPos, m.start));
-        plainBuf.write(before);
+    void flushPendingText(String text) {
+      plainBuf.write(text);
+      final dur = pendingKaraokeDur;
+      if (dur == null) return;
+      pendingKaraokeDur = null;
+
+      final rawStart = cursor;
+      final rawEnd = cursor + dur;
+      if (rawEnd > lineEnd && !overflowReported) {
+        overflowReported = true;
+        diagnostics.add(
+          LyricFormatDiagnostic(
+            lineNumber: lineNumber,
+            severity: LyricDiagnosticSeverity.warning,
+            code: 'ASS_KARAOKE_OVERFLOW',
+            message:
+                'Karaoke tag timing exceeds Dialogue end '
+                '(${formatAssTimestamp(rawEnd)} > ${formatAssTimestamp(lineEnd)}); '
+                'clamped to line bounds',
+          ),
+        );
       }
 
-      final tagBody = m.group(1)!;
-      final nextStart = i + 1 < matches.length
-          ? matches[i + 1].start
-          : rawText.length;
-      final chunk = _unescapeAssText(rawText.substring(m.end, nextStart));
-
-      final kMatches = _karaokeTagRegex.allMatches(tagBody).toList();
-      if (kMatches.isNotEmpty) {
-        foundKaraokeTag = true;
-        var totalCs = 0;
-        for (final km in kMatches) {
-          totalCs += int.parse(km.group(1)!);
-        }
-        final dur = Duration(milliseconds: totalCs * 10);
-        final wordEnd = cursor + dur;
-        final trimmed = chunk.trim();
-        if (trimmed.isNotEmpty) {
-          words.add(
-            LyricWordTiming(
-              text: trimmed,
-              start: cursor,
-              end: wordEnd <= lineEnd ? wordEnd : lineEnd,
-            ),
-          );
-        }
-        cursor = wordEnd;
+      final clampedStart = rawStart <= lineEnd ? rawStart : lineEnd;
+      final clampedEnd = rawEnd <= lineEnd ? rawEnd : lineEnd;
+      final trimmed = text.trim();
+      if (trimmed.isNotEmpty) {
+        words.add(
+          LyricWordTiming(
+            text: trimmed,
+            start: clampedStart,
+            end: clampedEnd >= clampedStart ? clampedEnd : clampedStart,
+          ),
+        );
       }
+      cursor = rawEnd;
+    }
 
-      plainBuf.write(chunk);
-      textPos = nextStart;
+    for (final token in tokens) {
+      if (token.isOverrideBlock) {
+        final kMatches = _karaokeTagRegex.allMatches(token.value).toList();
+        if (kMatches.isNotEmpty) {
+          // If a previous karaoke tag had no following text (blank/silent slot),
+          // advance the cursor before starting this new karaoke segment.
+          if (pendingKaraokeDur != null) {
+            cursor += pendingKaraokeDur!;
+            pendingKaraokeDur = null;
+          }
+          foundKaraokeTag = true;
+          var totalCs = 0;
+          for (final km in kMatches) {
+            totalCs += int.parse(km.group(1)!);
+          }
+          pendingKaraokeDur = Duration(milliseconds: totalCs * 10);
+        }
+      } else {
+        flushPendingText(token.value);
+      }
+    }
+
+    // Trailing blank karaoke slot (e.g., `{\k50}` at end of line).
+    if (pendingKaraokeDur != null) {
+      cursor += pendingKaraokeDur!;
+      pendingKaraokeDur = null;
     }
 
     return (
-      plainText: plainBuf.toString().replaceAll(RegExp(r'\s+'), ' ').trim(),
+      plainText: _normalizeAssPlainText(plainBuf.toString()),
       words: foundKaraokeTag ? words : const [],
     );
+  }
+
+  /// Splits [rawText] into plain text chunks (with `\{`, `\}`, `\N`, `\n`, `\h`
+  /// unescaped) and unescaped `{...}` override blocks.
+  static List<({bool isOverrideBlock, String value})> _tokenizeAssText(
+    String rawText,
+  ) {
+    final out = <({bool isOverrideBlock, String value})>[];
+    final buf = StringBuffer();
+    var i = 0;
+
+    void flushText() {
+      if (buf.isNotEmpty) {
+        out.add((isOverrideBlock: false, value: buf.toString()));
+        buf.clear();
+      }
+    }
+
+    while (i < rawText.length) {
+      final ch = rawText[i];
+      if (ch == r'\' && i + 1 < rawText.length) {
+        final next = rawText[i + 1];
+        if (next == 'N' || next == 'n') {
+          buf.write('\n');
+          i += 2;
+          continue;
+        }
+        if (next == 'h') {
+          buf.write('\u00A0');
+          i += 2;
+          continue;
+        }
+        if (next == '{' || next == '}') {
+          buf.write(next);
+          i += 2;
+          continue;
+        }
+      }
+
+      if (ch == '{') {
+        final close = rawText.indexOf('}', i + 1);
+        if (close > i) {
+          final body = rawText.substring(i + 1, close);
+          if (body.contains(r'\')) {
+            // Genuine ASS override tag block (e.g., {\kf40}, {\i1}, {\an8}).
+            flushText();
+            out.add((isOverrideBlock: true, value: body));
+          } else {
+            // Non-tag braces without any backslash override (e.g., ordinary
+            // lyric text or comment): keep as literal text only if not empty,
+            // avoiding accidental stripping of unescaped braces in plain lyrics.
+            buf.write('{$body}');
+          }
+          i = close + 1;
+          continue;
+        }
+      }
+
+      buf.write(ch);
+      i++;
+    }
+
+    flushText();
+    return out;
+  }
+
+  static String _normalizeAssPlainText(String raw) {
+    // Preserve explicit line breaks (\n) and non-breaking spaces (\u00A0),
+    // collapsing only repeated ASCII spaces/tabs per line.
+    final lines = raw.split('\n');
+    return lines
+        .map((l) => l.replaceAll(RegExp(r'[ \t]+'), ' ').trim())
+        .where((l) => l.isNotEmpty)
+        .join('\n');
   }
 
   static List<String> _splitAssFields(String payload, int fieldCount) {
@@ -432,11 +546,20 @@ class AssKaraokeCodec implements LyricFormatCodec {
     return result;
   }
 
-  static String _escapeAssText(String text) =>
-      text.replaceAll('\r\n', r'\N').replaceAll('\n', r'\N');
+  static String _sanitizeHeaderValue(String value) => value
+      .replaceAll(_controlCharsRegex, '')
+      .replaceAll('\r', ' ')
+      .replaceAll('\n', ' ')
+      .trim();
 
-  static String _unescapeAssText(String text) =>
-      text.replaceAll(r'\N', ' ').replaceAll(r'\n', ' ').replaceAll(r'\h', ' ');
+  static String _escapeAssText(String text) => text
+      .replaceAll(_controlCharsRegex, '')
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .replaceAll('{', r'\{')
+      .replaceAll('}', r'\}')
+      .replaceAll('\n', r'\N')
+      .replaceAll('\u00A0', r'\h');
 
   static bool _needsSpace(String a, String b) {
     if (a.isEmpty || b.isEmpty) return false;
