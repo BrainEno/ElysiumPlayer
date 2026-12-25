@@ -1,19 +1,28 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/formats/karaoke_word_timing_polisher.dart';
 import '../../domain/formats/lyric_format_codec.dart';
+import 'atomic_file_transaction.dart';
+import 'windows_replace_file_api.dart';
+
+export 'atomic_file_transaction.dart';
+export 'windows_replace_file_api.dart';
 
 /// Stage identifier for injectable file operations and fault-injection tests.
 enum AtomicReplaceStage {
   writeTemp,
+  writeJournal,
   renameDirect,
+  replaceNative,
   backupExisting,
   renameTempToTarget,
   restoreBackup,
   cleanupTemp,
   cleanupBackup,
+  cleanupJournal,
 }
 
 /// Low-level file-system adapter used by [MultiformatLyricFileIo] so atomic
@@ -32,8 +41,18 @@ abstract class AtomicFileSystemOps {
   Future<void> delete(String path);
 }
 
-/// Default `dart:io` implementation of [AtomicFileSystemOps].
-class LocalAtomicFileSystemOps implements AtomicFileSystemOps {
+/// Extended file-system adapter supporting byte reads and sibling listing for
+/// SHA-256 verification and crash-recovery scanning.
+abstract class TransactionalFileSystemOps extends AtomicFileSystemOps {
+  Future<List<int>> readBytes(String path);
+
+  Future<String> readString(String path);
+
+  Future<List<String>> listSiblingPaths(String directoryPath);
+}
+
+/// Default `dart:io` implementation of [TransactionalFileSystemOps].
+class LocalAtomicFileSystemOps implements TransactionalFileSystemOps {
   const LocalAtomicFileSystemOps();
 
   @override
@@ -62,6 +81,25 @@ class LocalAtomicFileSystemOps implements AtomicFileSystemOps {
       await file.delete();
     }
   }
+
+  @override
+  Future<List<int>> readBytes(String path) => File(path).readAsBytes();
+
+  @override
+  Future<String> readString(String path) => File(path).readAsString();
+
+  @override
+  Future<List<String>> listSiblingPaths(String directoryPath) async {
+    final dir = Directory(directoryPath);
+    if (!await dir.exists()) return const <String>[];
+    final result = <String>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File) {
+        result.add(entity.path);
+      }
+    }
+    return result;
+  }
 }
 
 /// Non-fatal cleanup warning emitted when post-commit sidecar deletion fails
@@ -69,22 +107,47 @@ class LocalAtomicFileSystemOps implements AtomicFileSystemOps {
 typedef AtomicCleanupWarningHandler =
     void Function(AtomicReplaceStage stage, String path, Object error);
 
-/// Data-layer file I/O adapter for reading, writing, and batch-converting
-/// multi-format lyric files (`.lrc`, `.elrc`, `.ass`, `.srt`, `.vtt`, `.ttml`).
+/// Data-layer file I/O adapter for reading, writing, recovering, and
+/// batch-converting multi-format lyric files (`.lrc`, `.elrc`, `.ass`, `.srt`,
+/// `.vtt`, `.ttml`).
 ///
-/// Guarantees that replacing an existing lyric file never deletes the original
-/// before a verified replacement is in place:
-/// - On POSIX, writes & flushes a unique sibling temporary file and performs an
-///   atomic `rename(2)` directly over the target.
-/// - On Windows (or when direct overwrite rename is rejected on an existing
-///   target), renames the existing target to a unique sibling backup first,
-///   then renames the flushed temp file into place, and automatically rolls
-///   back the backup if the second rename fails.
+/// ### Concurrency & Locking Scope
+/// - All write entrypoints ([writeFile], [writeRawAtomically], [convertFile])
+///   and [recoverFile] are serialized per canonical target path via an
+///   **in-process** [PathKeyedAsyncLock] (FIFO per target; parallel across
+///   distinct targets; normalized for Windows separators & case-insensitivity).
+/// - This lock is **in-process only** (single Dart isolate). It does **NOT**
+///   guarantee cross-process or cross-isolate mutual exclusion.
+///
+/// ### Durability & Failure Guarantees (Explicit Boundaries)
+/// 1. **Runtime exception recovery**: Verified bit-for-bit via SHA-256. If
+///    rollback fails or an external file appears at the target, the `.bak`
+///    file and transaction journal are preserved and an
+///    [AtomicFileTransactionException] with `manualInterventionRequired: true`
+///    is thrown.
+/// 2. **Process-crash recovery**: On Windows, replacing an existing file uses
+///    native `kernel32.dll!ReplaceFileW` (single Win32 call preserving file
+///    metadata/ACLs without a user-space missing-target gap) paired with a
+///    flushed sibling transaction journal (`<target>.elysium_tx.json`). Even
+///    when falling back to journaled backup-and-swap, the journal is flushed
+///    prior to displacing the target so [recoverFile] / [recoverDirectory] can
+///    safely and idempotently reconcile incomplete transactions on restart.
+/// 3. **Sudden power-loss durability**: **NOT guaranteed.** `File.writeAsString`
+///    with `flush: true` and `ReplaceFileW` do not issue a full OS volume /
+///    parent-directory `fsync` barrier, so storage write-back caches can still
+///    reorder or lose dirty pages during an abrupt power loss.
 class MultiformatLyricFileIo {
+  /// Default process-wide keyed lock shared by `const MultiformatLyricFileIo()`
+  /// instances so independent callers in the same isolate serialize writes to
+  /// the same target file.
+  static final PathKeyedAsyncLock defaultPathLock = PathKeyedAsyncLock();
+
   final LyricFormatRegistry registry;
   final KaraokeWordTimingPolisher polisher;
   final AtomicFileSystemOps fileOps;
   final AtomicCleanupWarningHandler? onCleanupWarning;
+  final PathKeyedAsyncLock? _pathLock;
+  final WindowsFileReplacer? _windowsReplacer;
 
   static int _tempSequence = 0;
   static final math.Random _random = math.Random();
@@ -94,15 +157,33 @@ class MultiformatLyricFileIo {
     this.polisher = const KaraokeWordTimingPolisher(),
     this.fileOps = const LocalAtomicFileSystemOps(),
     this.onCleanupWarning,
-  });
+    PathKeyedAsyncLock? pathLock,
+    WindowsFileReplacer? windowsReplacer,
+  }) : _pathLock = pathLock,
+       _windowsReplacer = windowsReplacer;
+
+  PathKeyedAsyncLock get pathLock => _pathLock ?? defaultPathLock;
+
+  WindowsFileReplacer? get _effectiveWindowsReplacer {
+    if (_windowsReplacer != null) {
+      return _windowsReplacer.isSupported ? _windowsReplacer : null;
+    }
+    if (fileOps is LocalAtomicFileSystemOps && Platform.isWindows) {
+      return const Win32Kernel32FileReplacer();
+    }
+    return null;
+  }
+
+  /// Returns the deterministic sibling journal path for [targetPath].
+  static String journalPathFor(String targetPath) =>
+      '$targetPath$atomicTransactionJournalSuffix';
 
   /// Reads and auto-parses a lyric file from [path].
   Future<LyricParseResult> readFile(
     String path, {
     String defaultLanguage = 'und',
   }) async {
-    final file = File(path);
-    final raw = await file.readAsString();
+    final raw = await _readString(path);
     return registry.parseAuto(
       raw,
       fileName: _basename(path),
@@ -112,13 +193,8 @@ class MultiformatLyricFileIo {
 
   /// Safely and atomically serializes [document] in [format] to [path].
   ///
-  /// The original file at [path] is never deleted prior to replacement:
-  /// - Temp and backup files are created in the same parent directory with
-  ///   PID + microsecond + monotonic counter + random nonce suffixes to avoid
-  ///   concurrent collisions and cross-filesystem moves.
-  /// - Any failure during temp write, backup move, or target replacement
-  ///   preserves (or restores) the original file at [path] and cleans up the
-  ///   temporary file.
+  /// Serialized per canonical [path] through [pathLock] via
+  /// [writeRawAtomically].
   Future<void> writeFile({
     required String path,
     required LyricDocument document,
@@ -136,74 +212,275 @@ class MultiformatLyricFileIo {
     await writeRawAtomically(path: path, content: content);
   }
 
-  /// Low-level safe atomic text write used by [writeFile] and directly
-  /// testable under fault injection.
+  /// Low-level safe atomic text write serialized per canonical [path].
   Future<void> writeRawAtomically({
+    required String path,
+    required String content,
+  }) {
+    return pathLock.synchronized(
+      path,
+      () => _writeRawAtomicallyLocked(path: path, content: content),
+      isWindows: fileOps.isWindows,
+    );
+  }
+
+  Future<void> _writeRawAtomicallyLocked({
     required String path,
     required String content,
   }) async {
     await fileOps.createParentDirectory(path);
 
+    // If a previous transaction left a pending journal, reconcile it first
+    // so we never clobber an unrecovered original or delete a live backup.
+    final journalPath = journalPathFor(path);
+    if (await fileOps.exists(journalPath)) {
+      final recovery = await _recoverFileLocked(path);
+      if (recovery.manualInterventionRequired) {
+        final err = StateError(
+          'Pending incomplete transaction requires manual intervention before '
+          'writing to $path: ${recovery.summary}',
+        );
+        throw AtomicFileTransactionException(
+          state: AtomicFileTransactionState.manualInterventionRequired,
+          targetPath: path,
+          backupPath: recovery.backupPath,
+          journalPath: journalPath,
+          primaryError: err,
+          primaryStackTrace: StackTrace.current,
+          backupExists: recovery.backupExists,
+          recoveryRequired: true,
+          manualInterventionRequired: true,
+          message: err.message,
+        );
+      }
+    }
+
     final token = _uniqueToken();
     final tmpPath = '$path.$token.tmp';
     final backupPath = '$path.$token.bak';
-    var backupCreated = false;
+    final newBytes = utf8.encode(content);
+    final newSha = sha256Hex(newBytes);
+
     var targetReplaced = false;
+    var journalWritten = false;
+    var keepJournalForRecovery = false;
 
     try {
-      await fileOps.writeStringFlush(tmpPath, content);
+      // 1. Write & flush temp file first; original target is untouched.
+      try {
+        await fileOps.writeStringFlush(tmpPath, content);
+      } catch (writeErr, writeStack) {
+        throw AtomicFileTransactionException(
+          state: AtomicFileTransactionState.tempWriteFailed,
+          targetPath: path,
+          tempPath: tmpPath,
+          primaryError: writeErr,
+          primaryStackTrace: writeStack,
+          message: 'Failed to write and flush temporary lyric file: $writeErr',
+        );
+      }
 
       final targetExists = await fileOps.exists(path);
-      if (!targetExists || !fileOps.isWindows) {
+
+      // 2. Fast path for brand-new target (no existing file to protect).
+      if (!targetExists) {
+        try {
+          await fileOps.rename(tmpPath, path);
+          targetReplaced = true;
+          return;
+        } catch (renameErr, renameStack) {
+          throw AtomicFileTransactionException(
+            state: AtomicFileTransactionState.tempWriteFailed,
+            targetPath: path,
+            tempPath: tmpPath,
+            primaryError: renameErr,
+            primaryStackTrace: renameStack,
+            message: 'Failed to move new lyric file into place: $renameErr',
+          );
+        }
+      }
+
+      // 3. Target exists: capture original digest before any destructive step.
+      final List<int> originalBytes;
+      try {
+        originalBytes = await _readBytes(path);
+      } catch (readErr, readStack) {
+        throw AtomicFileTransactionException(
+          state: AtomicFileTransactionState.backupMoveFailed,
+          targetPath: path,
+          tempPath: tmpPath,
+          primaryError: readErr,
+          primaryStackTrace: readStack,
+          message:
+              'Failed to read existing lyric file before replacement: $readErr',
+        );
+      }
+      final originalSha = sha256Hex(originalBytes);
+
+      // 4. POSIX direct atomic overwrite (rename(2) is atomic on same volume).
+      if (!fileOps.isWindows) {
         try {
           await fileOps.rename(tmpPath, path);
           targetReplaced = true;
           return;
         } on FileSystemException {
-          if (!targetExists) rethrow;
-          // Fall through to safe backup-and-swap when direct overwrite rename
-          // fails on an existing file (e.g., Windows sharing/replace policy).
+          // Fall through to journaled backup-and-swap (e.g., EXDEV).
         }
       }
 
-      // Safe backup-and-swap: move original to unique backup BEFORE moving tmp
-      // into place so the original is never deleted prior to swap completion.
-      await fileOps.rename(path, backupPath);
-      backupCreated = true;
+      // 5. Persist transaction journal BEFORE displacing the target so crashes
+      //    or rollback failures leave an explicit, machine-readable recovery
+      //    record pointing to backupPath & expected SHA-256 digests.
+      final journal = AtomicTransactionJournal(
+        transactionId: token,
+        targetPath: path,
+        tempPath: tmpPath,
+        backupPath: backupPath,
+        originalSha256: originalSha,
+        originalSizeBytes: originalBytes.length,
+        newSha256: newSha,
+        newSizeBytes: newBytes.length,
+        phase: AtomicTransactionPhase.prepared,
+        createdAtUtc: DateTime.now().toUtc().toIso8601String(),
+      );
+      try {
+        await fileOps.writeStringFlush(journalPath, journal.toJsonString());
+        journalWritten = true;
+      } catch (journalErr, journalStack) {
+        throw AtomicFileTransactionException(
+          state: AtomicFileTransactionState.journalWriteFailed,
+          targetPath: path,
+          tempPath: tmpPath,
+          journalPath: journalPath,
+          primaryError: journalErr,
+          primaryStackTrace: journalStack,
+          message:
+              'Failed to persist transaction journal prior to replacement '
+              '(original file remains untouched): $journalErr',
+        );
+      }
+
+      // 6. Windows native single-call replacement via kernel32!ReplaceFileW
+      //    when supported (eliminates user-space target-missing window and
+      //    preserves NTFS metadata/ACLs).
+      final winReplacer = fileOps.isWindows ? _effectiveWindowsReplacer : null;
+      if (winReplacer != null) {
+        final nativeResult = winReplacer.replaceFile(
+          replacedPath: path,
+          replacementPath: tmpPath,
+          backupPath: backupPath,
+        );
+        if (nativeResult.succeeded) {
+          targetReplaced = true;
+          await _bestEffortDeleteJournal(journalPath);
+          journalWritten = false;
+          await _bestEffortDeleteBackupAfterCommit(backupPath);
+          return;
+        }
+
+        final primaryErr = FileSystemException(
+          nativeResult.message,
+          path,
+          OSError(nativeResult.message, nativeResult.win32ErrorCode),
+        );
+        final primaryStack = StackTrace.current;
+
+        if (nativeResult.originalIntact &&
+            await _verifyFileMatchesSha(path, originalSha)) {
+          await _bestEffortDeleteJournal(journalPath);
+          journalWritten = false;
+          throw AtomicFileTransactionException(
+            state: AtomicFileTransactionState.backupMoveFailed,
+            targetPath: path,
+            tempPath: tmpPath,
+            backupPath: backupPath,
+            primaryError: primaryErr,
+            primaryStackTrace: primaryStack,
+            backupExists: await fileOps.exists(backupPath),
+            message: nativeResult.message,
+          );
+        }
+
+        // ReplaceFileW may have displaced the original into backupPath
+        // (e.g., ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 = 1176). Run verified
+        // rollback protocol. Mark keepJournalForRecovery = true BEFORE calling
+        // _rollbackOrThrow (which always throws, and deletes the journal itself
+        // if and only if rollback succeeds bit-for-bit).
+        keepJournalForRecovery = true;
+        await _rollbackOrThrow(
+          path: path,
+          tmpPath: tmpPath,
+          backupPath: backupPath,
+          journalPath: journalPath,
+          journal: journal,
+          originalSha: originalSha,
+          primaryError: primaryErr,
+          primaryStack: primaryStack,
+        );
+      }
+
+      // 7. Journaled backup-and-swap (fallback when native ReplaceFileW is
+      //    unavailable, disabled in fault-injection tests, or POSIX EXDEV).
+      try {
+        await fileOps.rename(path, backupPath);
+      } catch (backupErr, backupStack) {
+        await _bestEffortDeleteJournal(journalPath);
+        journalWritten = false;
+        throw AtomicFileTransactionException(
+          state: AtomicFileTransactionState.backupMoveFailed,
+          targetPath: path,
+          tempPath: tmpPath,
+          backupPath: backupPath,
+          primaryError: backupErr,
+          primaryStackTrace: backupStack,
+          backupExists: await fileOps.exists(backupPath),
+          message:
+              'Failed to move existing target to backup path (original file '
+              'remains untouched): $backupErr',
+        );
+      }
+
+      // Best-effort advance journal phase to backedUp; prepared journal on
+      // disk already contains backupPath + digests for crash recovery.
+      try {
+        await fileOps.writeStringFlush(
+          journalPath,
+          journal
+              .copyWith(phase: AtomicTransactionPhase.backedUp)
+              .toJsonString(),
+        );
+      } catch (phaseErr) {
+        onCleanupWarning?.call(
+          AtomicReplaceStage.writeJournal,
+          journalPath,
+          phaseErr,
+        );
+      }
 
       try {
         await fileOps.rename(tmpPath, path);
         targetReplaced = true;
       } catch (replaceError, replaceStack) {
-        // Roll back the original file immediately so data is never lost.
-        try {
-          if (await fileOps.exists(backupPath) && !await fileOps.exists(path)) {
-            await fileOps.rename(backupPath, path);
-            backupCreated = false;
-          }
-        } catch (rollbackError) {
-          onCleanupWarning?.call(
-            AtomicReplaceStage.restoreBackup,
-            backupPath,
-            rollbackError,
-          );
-        }
-        Error.throwWithStackTrace(replaceError, replaceStack);
+        // Mark keepJournalForRecovery = true BEFORE _rollbackOrThrow (which
+        // always throws, and deletes the journal itself only when rollback is
+        // verified bit-for-bit).
+        keepJournalForRecovery = true;
+        await _rollbackOrThrow(
+          path: path,
+          tmpPath: tmpPath,
+          backupPath: backupPath,
+          journalPath: journalPath,
+          journal: journal,
+          originalSha: originalSha,
+          primaryError: replaceError,
+          primaryStack: replaceStack,
+        );
       }
 
-      // Target has been safely replaced; remove the backup sidecar.
-      if (backupCreated) {
-        try {
-          await fileOps.delete(backupPath);
-          backupCreated = false;
-        } catch (cleanupError) {
-          onCleanupWarning?.call(
-            AtomicReplaceStage.cleanupBackup,
-            backupPath,
-            cleanupError,
-          );
-        }
-      }
+      // Target has been safely replaced; remove journal and backup sidecar.
+      await _bestEffortDeleteJournal(journalPath);
+      journalWritten = false;
+      await _bestEffortDeleteBackupAfterCommit(backupPath);
     } finally {
       if (!targetReplaced) {
         try {
@@ -217,7 +494,484 @@ class MultiformatLyricFileIo {
             cleanupError,
           );
         }
+        if (journalWritten && !keepJournalForRecovery) {
+          await _bestEffortDeleteJournal(journalPath);
+        }
       }
+    }
+  }
+
+  /// Attempts verified bit-for-bit rollback from [backupPath] to [path] and
+  /// ALWAYS throws an [AtomicFileTransactionException] describing the exact
+  /// post-failure state.
+  ///
+  /// Never deletes [backupPath] unless [path] is confirmed restored with
+  /// matching [originalSha].
+  Future<Never> _rollbackOrThrow({
+    required String path,
+    required String tmpPath,
+    required String backupPath,
+    required String journalPath,
+    required AtomicTransactionJournal journal,
+    required String originalSha,
+    required Object primaryError,
+    required StackTrace primaryStack,
+  }) async {
+    Object? rollbackError;
+    StackTrace? rollbackStack;
+    var verifiedRestored = false;
+
+    try {
+      final targetReappeared = await fileOps.exists(path);
+      final backupPresent = await fileOps.exists(backupPath);
+
+      if (targetReappeared) {
+        // Another process created/wrote target during the swap window.
+        // Check if target already holds the exact original bytes; otherwise
+        // refuse to overwrite target AND preserve backupPath!
+        if (await _verifyFileMatchesSha(path, originalSha)) {
+          verifiedRestored = true;
+        } else {
+          throw FileSystemException(
+            'External file appeared at target path during rollback; refusing '
+            'to overwrite target and preserving backup at $backupPath.',
+            path,
+          );
+        }
+      } else if (!backupPresent) {
+        throw FileSystemException(
+          'Backup file missing during rollback: $backupPath',
+          backupPath,
+        );
+      } else {
+        // Verify backup is readable before renaming it back.
+        final backupBytes = await _readBytes(backupPath);
+        if (sha256Hex(backupBytes) != originalSha) {
+          throw FileSystemException(
+            'Backup file checksum mismatch during rollback; preserving backup '
+            'for manual inspection.',
+            backupPath,
+          );
+        }
+        await fileOps.rename(backupPath, path);
+        // Only declare rollback successful after verifying target content!
+        verifiedRestored = await _verifyFileMatchesSha(path, originalSha);
+        if (!verifiedRestored) {
+          throw FileSystemException(
+            'Post-rollback verification failed: target content does not match '
+            'original SHA-256.',
+            path,
+          );
+        }
+      }
+    } catch (err, st) {
+      rollbackError = err;
+      rollbackStack = st;
+    }
+
+    if (verifiedRestored) {
+      await _bestEffortDeleteJournal(journalPath);
+      throw AtomicFileTransactionException(
+        state: AtomicFileTransactionState.replaceFailedRolledBack,
+        targetPath: path,
+        backupPath: backupPath,
+        tempPath: tmpPath,
+        journalPath: journalPath,
+        primaryError: primaryError,
+        primaryStackTrace: primaryStack,
+        backupExists: await fileOps.exists(backupPath),
+        recoveryRequired: false,
+        manualInterventionRequired: false,
+        message:
+            'Target replacement failed; original file was verified and '
+            'restored bit-for-bit: $primaryError',
+      );
+    }
+
+    // Rollback FAILED: preserve backup AND persist rollbackFailed journal!
+    try {
+      await fileOps.writeStringFlush(
+        journalPath,
+        journal
+            .copyWith(phase: AtomicTransactionPhase.rollbackFailed)
+            .toJsonString(),
+      );
+    } catch (_) {
+      // Existing prepared/backedUp journal remains on disk if update fails.
+    }
+
+    final backupStillExists = await fileOps.exists(backupPath);
+    throw AtomicFileTransactionException(
+      state: AtomicFileTransactionState.replaceFailedRollbackFailed,
+      targetPath: path,
+      backupPath: backupPath,
+      tempPath: tmpPath,
+      journalPath: journalPath,
+      primaryError: primaryError,
+      primaryStackTrace: primaryStack,
+      rollbackError: rollbackError,
+      rollbackStackTrace: rollbackStack,
+      backupExists: backupStillExists,
+      recoveryRequired: true,
+      manualInterventionRequired: true,
+      message:
+          'Target replacement failed AND rollback failed. Original backup '
+          'preserved at $backupPath (exists=$backupStillExists). '
+          'Primary error: $primaryError; Rollback error: $rollbackError',
+    );
+  }
+
+  /// Inspects [targetPath], its sibling transaction journal, and any backup
+  /// files without mutating disk state.
+  Future<AtomicRecoveryInspection> inspectRecoveryState(
+    String targetPath,
+  ) async {
+    final journalPath = journalPathFor(targetPath);
+    final hasJournal = await fileOps.exists(journalPath);
+    AtomicTransactionJournal? journal;
+    var corruptJournal = false;
+
+    if (hasJournal) {
+      try {
+        final raw = await _readString(journalPath);
+        journal = AtomicTransactionJournal.tryParse(raw);
+        if (journal == null) corruptJournal = true;
+      } catch (_) {
+        corruptJournal = true;
+      }
+    }
+
+    final orphanedBackups = await _findOrphanedBackups(
+      targetPath,
+      knownBackupPath: journal?.backupPath,
+    );
+
+    final targetExists = await fileOps.exists(targetPath);
+    String? targetSha;
+    if (targetExists) {
+      try {
+        targetSha = sha256Hex(await _readBytes(targetPath));
+      } catch (_) {
+        targetSha = null;
+      }
+    }
+
+    if (corruptJournal) {
+      return AtomicRecoveryInspection(
+        targetPath: targetPath,
+        journalPath: journalPath,
+        hasPendingTransaction: true,
+        journal: null,
+        targetVersion: targetExists
+            ? AtomicTargetContentVersion.externalOrUnknown
+            : AtomicTargetContentVersion.missing,
+        backupExists: orphanedBackups.isNotEmpty,
+        backupPath: orphanedBackups.isNotEmpty ? orphanedBackups.first : null,
+        recoveryRequired: true,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: orphanedBackups.isNotEmpty
+            ? orphanedBackups.first
+            : (targetExists ? targetPath : null),
+        orphanedBackupPaths: orphanedBackups,
+        summary:
+            'Corrupt or unreadable transaction journal at $journalPath; '
+            'manual intervention required (backups preserved).',
+      );
+    }
+
+    if (journal == null) {
+      final hasOrphans = orphanedBackups.isNotEmpty;
+      return AtomicRecoveryInspection(
+        targetPath: targetPath,
+        journalPath: journalPath,
+        hasPendingTransaction: false,
+        journal: null,
+        targetVersion: targetExists
+            ? AtomicTargetContentVersion.original
+            : AtomicTargetContentVersion.missing,
+        backupExists: hasOrphans,
+        backupPath: hasOrphans ? orphanedBackups.first : null,
+        recoveryRequired: false,
+        manualInterventionRequired: hasOrphans && !targetExists,
+        authoritativeOriginalLocation: targetExists
+            ? targetPath
+            : (hasOrphans ? orphanedBackups.first : null),
+        orphanedBackupPaths: orphanedBackups,
+        summary: hasOrphans
+            ? 'No pending journal; ambiguous orphaned backup(s) preserved '
+                  'without auto-deletion.'
+            : 'Healthy; no pending transaction.',
+      );
+    }
+
+    final backupExists = await fileOps.exists(journal.backupPath);
+    final AtomicTargetContentVersion targetVersion;
+    if (!targetExists) {
+      targetVersion = AtomicTargetContentVersion.missing;
+    } else if (targetSha != null && targetSha == journal.newSha256) {
+      targetVersion = AtomicTargetContentVersion.updated;
+    } else if (targetSha != null && targetSha == journal.originalSha256) {
+      targetVersion = AtomicTargetContentVersion.original;
+    } else {
+      targetVersion = AtomicTargetContentVersion.externalOrUnknown;
+    }
+
+    final String? originalLocation;
+    if (targetVersion == AtomicTargetContentVersion.original) {
+      originalLocation = targetPath;
+    } else if (backupExists) {
+      originalLocation = journal.backupPath;
+    } else {
+      originalLocation = null;
+    }
+
+    final manualRequired =
+        (targetVersion == AtomicTargetContentVersion.externalOrUnknown &&
+            backupExists) ||
+        (targetVersion == AtomicTargetContentVersion.missing && !backupExists);
+
+    return AtomicRecoveryInspection(
+      targetPath: targetPath,
+      journalPath: journalPath,
+      hasPendingTransaction: true,
+      journal: journal,
+      targetVersion: targetVersion,
+      backupExists: backupExists,
+      backupPath: journal.backupPath,
+      recoveryRequired: true,
+      manualInterventionRequired: manualRequired,
+      authoritativeOriginalLocation: originalLocation,
+      orphanedBackupPaths: orphanedBackups,
+      summary:
+          'Pending transaction ${journal.transactionId} (phase=${journal.phase.name}, '
+          'targetVersion=${targetVersion.name}, backupExists=$backupExists).',
+    );
+  }
+
+  /// Safely and idempotently reconciles any pending transaction for
+  /// [targetPath]. Serialized via [pathLock].
+  Future<AtomicRecoveryResult> recoverFile(String targetPath) {
+    return pathLock.synchronized(
+      targetPath,
+      () => _recoverFileLocked(targetPath),
+      isWindows: fileOps.isWindows,
+    );
+  }
+
+  /// Scans [directoryPath] for pending `*.elysium_tx.json` journals (e.g., on
+  /// application startup) and runs [recoverFile] for each target.
+  Future<List<AtomicRecoveryResult>> recoverDirectory(
+    String directoryPath,
+  ) async {
+    final siblings = await _listSiblingPaths(directoryPath);
+    final results = <AtomicRecoveryResult>[];
+    for (final filePath in siblings) {
+      if (!filePath.endsWith(atomicTransactionJournalSuffix)) continue;
+      final targetPath = filePath.substring(
+        0,
+        filePath.length - atomicTransactionJournalSuffix.length,
+      );
+      results.add(await recoverFile(targetPath));
+    }
+    return results;
+  }
+
+  Future<AtomicRecoveryResult> _recoverFileLocked(String targetPath) async {
+    final inspection = await inspectRecoveryState(targetPath);
+    if (!inspection.hasPendingTransaction) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: inspection.targetVersion,
+        backupExists: inspection.backupExists,
+        backupPath: inspection.backupPath,
+        recoveryPerformed: false,
+        autoRecovered: false,
+        manualInterventionRequired: inspection.manualInterventionRequired,
+        authoritativeOriginalLocation: inspection.authoritativeOriginalLocation,
+        summary: inspection.summary,
+      );
+    }
+
+    final journal = inspection.journal;
+    if (journal == null) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: inspection.targetVersion,
+        backupExists: inspection.backupExists,
+        backupPath: inspection.backupPath,
+        recoveryPerformed: false,
+        autoRecovered: false,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: inspection.authoritativeOriginalLocation,
+        state: AtomicFileTransactionState.manualInterventionRequired,
+        summary: inspection.summary,
+      );
+    }
+
+    final journalPath = inspection.journalPath;
+    final backupPath = journal.backupPath;
+    final tmpPath = journal.tempPath;
+
+    // Case 1: Target already holds the committed NEW version. Clean up journal,
+    // stale temp, and redundant backup.
+    if (inspection.targetVersion == AtomicTargetContentVersion.updated) {
+      await _bestEffortDeleteTemp(tmpPath);
+      await _bestEffortDeleteJournal(journalPath);
+      await _bestEffortDeleteBackupAfterCommit(backupPath);
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.updated,
+        backupExists: await fileOps.exists(backupPath),
+        backupPath: backupPath,
+        recoveryPerformed: true,
+        autoRecovered: true,
+        manualInterventionRequired: false,
+        authoritativeOriginalLocation: targetPath,
+        summary:
+            'Transaction ${journal.transactionId} had already committed new '
+            'content; cleaned up pending journal and sidecars.',
+      );
+    }
+
+    // Case 2: Target already holds the ORIGINAL version (crash happened before
+    // displacing target or after rollback completed).
+    if (inspection.targetVersion == AtomicTargetContentVersion.original) {
+      await _bestEffortDeleteTemp(tmpPath);
+      if (await fileOps.exists(backupPath) &&
+          journal.originalSha256 != null &&
+          await _verifyFileMatchesSha(backupPath, journal.originalSha256!)) {
+        await _bestEffortDeleteBackupAfterCommit(backupPath);
+      }
+      await _bestEffortDeleteJournal(journalPath);
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.original,
+        backupExists: await fileOps.exists(backupPath),
+        backupPath: backupPath,
+        recoveryPerformed: true,
+        autoRecovered: true,
+        manualInterventionRequired: false,
+        authoritativeOriginalLocation: targetPath,
+        summary:
+            'Original content verified intact at target; cleaned up pending '
+            'journal and stale temp.',
+      );
+    }
+
+    // Case 3: Target exists with UNKNOWN / EXTERNAL content while backup exists.
+    // NEVER overwrite target and NEVER delete backup!
+    if (inspection.targetVersion ==
+        AtomicTargetContentVersion.externalOrUnknown) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.externalOrUnknown,
+        backupExists: inspection.backupExists,
+        backupPath: backupPath,
+        recoveryPerformed: false,
+        autoRecovered: false,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: inspection.backupExists
+            ? backupPath
+            : null,
+        state: AtomicFileTransactionState.manualInterventionRequired,
+        summary:
+            'Target contains unexpected/external content while backup exists '
+            'at $backupPath; refusing to overwrite target or delete backup.',
+      );
+    }
+
+    // Case 4: Target is MISSING — restore from backupPath if readable and valid.
+    if (!inspection.backupExists) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.missing,
+        backupExists: false,
+        backupPath: backupPath,
+        recoveryPerformed: false,
+        autoRecovered: false,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: null,
+        state: AtomicFileTransactionState.manualInterventionRequired,
+        summary:
+            'Target is missing and recorded backup $backupPath does not exist; '
+            'manual intervention required.',
+      );
+    }
+
+    try {
+      final backupBytes = await _readBytes(backupPath);
+      if (journal.originalSha256 != null &&
+          sha256Hex(backupBytes) != journal.originalSha256) {
+        return AtomicRecoveryResult(
+          targetPath: targetPath,
+          targetVersion: AtomicTargetContentVersion.missing,
+          backupExists: true,
+          backupPath: backupPath,
+          recoveryPerformed: false,
+          autoRecovered: false,
+          manualInterventionRequired: true,
+          authoritativeOriginalLocation: backupPath,
+          state: AtomicFileTransactionState.manualInterventionRequired,
+          summary:
+              'Backup at $backupPath failed SHA-256 verification; preserving '
+              'backup and journal for manual intervention.',
+        );
+      }
+
+      await fileOps.rename(backupPath, targetPath);
+      final verified = journal.originalSha256 == null
+          ? await fileOps.exists(targetPath)
+          : await _verifyFileMatchesSha(targetPath, journal.originalSha256!);
+      if (!verified) {
+        return AtomicRecoveryResult(
+          targetPath: targetPath,
+          targetVersion: AtomicTargetContentVersion.externalOrUnknown,
+          backupExists: await fileOps.exists(backupPath),
+          backupPath: backupPath,
+          recoveryPerformed: true,
+          autoRecovered: false,
+          manualInterventionRequired: true,
+          authoritativeOriginalLocation: backupPath,
+          state: AtomicFileTransactionState.manualInterventionRequired,
+          summary:
+              'Post-recovery SHA-256 verification failed; manual intervention '
+              'required.',
+        );
+      }
+
+      await _bestEffortDeleteTemp(tmpPath);
+      await _bestEffortDeleteJournal(journalPath);
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.original,
+        backupExists: false,
+        backupPath: backupPath,
+        recoveryPerformed: true,
+        autoRecovered: true,
+        manualInterventionRequired: false,
+        authoritativeOriginalLocation: targetPath,
+        state: AtomicFileTransactionState.replaceFailedRolledBack,
+        summary:
+            'Successfully restored and verified original file from $backupPath '
+            'to $targetPath.',
+      );
+    } catch (err, st) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.missing,
+        backupExists: await fileOps.exists(backupPath),
+        backupPath: backupPath,
+        recoveryPerformed: true,
+        autoRecovered: false,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: backupPath,
+        state: AtomicFileTransactionState.manualInterventionRequired,
+        error: err,
+        stackTrace: st,
+        summary:
+            'Automatic recovery from $backupPath failed ($err); backup and '
+            'journal preserved for manual intervention.',
+      );
     }
   }
 
@@ -245,6 +999,124 @@ class MultiformatLyricFileIo {
       polishKaraokeWords: polishKaraokeWords,
     );
     return parsed;
+  }
+
+  Future<List<int>> _readBytes(String path) {
+    final ops = fileOps;
+    if (ops is TransactionalFileSystemOps) {
+      return ops.readBytes(path);
+    }
+    return File(path).readAsBytes();
+  }
+
+  Future<String> _readString(String path) {
+    final ops = fileOps;
+    if (ops is TransactionalFileSystemOps) {
+      return ops.readString(path);
+    }
+    return File(path).readAsString();
+  }
+
+  Future<List<String>> _listSiblingPaths(String directoryPath) async {
+    final ops = fileOps;
+    if (ops is TransactionalFileSystemOps) {
+      return ops.listSiblingPaths(directoryPath);
+    }
+    final dir = Directory(directoryPath);
+    if (!await dir.exists()) return const <String>[];
+    final result = <String>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File) result.add(entity.path);
+    }
+    return result;
+  }
+
+  Future<bool> _verifyFileMatchesSha(String path, String expectedSha) async {
+    try {
+      if (!await fileOps.exists(path)) return false;
+      final bytes = await _readBytes(path);
+      return sha256Hex(bytes) == expectedSha;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<String>> _findOrphanedBackups(
+    String targetPath, {
+    String? knownBackupPath,
+  }) async {
+    try {
+      final parentPath = File(targetPath).parent.path;
+      final base = _basename(targetPath);
+      final prefix = '$base.';
+      final siblings = await _listSiblingPaths(parentPath);
+      final knownKey = knownBackupPath == null
+          ? null
+          : pathLock.normalizeKey(
+              knownBackupPath,
+              isWindows: fileOps.isWindows,
+            );
+      final matches = <String>[];
+      for (final sibling in siblings) {
+        final name = _basename(sibling);
+        final nameMatch = fileOps.isWindows
+            ? name.toLowerCase().startsWith(prefix.toLowerCase()) &&
+                  name.toLowerCase().endsWith('.bak')
+            : name.startsWith(prefix) && name.endsWith('.bak');
+        if (!nameMatch) continue;
+        if (knownKey != null &&
+            pathLock.normalizeKey(sibling, isWindows: fileOps.isWindows) ==
+                knownKey) {
+          continue;
+        }
+        matches.add(sibling);
+      }
+      return matches;
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  Future<void> _bestEffortDeleteBackupAfterCommit(String backupPath) async {
+    try {
+      if (await fileOps.exists(backupPath)) {
+        await fileOps.delete(backupPath);
+      }
+    } catch (cleanupError) {
+      onCleanupWarning?.call(
+        AtomicReplaceStage.cleanupBackup,
+        backupPath,
+        cleanupError,
+      );
+    }
+  }
+
+  Future<void> _bestEffortDeleteJournal(String journalPath) async {
+    try {
+      if (await fileOps.exists(journalPath)) {
+        await fileOps.delete(journalPath);
+      }
+    } catch (cleanupError) {
+      onCleanupWarning?.call(
+        AtomicReplaceStage.cleanupJournal,
+        journalPath,
+        cleanupError,
+      );
+    }
+  }
+
+  Future<void> _bestEffortDeleteTemp(String tmpPath) async {
+    try {
+      if (await fileOps.exists(tmpPath)) {
+        await fileOps.delete(tmpPath);
+      }
+    } catch (cleanupError) {
+      onCleanupWarning?.call(
+        AtomicReplaceStage.cleanupTemp,
+        tmpPath,
+        cleanupError,
+      );
+    }
   }
 
   static String _uniqueToken() {
