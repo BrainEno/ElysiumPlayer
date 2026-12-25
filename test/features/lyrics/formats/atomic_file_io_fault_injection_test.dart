@@ -79,7 +79,9 @@ class _FaultInjectingFileOps implements AtomicFileSystemOps {
   Future<void> delete(String path) async {
     if (!path.endsWith('.tmp') &&
         !path.endsWith('.bak') &&
-        !path.endsWith(atomicTransactionJournalSuffix)) {
+        !path.endsWith(atomicTransactionJournalSuffix) &&
+        !path.endsWith(atomicTransactionJournalTempSuffix) &&
+        !path.endsWith(atomicTransactionJournalBackupSuffix)) {
       deleteTargetCalls++;
     }
     if (path.endsWith('.bak') && failBackupCleanup) {

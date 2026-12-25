@@ -49,7 +49,7 @@ class _ProtocolFaultOps implements TransactionalFileSystemOps {
 
   @override
   Future<void> writeStringFlush(String path, String content) async {
-    if (path.endsWith(atomicTransactionJournalSuffix) && failWriteJournal) {
+    if (path.contains(atomicTransactionJournalSuffix) && failWriteJournal) {
       throw FileSystemException('Injected journal write failure', path);
     }
     await _delegate.writeStringFlush(path, content);

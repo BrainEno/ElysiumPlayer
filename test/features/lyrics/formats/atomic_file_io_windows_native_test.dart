@@ -308,5 +308,60 @@ void main() {
       },
       skip: !Platform.isWindows,
     );
+
+    test(
+      'real Windows post-recovery idempotency holds across repeated recoverFile and recoverDirectory calls with path variants',
+      () async {
+        final target = '${tempDir.path}\\Idempotent_Win_Track.lrc';
+        final bak = '$target.winidem.bak';
+        final tmp = '$target.winidem.tmp';
+        const original = '[00:01.00]Original Windows Idempotent Track';
+        await File(bak).writeAsString(original);
+        await File(tmp).writeAsString('[00:01.00]Interrupted Write');
+
+        final origBytes = await File(bak).readAsBytes();
+        final tmpBytes = await File(tmp).readAsBytes();
+        final journal = AtomicTransactionJournal(
+          transactionId: 'winidem',
+          targetPath: target,
+          tempPath: tmp,
+          backupPath: bak,
+          originalSha256: sha256Hex(origBytes),
+          originalSizeBytes: origBytes.length,
+          newSha256: sha256Hex(tmpBytes),
+          newSizeBytes: tmpBytes.length,
+          phase: AtomicTransactionPhase.backedUp,
+          createdAtUtc: DateTime.now().toUtc().toIso8601String(),
+        );
+        await File(
+          MultiformatLyricFileIo.journalPathFor(target),
+        ).writeAsString(journal.toJsonString(), flush: true);
+
+        final io = MultiformatLyricFileIo(pathLock: PathKeyedAsyncLock());
+
+        // First recovery using mixed-case + forward-slash Windows path variant.
+        final variantPath =
+            '${tempDir.path.replaceAll('\\', '/')}/idempotent_win_track.LRC';
+        final first = await io.recoverFile(variantPath);
+        expect(first.recoveryPerformed, isTrue);
+        expect(first.autoRecovered, isTrue);
+        expect(first.manualInterventionRequired, isFalse);
+        expect(await File(target).readAsString(), original);
+        expect(await File(bak).exists(), isFalse);
+        expect(await File(tmp).exists(), isFalse);
+
+        // Repeated recoverFile and recoverDirectory calls must be no-op idempotent.
+        for (var i = 0; i < 3; i++) {
+          final repeat = await io.recoverFile(target);
+          expect(repeat.recoveryPerformed, isFalse);
+          expect(repeat.manualInterventionRequired, isFalse);
+          expect(repeat.targetVersion, AtomicTargetContentVersion.original);
+          expect(await File(target).readAsString(), original);
+        }
+        final dirScan = await io.recoverDirectory(tempDir.path);
+        expect(dirScan, isEmpty);
+      },
+      skip: !Platform.isWindows,
+    );
   });
 }
