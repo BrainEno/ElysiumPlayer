@@ -87,6 +87,11 @@ class LyricEditorContent extends StatelessWidget {
   final LyricLineEditActions edits;
   final LyricAuditionControls audition;
   final VoidCallback onExport;
+  final VoidCallback? onMultiformatExport;
+  final Widget? waveformPanel;
+  final bool showWaveformTimeline;
+  final VoidCallback? onToggleWaveformTimeline;
+  final VoidCallback? onDualAsrDiffWorkbench;
   final VoidCallback? onRetranscribe;
   final VoidCallback? onClearLyrics;
   final int focusRequestId;
@@ -111,6 +116,11 @@ class LyricEditorContent extends StatelessWidget {
     required this.edits,
     required this.audition,
     required this.onExport,
+    this.onMultiformatExport,
+    this.waveformPanel,
+    this.showWaveformTimeline = false,
+    this.onToggleWaveformTimeline,
+    this.onDualAsrDiffWorkbench,
     this.onRetranscribe,
     this.onClearLyrics,
     required this.focusRequestId,
@@ -451,6 +461,10 @@ class LyricEditorContent extends StatelessWidget {
                 redoLabel: history.availableRedoLabel,
                 canExport: document.lines.isNotEmpty,
                 onExport: onExport,
+                onMultiformatExport: onMultiformatExport,
+                showWaveformTimeline: showWaveformTimeline,
+                onToggleWaveformTimeline: onToggleWaveformTimeline,
+                onDualAsrDiffWorkbench: onDualAsrDiffWorkbench,
                 onRetranscribe: onRetranscribe,
                 onClearLyrics: document.lines.isNotEmpty ? onClearLyrics : null,
                 onJumpToLine: jumpToLine,
@@ -517,6 +531,7 @@ class LyricEditorContent extends StatelessWidget {
                   audition: audition,
                   proofread: proofread,
                 ),
+                ?waveformPanel,
                 Expanded(
                   child: document.lines.isEmpty
                       ? _EmptyLyricsState(

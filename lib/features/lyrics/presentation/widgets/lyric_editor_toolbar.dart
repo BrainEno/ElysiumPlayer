@@ -291,6 +291,10 @@ class LyricEditorOverflowMenu extends StatelessWidget {
   final String? redoLabel;
   final bool canExport;
   final VoidCallback onExport;
+  final VoidCallback? onMultiformatExport;
+  final bool showWaveformTimeline;
+  final VoidCallback? onToggleWaveformTimeline;
+  final VoidCallback? onDualAsrDiffWorkbench;
   final VoidCallback? onInsertAtPlayback;
   final VoidCallback? onOpenPlayer;
 
@@ -311,6 +315,10 @@ class LyricEditorOverflowMenu extends StatelessWidget {
     this.redoLabel,
     required this.canExport,
     required this.onExport,
+    this.onMultiformatExport,
+    this.showWaveformTimeline = false,
+    this.onToggleWaveformTimeline,
+    this.onDualAsrDiffWorkbench,
     required this.onInsertAtPlayback,
     required this.onOpenPlayer,
     this.onJumpToLine,
@@ -321,6 +329,11 @@ class LyricEditorOverflowMenu extends StatelessWidget {
   static const jumpToLineKey = ValueKey('lyric_editor_jump_to_line');
   static const retranscribeKey = ValueKey('lyric_editor_retranscribe');
   static const clearLyricsKey = ValueKey('lyric_editor_clear_lyrics');
+  static const multiformatExportKey = ValueKey(
+    'lyric_editor_multiformat_export',
+  );
+  static const toggleWaveformKey = ValueKey('lyric_editor_toggle_waveform');
+  static const dualAsrDiffKey = ValueKey('lyric_editor_dual_asr_diff');
 
   static const double _kMenuWidth = 336;
   static const double _kContentWidth = _kMenuWidth - 32;
@@ -342,6 +355,30 @@ class LyricEditorOverflowMenu extends StatelessWidget {
       style: lyricEditorMenuStyle(width: _kMenuWidth),
       menuChildren: [
         const LyricMenuSectionHeader('导航与编辑'),
+        if (onToggleWaveformTimeline != null)
+          MenuItemButton(
+            key: toggleWaveformKey,
+            style: itemStyle,
+            onPressed: onToggleWaveformTimeline,
+            child: LyricMenuRowContent(
+              icon: Icons.graphic_eq_rounded,
+              title: showWaveformTimeline ? '收起波形时间轴' : '展开波形时间轴',
+              detail: '查看 PCM 波形与人声能量，拖曳调整句边界',
+              width: _kContentWidth,
+            ),
+          ),
+        if (onDualAsrDiffWorkbench != null)
+          MenuItemButton(
+            key: dualAsrDiffKey,
+            style: itemStyle,
+            onPressed: onDualAsrDiffWorkbench,
+            child: LyricMenuRowContent(
+              icon: Icons.compare_arrows_rounded,
+              title: '双引擎对比工作台',
+              detail: '并排比较主/辅 ASR 差异并逐行裁决',
+              width: _kContentWidth,
+            ),
+          ),
         if (jumpToLine != null)
           MenuItemButton(
             key: jumpToLineKey,
@@ -414,6 +451,18 @@ class LyricEditorOverflowMenu extends StatelessWidget {
                 icon: Icons.download_rounded,
                 title: '导出歌词',
                 detail: 'LRC、逐字 LRC、ASS 卡拉 OK、SRT、WebVTT 或纯文本',
+                width: _kContentWidth,
+              ),
+            ),
+          if (canExport && onMultiformatExport != null)
+            MenuItemButton(
+              key: multiformatExportKey,
+              style: itemStyle,
+              onPressed: onMultiformatExport,
+              child: const LyricMenuRowContent(
+                icon: Icons.file_download_done_rounded,
+                title: '多格式卡拉 OK 导出',
+                detail: 'LRC / ELRC / ASS / SRT / VTT / TTML（含实时预览与原子写入）',
                 width: _kContentWidth,
               ),
             ),

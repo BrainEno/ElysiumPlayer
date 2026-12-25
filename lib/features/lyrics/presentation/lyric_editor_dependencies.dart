@@ -15,7 +15,9 @@ import '../domain/proofreading/project_proofread_evidence.dart';
 import '../domain/services/lyric_file_export_service.dart';
 import '../domain/services/lyric_file_import_service.dart';
 import '../domain/services/lyric_span_rerecognition.dart';
+import '../domain/services/multiformat_lyric_export_service.dart';
 import '../domain/services/project_lyric_retranscription.dart';
+import '../domain/workbench/audio_waveform_loader.dart';
 
 /// Checks whether a local stem audio file is silent or brick-wall clipped.
 typedef StemAudioCorruptionChecker = bool Function(String path);
@@ -120,6 +122,13 @@ class LyricEditorDependencies {
   /// Opens online lyric lookup and preview to replace the whole document.
   final OnlineLyricsReplacementPicker? pickOnlineLyrics;
 
+  /// Crash-safe 6-format bidirectional lyric/karaoke export service (PR #578).
+  final MultiformatLyricExportService? multiformatLyricExport;
+
+  /// Loads PCM WAV peak & vocal-activity waveform envelopes for the editor
+  /// timeline canvas (PR #576).
+  final AudioWaveformLoader? waveformLoader;
+
   const LyricEditorDependencies({
     required this.projectRepository,
     required this.playbackSession,
@@ -138,5 +147,7 @@ class LyricEditorDependencies {
     this.retranscriber,
     this.isCorruptedStemFile,
     this.pickOnlineLyrics,
+    this.multiformatLyricExport,
+    this.waveformLoader,
   });
 }

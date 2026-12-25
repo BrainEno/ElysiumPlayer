@@ -13,6 +13,7 @@ import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/app_loading_state.dart';
 import '../../../../core/widgets/app_song_row.dart';
 import '../../../project/domain/models/audio_asset.dart';
+import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/services/media_file_names.dart';
@@ -22,6 +23,7 @@ import '../local_library_dependencies.dart';
 import '../widgets/local_song_lyrics_import_action.dart';
 import '../widgets/local_store_integrity_banner.dart';
 import '../widgets/mobile_batch_lyrics_banner.dart';
+import '../widgets/mobile_lyric_offset_sheet.dart';
 
 /// The phone's 歌词 page (decision D-058).
 ///
@@ -44,6 +46,7 @@ class MobileLyricsScreen extends StatefulWidget {
   static const String pairedTitle = '已有歌词';
   static const String allPairedMessage = '每首歌都有歌词了。';
   static const String addLyricsHint = '添加歌词';
+  static const String adjustOffsetHint = '微调歌词偏移';
   static const String playHint = '播放';
 
   static const Key transferKey = ValueKey('mobile-lyrics:transfer');
@@ -51,6 +54,7 @@ class MobileLyricsScreen extends StatefulWidget {
   static const Key pairedHeaderKey = ValueKey('mobile-lyrics:paired');
 
   static String songKey(String path) => 'mobile-lyrics:song:$path';
+  static String offsetButtonKey(String path) => 'mobile-lyrics:offset:$path';
 
   @override
   State<MobileLyricsScreen> createState() => _MobileLyricsScreenState();
@@ -128,6 +132,7 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
     super.initState();
     _batchController = MobileBatchLyricsController(
       dependencies: widget.dependencies.lyricsImport,
+      cache: widget.dependencies.lyricsImport.onlineLyricMatchCache,
       onLibraryChanged: () {
         if (mounted) unawaited(_load());
       },
@@ -181,6 +186,55 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
     await Navigator.pushNamed(context, Routes.nowPlaying);
   }
 
+  Future<void> _adjustOffset(MobileLyricsSong song) async {
+    final linkedId = song.override?.metadata['linkedProjectId'] as String?;
+    if (linkedId == null || linkedId.isEmpty) return;
+    final projects =
+        widget.dependencies.lyricsImport.lyricsResolver.projectRepository;
+    final project = await projects.getProjectById(linkedId);
+    if (!mounted) return;
+    final document = project?.lyricDocument;
+    if (project == null || document == null || document.lines.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('该歌曲暂无可微调的歌词')));
+      return;
+    }
+    final expectedRevision = project.revision;
+    final initial = document.globalOffset ?? Duration.zero;
+    final updatedOffset = await showMobileLyricOffsetSheet(
+      context,
+      document: document,
+      initialOffset: initial,
+      songTitle: song.title,
+    );
+    if (updatedOffset == null || !mounted) return;
+    try {
+      await projects.updateProjectIfUnchanged(
+        project.copyWith(
+          lyricDocument: document.copyWith(globalOffset: updatedOffset),
+        ),
+        expectedRevision: expectedRevision,
+      );
+      if (!mounted) return;
+      final ms = updatedOffset.inMilliseconds;
+      final label = ms == 0 ? '0 ms' : '${ms > 0 ? '+' : ''}$ms ms';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已保存歌词偏移：$label')));
+    } on ProjectUpdateConflictException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('歌词或工程已发生变化，未覆盖最新内容，请重新打开偏移微调界面。')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存歌词偏移失败：$error')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final layout = AppResponsive.of(context);
@@ -223,7 +277,15 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
                   onPressed: () => _addLyrics(song),
                   icon: Icon(Icons.add_rounded, color: AppColors.accent),
                 )
-              : null,
+              : IconButton(
+                  key: ValueKey(MobileLyricsScreen.offsetButtonKey(song.path)),
+                  tooltip: MobileLyricsScreen.adjustOffsetHint,
+                  onPressed: () => _adjustOffset(song),
+                  icon: Icon(
+                    Icons.tune_rounded,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
           semanticHint: add
               ? MobileLyricsScreen.addLyricsHint
               : MobileLyricsScreen.playHint,

@@ -14,7 +14,12 @@ on:
       - 'lib/features/lyrics/data/services/atomic_file_transaction.dart'
       - 'lib/features/lyrics/data/services/windows_replace_file_api.dart'
       - 'lib/features/lyrics/data/services/multiformat_lyric_file_io.dart'
+      - 'lib/features/lyrics/data/services/multiformat_export_recovery_registry.dart'
+      - 'lib/features/lyrics/data/services/local_multiformat_lyric_export_service.dart'
+      - 'lib/features/lyrics/data/services/online_lyrics/file_online_lyric_match_cache.dart'
       - 'test/features/lyrics/formats/atomic_file_io_windows_native_test.dart'
+      - 'test/features/lyrics/formats/local_multiformat_export_wiring_test.dart'
+      - 'test/features/lyrics/online/file_online_lyric_match_cache_reliability_test.dart'
       - '.fvmrc'
       - '.github/actions/setup-flutter/action.yml'
       - '.github/workflows/windows-native-build-validation.yml'
@@ -36,4 +41,6 @@ jobs:
       - run: flutter test test/core/persistence/atomic_json_file_test.dart
       - run: flutter test test/features/transfer/media_hub_disk_space_probe_contract_test.dart
       - run: flutter test -j 1 -r expanded test/features/lyrics/formats/atomic_file_io_windows_native_test.dart
+      - run: flutter test -j 1 -r expanded test/features/lyrics/formats/local_multiformat_export_wiring_test.dart
+      - run: flutter test -j 1 -r expanded test/features/lyrics/online/file_online_lyric_match_cache_reliability_test.dart
       - run: flutter build windows --debug

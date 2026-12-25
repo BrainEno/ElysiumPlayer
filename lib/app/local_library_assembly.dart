@@ -43,5 +43,6 @@ LyricsImportDependencies assembleLyricsImportDependencies(
     songLyricsLookup: buildSongLyricsLookup(services),
     audioPlayer: services.audioPlayerService,
     songTagReader: readAudioFileSongTags,
+    onlineLyricMatchCache: services.onlineLyricMatchCache,
   );
 }
