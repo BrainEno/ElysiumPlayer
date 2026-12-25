@@ -148,6 +148,7 @@ class MultiformatLyricFileIo {
   final AtomicCleanupWarningHandler? onCleanupWarning;
   final PathKeyedAsyncLock? _pathLock;
   final WindowsFileReplacer? _windowsReplacer;
+  final AtomicPathSafetyProbeFn? _pathSafetyProbe;
 
   static int _tempSequence = 0;
   static final math.Random _random = math.Random();
@@ -159,8 +160,10 @@ class MultiformatLyricFileIo {
     this.onCleanupWarning,
     PathKeyedAsyncLock? pathLock,
     WindowsFileReplacer? windowsReplacer,
+    AtomicPathSafetyProbeFn? pathSafetyProbe,
   }) : _pathLock = pathLock,
-       _windowsReplacer = windowsReplacer;
+       _windowsReplacer = windowsReplacer,
+       _pathSafetyProbe = pathSafetyProbe;
 
   PathKeyedAsyncLock get pathLock => _pathLock ?? defaultPathLock;
 
@@ -651,6 +654,7 @@ class MultiformatLyricFileIo {
             targetPath,
             pathLock: pathLock,
             isWindows: fileOps.isWindows,
+            pathSafetyProbe: _pathSafetyProbe,
           );
           if (!bound.isValid) {
             invalidJournalReason =
@@ -754,7 +758,12 @@ class MultiformatLyricFileIo {
     final manualRequired =
         (targetVersion == AtomicTargetContentVersion.externalOrUnknown &&
             backupExists) ||
-        (targetVersion == AtomicTargetContentVersion.missing && !backupExists);
+        (targetVersion == AtomicTargetContentVersion.missing &&
+            !backupExists) ||
+        (targetVersion == AtomicTargetContentVersion.missing &&
+            backupExists &&
+            (journal.originalSha256 == null ||
+                journal.originalSizeBytes == null));
 
     return AtomicRecoveryInspection(
       targetPath: targetPath,
@@ -840,6 +849,7 @@ class MultiformatLyricFileIo {
       targetPath,
       pathLock: pathLock,
       isWindows: fileOps.isWindows,
+      pathSafetyProbe: _pathSafetyProbe,
     );
     if (!bindingCheck.isValid) {
       return AtomicRecoveryResult(
@@ -961,10 +971,33 @@ class MultiformatLyricFileIo {
       );
     }
 
+    // Never auto-restore an unverified backup when the journal has no recorded
+    // original digest/size (e.g., new-file transaction or missing digest).
+    final expectedOriginalSha = journal.originalSha256;
+    final expectedOriginalSize = journal.originalSizeBytes;
+    if (expectedOriginalSha == null || expectedOriginalSize == null) {
+      return AtomicRecoveryResult(
+        targetPath: targetPath,
+        targetVersion: AtomicTargetContentVersion.missing,
+        backupExists: true,
+        backupPath: backupPath,
+        recoveryPerformed: false,
+        autoRecovered: false,
+        manualInterventionRequired: true,
+        authoritativeOriginalLocation: backupPath,
+        state: AtomicFileTransactionState.manualInterventionRequired,
+        summary:
+            'Refusing to auto-restore backup at $backupPath because journal '
+            'lacks originalSha256/originalSizeBytes for integrity '
+            'verification; backup and journal preserved for manual '
+            'intervention.',
+      );
+    }
+
     try {
       final backupBytes = await _readBytes(backupPath);
-      if (journal.originalSha256 != null &&
-          sha256Hex(backupBytes) != journal.originalSha256) {
+      if (backupBytes.length != expectedOriginalSize ||
+          sha256Hex(backupBytes) != expectedOriginalSha) {
         return AtomicRecoveryResult(
           targetPath: targetPath,
           targetVersion: AtomicTargetContentVersion.missing,
@@ -976,15 +1009,16 @@ class MultiformatLyricFileIo {
           authoritativeOriginalLocation: backupPath,
           state: AtomicFileTransactionState.manualInterventionRequired,
           summary:
-              'Backup at $backupPath failed SHA-256 verification; preserving '
-              'backup and journal for manual intervention.',
+              'Backup at $backupPath failed SHA-256/size verification; '
+              'preserving backup and journal for manual intervention.',
         );
       }
 
       await fileOps.rename(backupPath, targetPath);
-      final verified = journal.originalSha256 == null
-          ? await fileOps.exists(targetPath)
-          : await _verifyFileMatchesSha(targetPath, journal.originalSha256!);
+      final verified = await _verifyFileMatchesSha(
+        targetPath,
+        expectedOriginalSha,
+      );
       if (!verified) {
         return AtomicRecoveryResult(
           targetPath: targetPath,

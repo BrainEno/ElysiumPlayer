@@ -147,6 +147,25 @@ enum AtomicTransactionPhase {
   rollbackFailed,
 }
 
+/// Result of inspecting a filesystem path without following symbolic links.
+enum AtomicPathSafetyProbe {
+  /// Confirmed regular file or directory (not a symbolic link).
+  safeEntity,
+
+  /// Confirmed path does not currently exist on disk.
+  notFound,
+
+  /// Confirmed symbolic link (`FileSystemEntityType.link`).
+  symbolicLink,
+
+  /// Could not verify path safety (e.g., permission error, I/O exception, or
+  /// unexpected entity type). Callers must fail closed.
+  unverifiable,
+}
+
+/// Callback that inspects [path] without following symbolic links.
+typedef AtomicPathSafetyProbeFn = AtomicPathSafetyProbe Function(String path);
+
 /// Result of strict schema and target-binding validation for an
 /// [AtomicTransactionJournal].
 class AtomicJournalValidationResult {
@@ -173,6 +192,10 @@ class AtomicTransactionJournal {
   static const int currentVersion = 1;
   static const Set<int> supportedVersions = <int>{currentVersion};
 
+  /// SHA-256 hex digest of an empty byte sequence (`[]`).
+  static const String emptyBytesSha256 =
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
   static final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
   static final RegExp _transactionIdPattern = RegExp(
     r'^[A-Za-z0-9._-]{1,128}$',
@@ -186,6 +209,12 @@ class AtomicTransactionJournal {
   static bool hasParentTraversalSegment(String rawPath) {
     final normalized = rawPath.replaceAll('\\', '/');
     return normalized.split('/').any((segment) => segment == '..');
+  }
+
+  static bool isDigestSizeConsistent(String sha, int sizeBytes) {
+    if (sizeBytes < 0 || !isValidSha256(sha)) return false;
+    final isEmptyDigest = sha == emptyBytesSha256;
+    return (sizeBytes == 0) == isEmptyDigest;
   }
 
   final int version;
@@ -325,6 +354,14 @@ class AtomicTransactionJournal {
             'Transaction journal newSizeBytes must be a non-negative integer.',
       );
     }
+    if (!isDigestSizeConsistent(newSha, newSize)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'inconsistentNewMetadata',
+        errorReason:
+            'Transaction journal newSha256 and newSizeBytes are inconsistent '
+            '(empty digest requires size 0 and vice versa).',
+      );
+    }
 
     final originalShaRaw = decoded['originalSha256'];
     if (originalShaRaw != null &&
@@ -345,6 +382,25 @@ class AtomicTransactionJournal {
         errorReason:
             'Transaction journal originalSizeBytes must be null or a '
             'non-negative integer.',
+      );
+    }
+
+    if ((originalShaRaw == null) != (originalSizeRaw == null)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'inconsistentOriginalMetadata',
+        errorReason:
+            'Transaction journal originalSha256 and originalSizeBytes must '
+            'either both be null (new-file transaction) or both be valid.',
+      );
+    }
+    if (originalShaRaw != null &&
+        originalSizeRaw != null &&
+        !isDigestSizeConsistent(originalShaRaw, originalSizeRaw)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'inconsistentOriginalMetadata',
+        errorReason:
+            'Transaction journal originalSha256 and originalSizeBytes are '
+            'inconsistent (empty digest requires size 0 and vice versa).',
       );
     }
 
@@ -408,12 +464,18 @@ class AtomicTransactionJournal {
   /// Validates that this journal is strictly bound to [expectedTargetPath] and
   /// that [tempPath] / [backupPath] are legitimate same-directory sidecars for
   /// this exact target and [transactionId] (no directory escape, `..` traversal,
-  /// arbitrary file targeting, or symlink redirection).
+  /// arbitrary file targeting, symlink redirection, or unverifiable filesystem
+  /// state).
+  ///
+  /// Uses fail-closed path safety semantics: if inspecting [tempPath],
+  /// [backupPath], or their parent directories cannot confirm whether an entity
+  /// is a regular file/directory or `notFound`, validation fails and automatic
+  /// recovery is refused.
   AtomicJournalValidationResult validateBindingForTarget(
     String expectedTargetPath, {
     required PathKeyedAsyncLock pathLock,
     required bool isWindows,
-    bool Function(String path)? isSymbolicLinkCheck,
+    AtomicPathSafetyProbeFn? pathSafetyProbe,
   }) {
     if (!supportedVersions.contains(version)) {
       return AtomicJournalValidationResult.invalid(
@@ -426,6 +488,34 @@ class AtomicTransactionJournal {
       return const AtomicJournalValidationResult.invalid(
         errorCode: 'invalidTransactionId',
         errorReason: 'Transaction journal contains invalid transactionId.',
+      );
+    }
+
+    if (!isDigestSizeConsistent(newSha256, newSizeBytes)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'inconsistentNewMetadata',
+        errorReason:
+            'Transaction journal newSha256 and newSizeBytes are invalid or '
+            'inconsistent.',
+      );
+    }
+
+    if ((originalSha256 == null) != (originalSizeBytes == null)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'inconsistentOriginalMetadata',
+        errorReason:
+            'Transaction journal originalSha256 and originalSizeBytes must '
+            'either both be null or both be valid.',
+      );
+    }
+    if (originalSha256 != null &&
+        originalSizeBytes != null &&
+        !isDigestSizeConsistent(originalSha256!, originalSizeBytes!)) {
+      return const AtomicJournalValidationResult.invalid(
+        errorCode: 'inconsistentOriginalMetadata',
+        errorReason:
+            'Transaction journal originalSha256 and originalSizeBytes are '
+            'invalid or inconsistent.',
       );
     }
 
@@ -464,22 +554,71 @@ class AtomicTransactionJournal {
       );
     }
 
-    final isSymlink = isSymbolicLinkCheck ?? _defaultIsSymbolicLink;
-    if (isSymlink(tempPath)) {
+    final probe = pathSafetyProbe ?? defaultPathSafetyProbe;
+    AtomicPathSafetyProbe safeProbe(String p) {
+      try {
+        return probe(p);
+      } catch (_) {
+        return AtomicPathSafetyProbe.unverifiable;
+      }
+    }
+
+    // Verify parent directories fail-closed so permission/IO errors or
+    // unexpected symlinked parents are never silently treated as safe.
+    final expectedParent = File(expectedTargetPath).parent.path;
+    final expectedParentStatus = safeProbe(expectedParent);
+    if (expectedParentStatus == AtomicPathSafetyProbe.unverifiable) {
       return AtomicJournalValidationResult.invalid(
-        errorCode: 'symlinkEscape',
+        errorCode: 'pathSafetyUnverifiable',
         errorReason:
-            'Transaction journal tempPath "$tempPath" is a symbolic link; '
-            'refusing automatic recovery.',
+            'Unable to verify parent directory safety for "$expectedParent"; '
+            'refusing automatic recovery (fail-closed).',
       );
     }
-    if (isSymlink(backupPath)) {
-      return AtomicJournalValidationResult.invalid(
-        errorCode: 'symlinkEscape',
-        errorReason:
-            'Transaction journal backupPath "$backupPath" is a symbolic link; '
-            'refusing automatic recovery.',
-      );
+
+    for (final entry in <(String, String)>[
+      ('tempPath', tempPath),
+      ('backupPath', backupPath),
+    ]) {
+      final label = entry.$1;
+      final candidatePath = entry.$2;
+      final parentPath = File(candidatePath).parent.path;
+      final parentStatus = safeProbe(parentPath);
+      if (parentStatus == AtomicPathSafetyProbe.unverifiable) {
+        return AtomicJournalValidationResult.invalid(
+          errorCode: 'pathSafetyUnverifiable',
+          errorReason:
+              'Unable to verify parent directory safety for $label '
+              '("$parentPath"); refusing automatic recovery (fail-closed).',
+        );
+      }
+      if (parentStatus == AtomicPathSafetyProbe.symbolicLink &&
+          expectedParentStatus != AtomicPathSafetyProbe.symbolicLink) {
+        return AtomicJournalValidationResult.invalid(
+          errorCode: 'symlinkEscape',
+          errorReason:
+              'Parent directory of $label ("$parentPath") is a symbolic link; '
+              'refusing automatic recovery.',
+        );
+      }
+
+      final entityStatus = safeProbe(candidatePath);
+      if (entityStatus == AtomicPathSafetyProbe.symbolicLink) {
+        return AtomicJournalValidationResult.invalid(
+          errorCode: 'symlinkEscape',
+          errorReason:
+              'Transaction journal $label "$candidatePath" is a symbolic link; '
+              'refusing automatic recovery.',
+        );
+      }
+      if (entityStatus == AtomicPathSafetyProbe.unverifiable) {
+        return AtomicJournalValidationResult.invalid(
+          errorCode: 'pathSafetyUnverifiable',
+          errorReason:
+              'Unable to verify whether $label "$candidatePath" is a symbolic '
+              'link; refusing automatic recovery (fail-closed).',
+        );
+      }
     }
 
     final txSegment = isWindows ? transactionId.toLowerCase() : transactionId;
@@ -514,12 +653,27 @@ class AtomicTransactionJournal {
     return AtomicJournalValidationResult.valid(this);
   }
 
-  static bool _defaultIsSymbolicLink(String path) {
+  /// Fail-closed filesystem entity probe distinguishing regular files/dirs,
+  /// `notFound`, symbolic links, and unverifiable error states.
+  static AtomicPathSafetyProbe defaultPathSafetyProbe(String path) {
+    if (path.trim().isEmpty || path.contains('\u0000')) {
+      return AtomicPathSafetyProbe.unverifiable;
+    }
     try {
-      return FileSystemEntity.typeSync(path, followLinks: false) ==
-          FileSystemEntityType.link;
+      final type = FileSystemEntity.typeSync(path, followLinks: false);
+      switch (type) {
+        case FileSystemEntityType.file:
+        case FileSystemEntityType.directory:
+          return AtomicPathSafetyProbe.safeEntity;
+        case FileSystemEntityType.notFound:
+          return AtomicPathSafetyProbe.notFound;
+        case FileSystemEntityType.link:
+          return AtomicPathSafetyProbe.symbolicLink;
+        default:
+          return AtomicPathSafetyProbe.unverifiable;
+      }
     } catch (_) {
-      return false;
+      return AtomicPathSafetyProbe.unverifiable;
     }
   }
 }

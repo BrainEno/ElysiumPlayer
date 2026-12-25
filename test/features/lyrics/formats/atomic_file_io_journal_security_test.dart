@@ -523,7 +523,9 @@ void main() {
           target,
           pathLock: PathKeyedAsyncLock(),
           isWindows: Platform.isWindows,
-          isSymbolicLinkCheck: (p) => p == bak,
+          pathSafetyProbe: (p) => p == bak
+              ? AtomicPathSafetyProbe.symbolicLink
+              : AtomicPathSafetyProbe.safeEntity,
         );
         expect(symlinkCheck.isValid, isFalse);
         expect(symlinkCheck.errorCode, 'symlinkEscape');
@@ -550,7 +552,7 @@ void main() {
           'C:/Music/Lyrics/song_one.lrc',
           pathLock: winLock,
           isWindows: true,
-          isSymbolicLinkCheck: (_) => false,
+          pathSafetyProbe: (_) => AtomicPathSafetyProbe.safeEntity,
         );
         expect(winCheck.isValid, isTrue, reason: winCheck.errorReason);
 
@@ -576,10 +578,343 @@ void main() {
           '/tmp/song.lrc',
           pathLock: posixLock,
           isWindows: false,
-          isSymbolicLinkCheck: (_) => false,
+          pathSafetyProbe: (_) => AtomicPathSafetyProbe.safeEntity,
         );
         expect(posixMismatch.isValid, isFalse);
         expect(posixMismatch.errorCode, 'targetPathMismatch');
+      },
+    );
+  });
+
+  group('Original/new digest & size metadata consistency (P0)', () {
+    test(
+      'accepts originalSha256=null and originalSizeBytes=null as valid new-file journal, '
+      'but refuses to auto-restore an unverified backup',
+      () async {
+        final target = join(tempDir, 'new_file_tx.lrc');
+        const txId = 'tx_newfile';
+        const newContent = '[00:01.00]Brand New File';
+        const mysteryBakContent = '[00:01.00]Unverified Backup File';
+        final bak = '$target.$txId.bak';
+        final tmp = '$target.$txId.tmp';
+
+        await File(bak).writeAsString(mysteryBakContent);
+        await File(tmp).writeAsString(newContent);
+
+        final journalMap = makeValidJournalMap(
+          targetPath: target,
+          txId: txId,
+          originalContent: '',
+          newContent: newContent,
+        );
+        journalMap['originalSha256'] = null;
+        journalMap['originalSizeBytes'] = null;
+
+        final journalRaw = jsonEncode(journalMap);
+        final parsed = AtomicTransactionJournal.parseStrict(journalRaw);
+        expect(parsed.isValid, isTrue, reason: parsed.errorReason);
+        expect(parsed.journal!.originalSha256, isNull);
+        expect(parsed.journal!.originalSizeBytes, isNull);
+
+        final journalPath = MultiformatLyricFileIo.journalPathFor(target);
+        await File(journalPath).writeAsString(journalRaw, flush: true);
+
+        // Even though the journal parses as a valid new-file transaction,
+        // recovery MUST NOT blindly restore a backup without original digest!
+        final io = MultiformatLyricFileIo(pathLock: PathKeyedAsyncLock());
+        final inspection = await io.inspectRecoveryState(target);
+        expect(inspection.manualInterventionRequired, isTrue);
+
+        final result = await io.recoverFile(target);
+        expect(result.recoveryPerformed, isFalse);
+        expect(result.autoRecovered, isFalse);
+        expect(result.manualInterventionRequired, isTrue);
+        expect(
+          result.state,
+          AtomicFileTransactionState.manualInterventionRequired,
+        );
+        expect(await File(target).exists(), isFalse);
+        expect(await File(bak).readAsString(), mysteryBakContent);
+        expect(await File(tmp).readAsString(), newContent);
+        expect(await File(journalPath).readAsString(), journalRaw);
+      },
+    );
+
+    test(
+      'rejects originalSha256=null with originalSizeBytes=100 and preserves all files',
+      () async {
+        final target = join(tempDir, 'half_missing_sha.lrc');
+        const txId = 'tx_half1';
+        const targetContent = '[00:01.00]Target Safe';
+        const bakContent = '[00:01.00]Backup Safe';
+        const tmpContent = '[00:01.00]Temp Safe';
+        final bak = '$target.$txId.bak';
+        final tmp = '$target.$txId.tmp';
+
+        await File(target).writeAsString(targetContent);
+        await File(bak).writeAsString(bakContent);
+        await File(tmp).writeAsString(tmpContent);
+
+        final map = makeValidJournalMap(
+          targetPath: target,
+          txId: txId,
+          originalContent: bakContent,
+          newContent: tmpContent,
+        );
+        map['originalSha256'] = null;
+        map['originalSizeBytes'] = 100;
+        final raw = jsonEncode(map);
+
+        final parsed = AtomicTransactionJournal.parseStrict(raw);
+        expect(parsed.isValid, isFalse);
+        expect(parsed.errorCode, 'inconsistentOriginalMetadata');
+
+        final journalPath = MultiformatLyricFileIo.journalPathFor(target);
+        await File(journalPath).writeAsString(raw, flush: true);
+
+        final io = MultiformatLyricFileIo(pathLock: PathKeyedAsyncLock());
+        final result = await io.recoverFile(target);
+        expect(result.recoveryPerformed, isFalse);
+        expect(result.manualInterventionRequired, isTrue);
+        expect(await File(target).readAsString(), targetContent);
+        expect(await File(bak).readAsString(), bakContent);
+        expect(await File(tmp).readAsString(), tmpContent);
+        expect(await File(journalPath).readAsString(), raw);
+      },
+    );
+
+    test(
+      'rejects valid originalSha256 with originalSizeBytes=null and preserves all files',
+      () async {
+        final target = join(tempDir, 'half_missing_size.lrc');
+        const txId = 'tx_half2';
+        const bakContent = '[00:01.00]Backup Safe 2';
+        const tmpContent = '[00:01.00]Temp Safe 2';
+        final bak = '$target.$txId.bak';
+        final tmp = '$target.$txId.tmp';
+
+        await File(bak).writeAsString(bakContent);
+        await File(tmp).writeAsString(tmpContent);
+
+        final map = makeValidJournalMap(
+          targetPath: target,
+          txId: txId,
+          originalContent: bakContent,
+          newContent: tmpContent,
+        );
+        map['originalSizeBytes'] = null;
+        final raw = jsonEncode(map);
+
+        final parsed = AtomicTransactionJournal.parseStrict(raw);
+        expect(parsed.isValid, isFalse);
+        expect(parsed.errorCode, 'inconsistentOriginalMetadata');
+
+        final journalPath = MultiformatLyricFileIo.journalPathFor(target);
+        await File(journalPath).writeAsString(raw, flush: true);
+
+        final io = MultiformatLyricFileIo(pathLock: PathKeyedAsyncLock());
+        final result = await io.recoverFile(target);
+        expect(result.recoveryPerformed, isFalse);
+        expect(result.manualInterventionRequired, isTrue);
+        expect(await File(target).exists(), isFalse);
+        expect(await File(bak).readAsString(), bakContent);
+        expect(await File(tmp).readAsString(), tmpContent);
+        expect(await File(journalPath).readAsString(), raw);
+      },
+    );
+
+    test(
+      'rejects negative originalSizeBytes (-1) and inconsistent newSha256/newSizeBytes while preserving all files',
+      () async {
+        final target = join(tempDir, 'neg_size.lrc');
+        const txId = 'tx_neg';
+        const bakContent = '[00:01.00]Backup Neg';
+        const tmpContent = '[00:01.00]Temp Neg';
+        final bak = '$target.$txId.bak';
+        final tmp = '$target.$txId.tmp';
+
+        await File(bak).writeAsString(bakContent);
+        await File(tmp).writeAsString(tmpContent);
+
+        final negMap = makeValidJournalMap(
+          targetPath: target,
+          txId: txId,
+          originalContent: bakContent,
+          newContent: tmpContent,
+        );
+        negMap['originalSizeBytes'] = -1;
+        final negRaw = jsonEncode(negMap);
+
+        final negParsed = AtomicTransactionJournal.parseStrict(negRaw);
+        expect(negParsed.isValid, isFalse);
+        expect(negParsed.errorCode, 'invalidSize');
+
+        final journalPath = MultiformatLyricFileIo.journalPathFor(target);
+        await File(journalPath).writeAsString(negRaw, flush: true);
+
+        final io = MultiformatLyricFileIo(pathLock: PathKeyedAsyncLock());
+        final negResult = await io.recoverFile(target);
+        expect(negResult.recoveryPerformed, isFalse);
+        expect(negResult.manualInterventionRequired, isTrue);
+        expect(await File(bak).readAsString(), bakContent);
+        expect(await File(tmp).readAsString(), tmpContent);
+        expect(await File(journalPath).readAsString(), negRaw);
+
+        // Inconsistent newSizeBytes=0 with non-empty newSha256 must also fail.
+        final badNewMap = makeValidJournalMap(
+          targetPath: target,
+          txId: txId,
+          originalContent: bakContent,
+          newContent: tmpContent,
+          newSizeBytes: 0,
+        );
+        final badNewParsed = AtomicTransactionJournal.parseStrict(
+          jsonEncode(badNewMap),
+        );
+        expect(badNewParsed.isValid, isFalse);
+        expect(badNewParsed.errorCode, 'inconsistentNewMetadata');
+      },
+    );
+  });
+
+  group('Fail-closed symlink & path safety probe (P1)', () {
+    test(
+      'defaultPathSafetyProbe distinguishes regular file, directory, notFound, and unverifiable paths on real filesystem',
+      () async {
+        final existingFile = join(tempDir, 'regular.lrc');
+        await File(existingFile).writeAsString('[00:01.00]Regular');
+        final missingFile = join(tempDir, 'does_not_exist.tmp');
+
+        expect(
+          AtomicTransactionJournal.defaultPathSafetyProbe(existingFile),
+          AtomicPathSafetyProbe.safeEntity,
+        );
+        expect(
+          AtomicTransactionJournal.defaultPathSafetyProbe(tempDir.path),
+          AtomicPathSafetyProbe.safeEntity,
+        );
+        expect(
+          AtomicTransactionJournal.defaultPathSafetyProbe(missingFile),
+          AtomicPathSafetyProbe.notFound,
+        );
+        // Embedded NUL causes FileSystemEntity.typeSync to throw -> fail-closed.
+        expect(
+          AtomicTransactionJournal.defaultPathSafetyProbe(
+            '${tempDir.path}${Platform.pathSeparator}bad\u0000name.lrc',
+          ),
+          AtomicPathSafetyProbe.unverifiable,
+        );
+      },
+    );
+
+    test(
+      'normal recovery succeeds when tempPath is legitimately notFound on real filesystem',
+      () async {
+        final target = join(tempDir, 'notfound_tmp_ok.lrc');
+        const txId = 'tx_nf_ok';
+        const original = '[00:01.00]Restorable Original';
+        const updated = '[00:01.00]Updated Content';
+        final bak = '$target.$txId.bak';
+        // Intentionally do NOT create tempPath (notFound must not false-fail).
+
+        await File(bak).writeAsString(original);
+        await File(MultiformatLyricFileIo.journalPathFor(target)).writeAsString(
+          jsonEncode(
+            makeValidJournalMap(
+              targetPath: target,
+              txId: txId,
+              originalContent: original,
+              newContent: updated,
+            ),
+          ),
+          flush: true,
+        );
+
+        final io = MultiformatLyricFileIo(pathLock: PathKeyedAsyncLock());
+        final result = await io.recoverFile(target);
+        expect(result.autoRecovered, isTrue);
+        expect(result.manualInterventionRequired, isFalse);
+        expect(await File(target).readAsString(), original);
+        expect(await File(bak).exists(), isFalse);
+      },
+    );
+
+    test(
+      'fails closed when pathSafetyProbe returns unverifiable or throws for backupPath, tempPath, or parent directory without modifying any file',
+      () async {
+        final target = join(tempDir, 'fail_closed_probe.lrc');
+        const txId = 'tx_fc';
+        const original = '[00:01.00]Protected Original';
+        const updated = '[00:01.00]Protected Temp';
+        final bak = '$target.$txId.bak';
+        final tmp = '$target.$txId.tmp';
+
+        await File(bak).writeAsString(original);
+        await File(tmp).writeAsString(updated);
+        final journalPath = MultiformatLyricFileIo.journalPathFor(target);
+        final journalRaw = jsonEncode(
+          makeValidJournalMap(
+            targetPath: target,
+            txId: txId,
+            originalContent: original,
+            newContent: updated,
+          ),
+        );
+        await File(journalPath).writeAsString(journalRaw, flush: true);
+
+        // Case 1: probe returns unverifiable on backupPath.
+        final ioUnverifiableBak = MultiformatLyricFileIo(
+          pathLock: PathKeyedAsyncLock(),
+          pathSafetyProbe: (p) => p == bak
+              ? AtomicPathSafetyProbe.unverifiable
+              : AtomicTransactionJournal.defaultPathSafetyProbe(p),
+        );
+        final resBak = await ioUnverifiableBak.recoverFile(target);
+        expect(resBak.recoveryPerformed, isFalse);
+        expect(resBak.autoRecovered, isFalse);
+        expect(resBak.manualInterventionRequired, isTrue);
+        expect(
+          resBak.state,
+          AtomicFileTransactionState.manualInterventionRequired,
+        );
+        expect(await File(target).exists(), isFalse);
+        expect(await File(bak).readAsString(), original);
+        expect(await File(tmp).readAsString(), updated);
+        expect(await File(journalPath).readAsString(), journalRaw);
+
+        // Case 2: probe throws FileSystemException on tempPath -> fail-closed.
+        final ioThrowingTemp = MultiformatLyricFileIo(
+          pathLock: PathKeyedAsyncLock(),
+          pathSafetyProbe: (p) {
+            if (p == tmp) {
+              throw FileSystemException('Injected permission denied', p);
+            }
+            return AtomicTransactionJournal.defaultPathSafetyProbe(p);
+          },
+        );
+        final resTmp = await ioThrowingTemp.recoverFile(target);
+        expect(resTmp.recoveryPerformed, isFalse);
+        expect(resTmp.manualInterventionRequired, isTrue);
+        expect(await File(target).exists(), isFalse);
+        expect(await File(bak).readAsString(), original);
+        expect(await File(tmp).readAsString(), updated);
+        expect(await File(journalPath).readAsString(), journalRaw);
+
+        // Case 3: probe returns unverifiable on parent directory -> fail-closed.
+        final parentPath = File(target).parent.path;
+        final ioUnverifiableParent = MultiformatLyricFileIo(
+          pathLock: PathKeyedAsyncLock(),
+          pathSafetyProbe: (p) => p == parentPath
+              ? AtomicPathSafetyProbe.unverifiable
+              : AtomicTransactionJournal.defaultPathSafetyProbe(p),
+        );
+        final resParent = await ioUnverifiableParent.recoverFile(target);
+        expect(resParent.recoveryPerformed, isFalse);
+        expect(resParent.manualInterventionRequired, isTrue);
+        expect(await File(target).exists(), isFalse);
+        expect(await File(bak).readAsString(), original);
+        expect(await File(tmp).readAsString(), updated);
+        expect(await File(journalPath).readAsString(), journalRaw);
       },
     );
   });
