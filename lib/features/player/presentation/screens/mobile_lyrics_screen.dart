@@ -13,6 +13,7 @@ import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/app_loading_state.dart';
 import '../../../../core/widgets/app_song_row.dart';
 import '../../../project/domain/models/audio_asset.dart';
+import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/services/media_file_names.dart';
@@ -199,6 +200,7 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
       ).showSnackBar(const SnackBar(content: Text('该歌曲暂无可微调的歌词')));
       return;
     }
+    final expectedRevision = project.revision;
     final initial = document.globalOffset ?? Duration.zero;
     final updatedOffset = await showMobileLyricOffsetSheet(
       context,
@@ -207,17 +209,30 @@ class _MobileLyricsScreenState extends State<MobileLyricsScreen> {
       songTitle: song.title,
     );
     if (updatedOffset == null || !mounted) return;
-    await projects.updateProject(
-      project.copyWith(
-        lyricDocument: document.copyWith(globalOffset: updatedOffset),
-      ),
-    );
-    if (!mounted) return;
-    final ms = updatedOffset.inMilliseconds;
-    final label = ms == 0 ? '0 ms' : '${ms > 0 ? '+' : ''}$ms ms';
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已保存歌词偏移：$label')));
+    try {
+      await projects.updateProjectIfUnchanged(
+        project.copyWith(
+          lyricDocument: document.copyWith(globalOffset: updatedOffset),
+        ),
+        expectedRevision: expectedRevision,
+      );
+      if (!mounted) return;
+      final ms = updatedOffset.inMilliseconds;
+      final label = ms == 0 ? '0 ms' : '${ms > 0 ? '+' : ''}$ms ms';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已保存歌词偏移：$label')));
+    } on ProjectUpdateConflictException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('歌词或工程已发生变化，未覆盖最新内容，请重新打开偏移微调界面。')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存歌词偏移失败：$error')));
+    }
   }
 
   @override

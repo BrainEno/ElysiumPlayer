@@ -100,6 +100,11 @@ class _FakeMultiformatExport implements MultiformatLyricExportService {
   }
 
   @override
+  Future<MultiformatRecoveryReport>
+  recoverPendingTransactionsWithReport() async =>
+      MultiformatRecoveryReport.empty;
+
+  @override
   Future<int> recoverPendingTransactions() async => 0;
 }
 

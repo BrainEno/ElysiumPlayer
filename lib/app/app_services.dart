@@ -14,6 +14,7 @@ import '../core/onboarding/getting_started_store.dart';
 import '../core/theme/app_appearance.dart';
 import '../features/lyrics/data/services/local_lyric_file_export_service.dart';
 import '../features/lyrics/data/services/local_multiformat_lyric_export_service.dart';
+import '../features/lyrics/data/services/multiformat_export_recovery_registry.dart';
 import '../features/lyrics/domain/services/multiformat_lyric_export_service.dart';
 import '../features/lyrics/data/services/online_lyrics/file_online_lyric_match_cache.dart';
 import '../features/lyrics/domain/online/online_lyric_match_cache.dart';
@@ -322,10 +323,51 @@ class AppServices {
     lyricFileExportService = LocalLyricFileExportService(
       initialDirectory: libraryFolderSettings.currentPath,
     );
+    final multiformatRecoveryRegistry = MultiformatExportRecoveryRegistry(
+      resolveFile: () async {
+        final dir = await getApplicationSupportDirectory();
+        await dir.create(recursive: true);
+        return File(
+          '${dir.path}${Platform.pathSeparator}multiformat_export_recovery_registry.json',
+        );
+      },
+    );
     multiformatLyricExportService = LocalMultiformatLyricExportService(
       initialDirectory: libraryFolderSettings.currentPath,
+      recoveryRegistry: multiformatRecoveryRegistry,
+      onDiagnostic: (message, {error, stackTrace}) {
+        diagnostics.logger.warning(
+          'multiformat_export',
+          message,
+          error: error,
+          stackTrace: stackTrace,
+        );
+      },
     );
-    unawaited(multiformatLyricExportService.recoverPendingTransactions());
+    unawaited(
+      multiformatLyricExportService.recoverPendingTransactionsWithReport().then(
+        (report) {
+          if (report.recoveredCount > 0 || report.hasDiagnostics) {
+            diagnostics.logger.info(
+              'multiformat_export',
+              'Startup recovery finished: recovered=${report.recoveredCount}, '
+                  'scanned=${report.scannedDirectories.length}, '
+                  'skipped=${report.skippedDirectories.length}, '
+                  'manual=${report.manualInterventionTargets.length}, '
+                  'failures=${report.failures.length}',
+            );
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          diagnostics.logger.warning(
+            'multiformat_export',
+            'Startup recovery failed unexpectedly.',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        },
+      ),
+    );
     final filePlayHistoryRepository = FilePlayHistoryRepository();
     playHistoryRepository = filePlayHistoryRepository;
     localMediaRelinkService = FileLocalMediaRelinkService(
