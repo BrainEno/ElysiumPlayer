@@ -6,13 +6,16 @@ import '../../../../core/layout/app_responsive.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_artwork.dart';
+import '../../../transfer/domain/models/unified_download_task.dart';
 import '../../domain/models/open_audio_models.dart';
 import '../discover_dependencies.dart';
 import '../widgets/open_audio_release_sheet.dart';
+import '../widgets/resource_import_sheet.dart';
+import '../widgets/unified_downloads_sheet.dart';
 
-/// Mobile screen for searching, streaming, and downloading open-licensed
-/// audio releases (Internet Archive experimental noise, free jazz, netlabels,
-/// tape collage, live archives) directly into the offline local library.
+/// Mobile screen for multi-provider music resource discovery, advanced
+/// filtering, search history / saved searches, user resource import, and
+/// unified download queue access.
 class MobileOpenAudioDiscoverScreen extends StatefulWidget {
   final OpenAudioDiscoverDependencies dependencies;
 
@@ -38,9 +41,21 @@ class _MobileOpenAudioDiscoverScreenState
   ];
 
   final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _artistController = TextEditingController();
+  final TextEditingController _albumController = TextEditingController();
+  final TextEditingController _trackController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   OpenAudioPreset _preset = OpenAudioPreset.experimentalNoise;
+  String? _selectedProviderId;
+  MusicResourceKind? _selectedKind;
+  bool _showAdvancedFilters = false;
+
   List<OpenAudioRelease> _releases = const <OpenAudioRelease>[];
+  List<MusicProviderIssue> _providerIssues = const <MusicProviderIssue>[];
+  List<String> _searchHistory = const <String>[];
+  List<SavedSearchEntry> _savedSearches = const <SavedSearchEntry>[];
+
   int _page = 1;
   bool _hasMore = false;
   bool _loading = false;
@@ -50,37 +65,96 @@ class _MobileOpenAudioDiscoverScreenState
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
+    unawaited(_loadHistoryAndSaved());
     unawaited(_search());
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _searchController.dispose();
+    _artistController.dispose();
+    _albumController.dispose();
+    _trackController.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 280) {
+      unawaited(_loadMore());
+    }
+  }
+
+  Future<void> _loadHistoryAndSaved() async {
+    final store = widget.dependencies.searchHistoryStore;
+    if (store == null) return;
+    final history = await store.loadHistory();
+    final saved = await store.loadSavedSearches();
+    if (!mounted) return;
+    setState(() {
+      _searchHistory = history;
+      _savedSearches = saved;
+    });
+  }
+
+  MusicResourceSearchQuery _buildQuery({required int page}) {
+    return MusicResourceSearchQuery(
+      keyword: _searchController.text.trim(),
+      artist: _artistController.text.trim().isEmpty
+          ? null
+          : _artistController.text.trim(),
+      album: _albumController.text.trim().isEmpty
+          ? null
+          : _albumController.text.trim(),
+      track: _trackController.text.trim().isEmpty
+          ? null
+          : _trackController.text.trim(),
+      preset: _preset,
+      kind: _selectedKind,
+      providerIds: _selectedProviderId == null
+          ? const <String>{}
+          : <String>{_selectedProviderId!},
+      page: page,
+      pageSize: _pageSize,
+    );
   }
 
   Future<void> _search() async {
     if (_loading) return;
+    final query = _buildQuery(page: 1);
     setState(() {
       _loading = true;
       _loadingMore = false;
       _page = 1;
       _error = null;
+      _providerIssues = const <MusicProviderIssue>[];
     });
+    if (query.keyword.isNotEmpty &&
+        widget.dependencies.searchHistoryStore != null) {
+      unawaited(
+        widget.dependencies.searchHistoryStore!.recordQuery(query.keyword).then(
+          (updated) {
+            if (mounted) setState(() => _searchHistory = updated);
+          },
+        ),
+      );
+    }
     try {
-      final results = await widget.dependencies.discoveryService.search(
-        query: _searchController.text,
-        preset: _preset,
-        page: 1,
-        pageSize: _pageSize,
+      final result = await widget.dependencies.discoveryService.searchResources(
+        query,
       );
       if (!mounted) return;
       setState(() {
-        _releases = results;
-        _hasMore = results.length >= _pageSize;
+        _releases = result.releases;
+        _hasMore = result.hasMore;
+        _providerIssues = result.providerIssues;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = '搜索开放音频失败：$error');
+      if (mounted) setState(() => _error = '搜索音频资源失败：$error');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -94,29 +168,64 @@ class _MobileOpenAudioDiscoverScreenState
       _error = null;
     });
     try {
-      final more = await widget.dependencies.discoveryService.search(
-        query: _searchController.text,
-        preset: _preset,
-        page: nextPage,
-        pageSize: _pageSize,
+      final more = await widget.dependencies.discoveryService.searchResources(
+        _buildQuery(page: nextPage),
       );
       if (!mounted) return;
-      final existingIds = _releases.map((r) => r.id).toSet();
+      final existingKeys = _releases.map((r) => r.dedupKey).toSet();
       final merged = <OpenAudioRelease>[
         ..._releases,
-        for (final item in more)
-          if (existingIds.add(item.id)) item,
+        for (final item in more.releases)
+          if (existingKeys.add(item.dedupKey)) item,
       ];
       setState(() {
         _releases = merged;
         _page = nextPage;
-        _hasMore = more.length >= _pageSize;
+        _hasMore = more.hasMore;
+        _providerIssues = more.providerIssues;
       });
     } catch (error) {
       if (mounted) setState(() => _error = '加载更多失败：$error');
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
+  }
+
+  Future<void> _saveCurrentSearch() async {
+    final store = widget.dependencies.searchHistoryStore;
+    if (store == null) return;
+    final query = _buildQuery(page: 1);
+    final entry = SavedSearchEntry(
+      id: 'saved_${DateTime.now().microsecondsSinceEpoch}',
+      label: query.displaySummary,
+      keyword: query.keyword,
+      artist: query.artist,
+      album: query.album,
+      track: query.track,
+      presetId: _preset.id,
+      kindId: _selectedKind?.id,
+      providerId: _selectedProviderId,
+      createdAt: DateTime.now(),
+    );
+    final updated = await store.saveSearch(entry);
+    if (!mounted) return;
+    setState(() => _savedSearches = updated);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('已收藏搜索条件：${entry.label}')));
+  }
+
+  void _applySavedSearch(SavedSearchEntry entry) {
+    _searchController.text = entry.keyword;
+    _artistController.text = entry.artist ?? '';
+    _albumController.text = entry.album ?? '';
+    _trackController.text = entry.track ?? '';
+    setState(() {
+      _preset = OpenAudioPreset.fromId(entry.presetId);
+      _selectedKind = MusicResourceKind.tryParse(entry.kindId);
+      _selectedProviderId = entry.providerId;
+    });
+    unawaited(_search());
   }
 
   void _selectPreset(OpenAudioPreset preset) {
@@ -146,16 +255,72 @@ class _MobileOpenAudioDiscoverScreenState
     );
   }
 
+  Future<void> _openResourceImport() async {
+    final importService = widget.dependencies.resourceImportService;
+    if (importService == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.bgSurface,
+      builder: (_) => ResourceImportSheet(
+        importService: importService,
+        localLibrary: widget.dependencies.localLibrary,
+        downloadManager: widget.dependencies.downloadManager,
+        bitTorrentAdapter: widget.dependencies.bitTorrentAdapter,
+      ),
+    );
+  }
+
+  Future<void> _openDownloads() async {
+    final manager = widget.dependencies.downloadManager;
+    if (manager == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.bgSurface,
+      builder: (_) => UnifiedDownloadsSheet(manager: manager),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final layout = AppResponsive.of(context);
+    final providers = widget.dependencies.discoveryService.availableProviders;
+    final downloadManager = widget.dependencies.downloadManager;
 
     return Scaffold(
       backgroundColor: AppColors.bgBase,
       appBar: AppBar(
         backgroundColor: AppColors.bgBase,
-        title: const Text('开放音频发现'),
+        title: const Text('音频资源发现'),
         actions: [
+          if (widget.dependencies.resourceImportService != null)
+            IconButton(
+              tooltip: '导入链接 / 种子 / 本地',
+              onPressed: _openResourceImport,
+              icon: const Icon(Icons.add_link_rounded),
+            ),
+          if (downloadManager != null)
+            StreamBuilder<List<UnifiedDownloadTask>>(
+              stream: downloadManager.tasksStream,
+              initialData: downloadManager.tasks,
+              builder: (context, snapshot) {
+                final activeCount = (snapshot.data ?? downloadManager.tasks)
+                    .where((t) => t.status.isActive)
+                    .length;
+                return IconButton(
+                  tooltip: '统一下载管理',
+                  onPressed: _openDownloads,
+                  icon: Badge(
+                    isLabelVisible: activeCount > 0,
+                    label: Text('$activeCount'),
+                    child: const Icon(Icons.download_for_offline_outlined),
+                  ),
+                );
+              },
+            ),
           IconButton(
             tooltip: '刷新',
             onPressed: _loading ? null : _search,
@@ -181,7 +346,7 @@ class _MobileOpenAudioDiscoverScreenState
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => unawaited(_search()),
                     decoration: InputDecoration(
-                      hintText: '搜索实验噪音、自由爵士、艺人或厂牌…',
+                      hintText: '搜索实验噪音、自由爵士、艺人、专辑或独立电台…',
                       prefixIcon: const Icon(Icons.search_rounded),
                       suffixIcon: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -197,6 +362,27 @@ class _MobileOpenAudioDiscoverScreenState
                               icon: const Icon(Icons.close_rounded),
                             ),
                           IconButton(
+                            tooltip: '高级筛选',
+                            onPressed: () => setState(
+                              () =>
+                                  _showAdvancedFilters = !_showAdvancedFilters,
+                            ),
+                            icon: Icon(
+                              _showAdvancedFilters
+                                  ? Icons.tune_rounded
+                                  : Icons.tune_outlined,
+                              color: _showAdvancedFilters
+                                  ? AppColors.accent
+                                  : null,
+                            ),
+                          ),
+                          if (widget.dependencies.searchHistoryStore != null)
+                            IconButton(
+                              tooltip: '收藏当前搜索条件',
+                              onPressed: _saveCurrentSearch,
+                              icon: const Icon(Icons.bookmark_add_outlined),
+                            ),
+                          IconButton(
                             tooltip: '搜索',
                             onPressed: _loading ? null : _search,
                             icon: const Icon(Icons.arrow_forward_rounded),
@@ -207,8 +393,46 @@ class _MobileOpenAudioDiscoverScreenState
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
+                if (_showAdvancedFilters)
+                  _buildAdvancedFilters(layout.pageGutter),
+                if (providers.length > 1)
+                  SizedBox(
+                    height: 40,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: layout.pageGutter,
+                      ),
+                      children: [
+                        ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          label: const Text('全部来源'),
+                          selected: _selectedProviderId == null,
+                          onSelected: (_) {
+                            setState(() => _selectedProviderId = null);
+                            unawaited(_search());
+                          },
+                        ),
+                        for (final provider in providers) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(provider.displayName),
+                            selected:
+                                _selectedProviderId == provider.providerId,
+                            onSelected: (_) {
+                              setState(
+                                () => _selectedProviderId = provider.providerId,
+                              );
+                              unawaited(_search());
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 SizedBox(
-                  height: 48,
+                  height: 46,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.symmetric(
@@ -228,7 +452,7 @@ class _MobileOpenAudioDiscoverScreenState
                   ),
                 ),
                 SizedBox(
-                  height: 40,
+                  height: 38,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.symmetric(
@@ -247,33 +471,23 @@ class _MobileOpenAudioDiscoverScreenState
                     },
                   ),
                 ),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    layout.pageGutter,
-                    AppSpacing.xs,
-                    layout.pageGutter,
-                    AppSpacing.xs,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.public_rounded,
-                        size: 14,
-                        color: AppColors.textTertiary,
+                if (_savedSearches.isNotEmpty || _searchHistory.isNotEmpty)
+                  _buildHistoryAndSavedBar(layout.pageGutter),
+                if (_providerIssues.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: layout.pageGutter,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      '部分来源暂不可用：${_providerIssues.map((i) => i.providerName).join('、')}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppColors.textSecondary,
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '数据源：Internet Archive 开放/CC 音频档案 · 下载后自动入本地离线库',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: AppColors.textTertiary),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
                 if (_error != null)
                   Padding(
                     padding: EdgeInsets.symmetric(
@@ -286,7 +500,7 @@ class _MobileOpenAudioDiscoverScreenState
                         dense: true,
                         leading: Icon(
                           Icons.error_outline_rounded,
-                          color: AppColors.error,
+                          color: AppColors.errorText,
                         ),
                         title: Text(
                           _error!,
@@ -307,7 +521,7 @@ class _MobileOpenAudioDiscoverScreenState
                           child: Padding(
                             padding: const EdgeInsets.all(AppSpacing.lg),
                             child: Text(
-                              '没有找到匹配的开放音频合集，试试更换关键词或流派标签。',
+                              '没有找到匹配的音频资源，试试更换关键词、来源或直接导入链接。',
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: AppColors.textSecondary),
@@ -317,6 +531,7 @@ class _MobileOpenAudioDiscoverScreenState
                       : RefreshIndicator(
                           onRefresh: _search,
                           child: ListView.separated(
+                            controller: _scrollController,
                             padding: EdgeInsets.fromLTRB(
                               layout.pageGutter,
                               AppSpacing.xs,
@@ -371,6 +586,128 @@ class _MobileOpenAudioDiscoverScreenState
       ),
     );
   }
+
+  Widget _buildAdvancedFilters(double gutter) {
+    const filterKinds = <MusicResourceKind>[
+      MusicResourceKind.album,
+      MusicResourceKind.liveRecording,
+      MusicResourceKind.demo,
+      MusicResourceKind.radioRecording,
+      MusicResourceKind.podcast,
+    ];
+    return Padding(
+      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, AppSpacing.xs),
+      child: Card(
+        color: AppColors.bgElevated,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _artistController,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: '艺人',
+                      ),
+                      onSubmitted: (_) => unawaited(_search()),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: TextField(
+                      controller: _albumController,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: '专辑',
+                      ),
+                      onSubmitted: (_) => unawaited(_search()),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: TextField(
+                      controller: _trackController,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: '曲目',
+                      ),
+                      onSubmitted: (_) => unawaited(_search()),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Wrap(
+                spacing: AppSpacing.xs,
+                children: [
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('全部类型'),
+                    selected: _selectedKind == null,
+                    onSelected: (_) {
+                      setState(() => _selectedKind = null);
+                      unawaited(_search());
+                    },
+                  ),
+                  for (final kind in filterKinds)
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(kind.label),
+                      selected: _selectedKind == kind,
+                      onSelected: (_) {
+                        setState(() => _selectedKind = kind);
+                        unawaited(_search());
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHistoryAndSavedBar(double gutter) {
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: gutter),
+        children: [
+          for (final saved in _savedSearches) ...[
+            InputChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.bookmark_rounded, size: 14),
+              label: Text(saved.label),
+              onPressed: () => _applySavedSearch(saved),
+              onDeleted: () async {
+                final updated = await widget.dependencies.searchHistoryStore
+                    ?.removeSavedSearch(saved.id);
+                if (mounted && updated != null) {
+                  setState(() => _savedSearches = updated);
+                }
+              },
+            ),
+            const SizedBox(width: AppSpacing.xs),
+          ],
+          for (final item in _searchHistory.take(6)) ...[
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.history_rounded, size: 14),
+              label: Text(item),
+              onPressed: () => _applyQuickKeyword(item),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _ReleaseCard extends StatelessWidget {
@@ -382,6 +719,8 @@ class _ReleaseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subtitleParts = <String>[
+      release.sourceName,
+      release.kind.label,
       if (release.creator?.trim().isNotEmpty == true) release.creator!.trim(),
       if (release.year?.trim().isNotEmpty == true) release.year!.trim(),
       if (release.downloads > 0) '${release.downloads} 次收听',

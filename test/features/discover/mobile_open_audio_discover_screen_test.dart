@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lyric_forge_ktv/features/discover/data/services/default_user_resource_import_service.dart';
 import 'package:lyric_forge_ktv/features/discover/domain/models/open_audio_models.dart';
 import 'package:lyric_forge_ktv/features/discover/domain/services/open_audio_discovery_service.dart';
 import 'package:lyric_forge_ktv/features/discover/presentation/discover_dependencies.dart';
@@ -29,7 +30,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('开放音频发现'), findsOneWidget);
+      expect(find.text('音频资源发现'), findsOneWidget);
       expect(find.text('No Wave Sessions'), findsOneWidget);
       expect(discovery.lastPreset, OpenAudioPreset.experimentalNoise);
 
@@ -72,26 +73,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap quick keyword chip.
       await tester.tap(find.text('# harsh noise'));
       await tester.pumpAndSettle();
       expect(discovery.lastQuery, 'harsh noise');
       expect(discovery.requestedPages, contains(1));
 
-      // Scroll down to reveal pagination button and load page 2.
-      final loadMore = find.text('加载更多');
+      // Scrolling toward the bottom triggers infinite scroll to fetch page 2.
+      final pageTwoRelease = find.text('Page Two Release');
       await tester.scrollUntilVisible(
-        loadMore,
+        pageTwoRelease,
         400,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(loadMore);
-      await tester.pumpAndSettle();
 
       expect(discovery.requestedPages, contains(2));
-      expect(find.text('Page Two Release'), findsOneWidget);
-      // Duplicate release from page 2 ('rel-0') must not be appended at the bottom.
+      expect(pageTwoRelease, findsOneWidget);
       expect(find.text('Release 0'), findsNothing);
     },
   );
@@ -134,9 +131,46 @@ void main() {
       expect(find.byTooltip('下载到手机曲库'), findsNothing);
     },
   );
+
+  testWidgets(
+    'ResourceImportSheet opens from discover screen and parses pasted Magnet URI',
+    (tester) async {
+      final discovery = _FakeDiscoveryService();
+      final library = _FakeLocalLibraryRepository();
+      final playback = _FakePlaybackSessionService();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MobileOpenAudioDiscoverScreen(
+            dependencies: OpenAudioDiscoverDependencies(
+              discoveryService: discovery,
+              localLibrary: library,
+              playbackSession: playback,
+              resourceImportService: DefaultUserResourceImportService(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('导入链接 / 种子 / 本地'));
+      await tester.pumpAndSettle();
+      expect(find.text('导入音乐资源'), findsOneWidget);
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Harsh+Noise+Tape',
+      );
+      await tester.tap(find.text('解析粘贴内容'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Harsh Noise Tape'), findsOneWidget);
+      expect(find.textContaining('BitTorrent 引擎状态'), findsOneWidget);
+    },
+  );
 }
 
-class _FakeDiscoveryService implements OpenAudioDiscoveryService {
+class _FakeDiscoveryService extends OpenAudioDiscoveryService {
   OpenAudioPreset? lastPreset;
 
   @override

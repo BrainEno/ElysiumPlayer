@@ -1,57 +1,153 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/network/http_range_downloader.dart';
 import '../../domain/models/open_audio_models.dart';
+import '../../domain/services/music_resource_provider.dart';
 import '../../domain/services/open_audio_discovery_service.dart';
 
-/// Queries and downloads legally open-licensed / public-domain audio releases
-/// from Internet Archive (`archive.org`) official public JSON endpoints.
-class InternetArchiveAudioService implements OpenAudioDiscoveryService {
+/// Queries and downloads audio releases from Internet Archive (`archive.org`)
+/// official public JSON endpoints, implementing both [MusicResourceProvider]
+/// and [OpenAudioDiscoveryService].
+class InternetArchiveAudioService
+    implements OpenAudioDiscoveryService, MusicResourceProvider {
+  static const String kProviderId = 'internet_archive';
   static const String _userAgent =
-      'ElysiumPlayer/1.0 (Local-First Open Audio Client)';
+      'ElysiumPlayer/1.0 (Local-First Music Collector Client)';
   static const Set<String> _supportedAudioExtensions = <String>{
     'mp3',
     'flac',
     'ogg',
+    'opus',
     'wav',
     'm4a',
+    'aac',
+    'aiff',
+    'aif',
+    'alac',
+    'wma',
+    'wv',
+    'ape',
   };
 
   final HttpClient _httpClient;
   final Directory? downloadRoot;
   final Uri _baseUri;
+  final Duration requestTimeout;
+  final int maxRetries;
+  final Duration retryBaseDelay;
 
   InternetArchiveAudioService({
     HttpClient? httpClient,
     this.downloadRoot,
     Uri? baseUri,
+    this.requestTimeout = const Duration(seconds: 20),
+    this.maxRetries = 2,
+    this.retryBaseDelay = const Duration(milliseconds: 350),
   }) : _httpClient = httpClient ?? HttpClient(),
        _baseUri = baseUri ?? Uri.https('archive.org') {
     _httpClient.connectionTimeout = const Duration(seconds: 15);
   }
 
+  @override
+  String get providerId => kProviderId;
+
+  @override
+  String get displayName => 'Internet Archive';
+
+  @override
+  Set<MusicResourceKind> get supportedKinds => const <MusicResourceKind>{
+    MusicResourceKind.album,
+    MusicResourceKind.track,
+    MusicResourceKind.compilation,
+    MusicResourceKind.liveRecording,
+    MusicResourceKind.demo,
+    MusicResourceKind.radioRecording,
+    MusicResourceKind.podcast,
+  };
+
+  @override
+  List<MusicProviderSummary> get availableProviders => <MusicProviderSummary>[
+    MusicProviderSummary(
+      providerId: providerId,
+      displayName: displayName,
+      supportedKinds: supportedKinds,
+    ),
+  ];
+
+  @override
+  Uri resolveDownloadUri(OpenAudioTrack track) => track.downloadUri;
+
   Uri _endpoint(String path, [Map<String, dynamic>? queryParameters]) {
     return _baseUri.replace(path: path, queryParameters: queryParameters);
   }
+
+  static String _sanitizeTerm(String raw) =>
+      raw.trim().replaceAll('"', '').replaceAll(RegExp(r'\s+'), ' ');
 
   static String buildSearchQuery({
     required String query,
     required OpenAudioPreset preset,
   }) {
+    return buildAdvancedSearchQuery(
+      MusicResourceSearchQuery(keyword: query, preset: preset),
+    );
+  }
+
+  static String buildAdvancedSearchQuery(MusicResourceSearchQuery query) {
     final parts = <String>['mediatype:audio'];
-    if (preset.queryExpression.isNotEmpty) {
-      parts.add(preset.queryExpression);
+    if (query.preset.queryExpression.isNotEmpty) {
+      parts.add(query.preset.queryExpression);
     }
-    final trimmed = query.trim();
-    if (trimmed.isNotEmpty) {
-      final sanitized = trimmed.replaceAll('"', '');
+
+    final kindExpr = _kindQueryExpression(query.kind);
+    if (kindExpr != null) {
+      parts.add(kindExpr);
+    }
+
+    final keyword = _sanitizeTerm(query.keyword);
+    if (keyword.isNotEmpty) {
       parts.add(
-        '(title:("$sanitized") OR creator:("$sanitized") OR subject:("$sanitized") OR description:("$sanitized"))',
+        '(title:("$keyword") OR creator:("$keyword") OR subject:("$keyword") OR description:("$keyword"))',
       );
     }
+
+    final artist = _sanitizeTerm(query.artist ?? '');
+    if (artist.isNotEmpty) {
+      parts.add('creator:("$artist")');
+    }
+
+    final album = _sanitizeTerm(query.album ?? '');
+    if (album.isNotEmpty) {
+      parts.add('title:("$album")');
+    }
+
+    final track = _sanitizeTerm(query.track ?? '');
+    if (track.isNotEmpty) {
+      parts.add('(title:("$track") OR description:("$track"))');
+    }
+
     return parts.join(' AND ');
+  }
+
+  static String? _kindQueryExpression(MusicResourceKind? kind) {
+    switch (kind) {
+      case MusicResourceKind.liveRecording:
+        return '(collection:etree OR subject:"live" OR subject:"concert")';
+      case MusicResourceKind.radioRecording:
+        return '(collection:radio OR subject:"radio" OR subject:"broadcast")';
+      case MusicResourceKind.podcast:
+        return '(collection:podcasts OR subject:"podcast")';
+      case MusicResourceKind.demo:
+        return '(subject:"demo" OR title:"demo")';
+      case MusicResourceKind.compilation:
+        return '(subject:"compilation" OR title:"compilation")';
+      default:
+        return null;
+    }
   }
 
   @override
@@ -61,7 +157,22 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
     int page = 1,
     int pageSize = 24,
   }) async {
-    final q = buildSearchQuery(query: query, preset: preset);
+    final result = await searchResources(
+      MusicResourceSearchQuery(
+        keyword: query,
+        preset: preset,
+        page: page,
+        pageSize: pageSize,
+      ),
+    );
+    return result.releases;
+  }
+
+  @override
+  Future<MusicSearchPage> searchResources(
+    MusicResourceSearchQuery query,
+  ) async {
+    final q = buildAdvancedSearchQuery(query);
     final uri = _endpoint('/advancedsearch.php', <String, dynamic>{
       'q': q,
       'fl[]': const <String>[
@@ -72,25 +183,49 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
         'description',
         'downloads',
         'licenseurl',
+        'collection',
+        'subject',
       ],
       'sort[]': 'downloads desc',
-      'rows': '$pageSize',
-      'page': '$page',
+      'rows': '${query.pageSize}',
+      'page': '${query.page}',
       'output': 'json',
     });
 
-    final decoded = await _getJson(uri);
+    final decoded = await _getJsonWithRetry(uri);
     final response = decoded['response'];
-    if (response is! Map) return const <OpenAudioRelease>[];
+    if (response is! Map) {
+      return MusicSearchPage(
+        releases: const <OpenAudioRelease>[],
+        page: query.page,
+        hasMore: false,
+      );
+    }
     final docs = response['docs'];
-    if (docs is! List) return const <OpenAudioRelease>[];
+    if (docs is! List) {
+      return MusicSearchPage(
+        releases: const <OpenAudioRelease>[],
+        page: query.page,
+        hasMore: false,
+      );
+    }
 
+    final numFound = _parseInt(response['numFound']);
+    final seenIds = <String>{};
     final releases = <OpenAudioRelease>[];
     for (final raw in docs) {
       if (raw is! Map) continue;
       final id = _firstString(raw['identifier']);
-      if (id == null || id.isEmpty) continue;
+      if (id == null || id.isEmpty || !seenIds.add(id.toLowerCase())) continue;
       final title = _firstString(raw['title']) ?? id;
+      final collections = _stringList(raw['collection']);
+      final subjects = _stringList(raw['subject']);
+      final inferredKind = _inferKind(
+        requested: query.kind,
+        collections: collections,
+        subjects: subjects,
+        title: title,
+      );
       releases.add(
         OpenAudioRelease(
           id: id,
@@ -101,10 +236,27 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
           downloads: _parseInt(raw['downloads']) ?? 0,
           licenseUrl: _firstString(raw['licenseurl']),
           artworkUri: _endpoint('/services/img/$id'),
+          sourceName: displayName,
+          providerId: providerId,
+          kind: inferredKind,
+          sourceUrl: _endpoint('/details/$id'),
+          extraMetadata: <String, Object?>{
+            if (collections.isNotEmpty) 'collections': collections,
+            if (subjects.isNotEmpty) 'subjects': subjects,
+          },
         ),
       );
     }
-    return List<OpenAudioRelease>.unmodifiable(releases);
+
+    final hasMore = numFound != null
+        ? (query.page * query.pageSize) < numFound
+        : docs.length >= query.pageSize;
+
+    return MusicSearchPage(
+      releases: List<OpenAudioRelease>.unmodifiable(releases),
+      page: query.page,
+      hasMore: hasMore,
+    );
   }
 
   @override
@@ -112,7 +264,7 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
     OpenAudioRelease release,
   ) async {
     final uri = _endpoint('/metadata/${release.id}');
-    final decoded = await _getJson(uri);
+    final decoded = await _getJsonWithRetry(uri);
     final files = decoded['files'];
     if (files is! List) return const <OpenAudioTrack>[];
 
@@ -148,6 +300,17 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
           sizeBytes: sizeBytes,
           duration: duration,
           downloadUri: downloadUri,
+          providerId: providerId,
+          kind: release.kind == MusicResourceKind.liveRecording
+              ? MusicResourceKind.liveRecording
+              : MusicResourceKind.track,
+          sourceUrl: release.sourceUrl ?? _endpoint('/details/${release.id}'),
+          extraMetadata: <String, Object?>{
+            if (_firstString(raw['format']) != null)
+              'iaFormat': _firstString(raw['format']),
+            if (_firstString(raw['md5']) != null)
+              'md5': _firstString(raw['md5']),
+          },
         ),
       );
     }
@@ -169,89 +332,26 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
 
     final leafName = track.fileName.split('/').last;
     final safeFileName = _safeFileName(leafName, fallbackFormat: track.format);
-    final destination = File(
-      '${releaseDir.path}${Platform.pathSeparator}$safeFileName',
+    final destinationPath =
+        '${releaseDir.path}${Platform.pathSeparator}$safeFileName';
+
+    final downloader = HttpRangeDownloader(
+      httpClient: _httpClient,
+      requestTimeout: requestTimeout,
     );
-    if (await destination.exists()) {
-      final length = await destination.length();
-      if (track.sizeBytes == null || length == track.sizeBytes) {
-        onProgress?.call(length, length);
-        return destination.path;
-      }
-    }
-
-    final partial = File('${destination.path}.part');
-    var existingBytes = 0;
-    if (await partial.exists()) {
-      existingBytes = await partial.length();
-      if (track.sizeBytes != null && existingBytes >= track.sizeBytes!) {
-        await partial.delete();
-        existingBytes = 0;
-      }
-    }
-
-    final request = await _httpClient.getUrl(track.downloadUri);
-    request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-    if (existingBytes > 0) {
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existingBytes-');
-    }
-    var response = await request.close();
-
-    if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
-        existingBytes > 0) {
-      await response.drain<void>();
-      if (await partial.exists()) await partial.delete();
-      existingBytes = 0;
-      final retryRequest = await _httpClient.getUrl(track.downloadUri);
-      retryRequest.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-      response = await retryRequest.close();
-    }
-
-    if (response.statusCode != HttpStatus.ok &&
-        response.statusCode != HttpStatus.partialContent) {
-      await response.drain<void>();
-      throw HttpException(
-        '下载音频失败，HTTP ${response.statusCode}',
-        uri: track.downloadUri,
-      );
-    }
-
-    final resuming =
-        response.statusCode == HttpStatus.partialContent && existingBytes > 0;
-    final sink = partial.openWrite(
-      mode: resuming ? FileMode.append : FileMode.write,
-    );
-    var received = resuming ? existingBytes : 0;
-    final total = response.contentLength > 0
-        ? (resuming
-              ? existingBytes + response.contentLength
-              : response.contentLength)
-        : track.sizeBytes;
-    if (resuming) {
-      onProgress?.call(received, total);
-    }
-
     try {
-      await for (final chunk in response) {
-        sink.add(chunk);
-        received += chunk.length;
-        onProgress?.call(received, total);
-      }
-      await sink.flush();
-      await sink.close();
-      if (await destination.exists()) await destination.delete();
-      await partial.rename(destination.path);
-      return destination.path;
-    } catch (error) {
-      try {
-        await sink.flush();
-      } catch (_) {
-        // Best-effort flush before closing an already-failed stream; the
-        // original download error is rethrown below and the partial file stays
-        // on disk for Range resumption.
-      }
-      await sink.close();
-      rethrow;
+      final result = await downloader.download(
+        uri: resolveDownloadUri(track),
+        destinationPath: destinationPath,
+        headers: const <String, String>{
+          HttpHeaders.userAgentHeader: _userAgent,
+        },
+        expectedBytes: track.sizeBytes,
+        onProgress: onProgress,
+      );
+      return result.path;
+    } on HttpRangeDownloadException catch (error) {
+      throw HttpException(error.message, uri: error.uri ?? track.downloadUri);
     }
   }
 
@@ -260,16 +360,44 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
     _httpClient.close(force: true);
   }
 
+  Future<Map<String, dynamic>> _getJsonWithRetry(Uri uri) async {
+    Object? lastError;
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return await _getJson(uri);
+      } on HttpException catch (error) {
+        lastError = error;
+        final retryable =
+            error.message.contains('HTTP 429') ||
+            error.message.contains('HTTP 502') ||
+            error.message.contains('HTTP 503') ||
+            error.message.contains('HTTP 504');
+        if (!retryable || attempt == maxRetries) rethrow;
+      } on SocketException catch (error) {
+        lastError = error;
+        if (attempt == maxRetries) rethrow;
+      } on TimeoutException catch (error) {
+        lastError = error;
+        if (attempt == maxRetries) rethrow;
+      }
+      await Future<void>.delayed(retryBaseDelay * (attempt + 1));
+    }
+    throw lastError ?? HttpException('请求失败', uri: uri);
+  }
+
   Future<Map<String, dynamic>> _getJson(Uri uri) async {
-    final request = await _httpClient.getUrl(uri);
+    final request = await _httpClient.getUrl(uri).timeout(requestTimeout);
     request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    final response = await request.close();
+    final response = await request.close().timeout(requestTimeout);
     if (response.statusCode != HttpStatus.ok) {
       await response.drain<void>();
       throw HttpException('请求失败，HTTP ${response.statusCode}', uri: uri);
     }
-    final body = await utf8.decoder.bind(response).join();
+    final body = await utf8.decoder
+        .bind(response)
+        .join()
+        .timeout(requestTimeout);
     final decoded = jsonDecode(body);
     if (decoded is! Map) {
       throw const FormatException('开放音频接口返回格式异常');
@@ -288,6 +416,52 @@ class InternetArchiveAudioService implements OpenAudioDiscoveryService {
     );
     await dir.create(recursive: true);
     return dir;
+  }
+
+  static MusicResourceKind _inferKind({
+    required MusicResourceKind? requested,
+    required List<String> collections,
+    required List<String> subjects,
+    required String title,
+  }) {
+    if (requested != null) return requested;
+    final lowerCollections = collections.map((e) => e.toLowerCase()).toSet();
+    final lowerSubjects = subjects.map((e) => e.toLowerCase()).join(' ');
+    final lowerTitle = title.toLowerCase();
+    if (lowerCollections.contains('etree') || lowerSubjects.contains('live')) {
+      return MusicResourceKind.liveRecording;
+    }
+    if (lowerCollections.contains('podcasts') ||
+        lowerSubjects.contains('podcast')) {
+      return MusicResourceKind.podcast;
+    }
+    if (lowerCollections.contains('radio') ||
+        lowerSubjects.contains('radio') ||
+        lowerSubjects.contains('broadcast')) {
+      return MusicResourceKind.radioRecording;
+    }
+    if (lowerTitle.contains('demo') || lowerSubjects.contains('demo')) {
+      return MusicResourceKind.demo;
+    }
+    if (lowerTitle.contains('compilation') ||
+        lowerSubjects.contains('compilation')) {
+      return MusicResourceKind.compilation;
+    }
+    return MusicResourceKind.album;
+  }
+
+  static List<String> _stringList(Object? value) {
+    if (value is String && value.trim().isNotEmpty) {
+      return <String>[value.trim()];
+    }
+    if (value is List) {
+      return value
+          .whereType<String>()
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+    }
+    return const <String>[];
   }
 
   static String? _firstString(Object? value) {

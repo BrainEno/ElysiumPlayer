@@ -169,11 +169,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         dense: true,
                         leading: Icon(
                           Icons.timer_off_outlined,
-                          color: AppColors.error,
+                          color: AppColors.errorText,
                         ),
                         title: Text(
                           '关闭定时',
-                          style: TextStyle(color: AppColors.error),
+                          style: TextStyle(color: AppColors.errorText),
                         ),
                         onTap: () {
                           sleepTimer.cancel();
@@ -638,6 +638,31 @@ class _PlaybackSpeedButton extends StatelessWidget {
     return '${value.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '')}x';
   }
 
+  Future<void> _applySpeed(BuildContext context, double preset) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await audio.setSpeed(preset);
+    } on UnsupportedError {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            '当前音频后端暂不支持调整播放倍速',
+            style: TextStyle(color: AppColors.errorText),
+          ),
+        ),
+      );
+    } catch (error) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            '切换播放倍速失败：$error',
+            style: TextStyle(color: AppColors.errorText),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _showSpeedSheet(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -673,7 +698,7 @@ class _PlaybackSpeedButton extends StatelessWidget {
                         : null,
                     onTap: () {
                       Navigator.pop(sheetContext);
-                      audio.setSpeed(preset);
+                      _applySpeed(context, preset);
                     },
                   ),
               ],

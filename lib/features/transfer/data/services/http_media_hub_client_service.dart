@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../../../core/network/http_range_downloader.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/models/media_hub_connection.dart';
 import '../../domain/models/remote_audio_track.dart';
@@ -247,85 +248,24 @@ class HttpMediaHubClientService implements MediaHubClientService {
   }) async {
     final connection = _requireConnection();
     final uri = connection.resolve(track.downloadPath);
-    final destination = File(destinationPath);
-    final partial = File('$destinationPath.part');
-    await partial.parent.create(recursive: true);
-
-    var existingBytes = 0;
-    if (await partial.exists()) {
-      existingBytes = await partial.length();
-      if (track.byteLength > 0 && existingBytes == track.byteLength) {
-        if (await destination.exists()) await destination.delete();
-        await partial.rename(destination.path);
-        onProgress?.call(existingBytes, existingBytes);
-        return;
-      }
-      if (track.byteLength > 0 && existingBytes > track.byteLength) {
-        await partial.delete();
-        existingBytes = 0;
-      }
-    }
-
-    var response = await _authorizedGet(
-      connection,
-      uri,
-      headers: existingBytes > 0
-          ? <String, String>{HttpHeaders.rangeHeader: 'bytes=$existingBytes-'}
-          : null,
-    );
-
-    if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
-        existingBytes > 0) {
-      await response.drain<void>();
-      if (await partial.exists()) await partial.delete();
-      existingBytes = 0;
-      response = await _authorizedGet(connection, uri);
-    }
-
-    if (response.statusCode != HttpStatus.ok &&
-        response.statusCode != HttpStatus.partialContent) {
-      await response.drain<void>();
-      throw MediaHubClientException('下载音频失败，HTTP ${response.statusCode}');
-    }
-
-    final resuming =
-        response.statusCode == HttpStatus.partialContent && existingBytes > 0;
-    final sink = partial.openWrite(
-      mode: resuming ? FileMode.append : FileMode.write,
-    );
-    var transferred = resuming ? existingBytes : 0;
-    final total = response.contentLength > 0
-        ? (resuming
-              ? existingBytes + response.contentLength
-              : response.contentLength)
-        : (track.byteLength > 0 ? track.byteLength : null);
-    if (resuming) {
-      onProgress?.call(transferred, total);
-    }
-
+    final downloader = HttpRangeDownloader(httpClient: _httpClient);
     try {
-      await for (final chunk in response) {
-        sink.add(chunk);
-        transferred += chunk.length;
-        onProgress?.call(transferred, total);
-      }
-      await sink.flush();
-      await sink.close();
-
-      if (await destination.exists()) {
-        await destination.delete();
-      }
-      await partial.rename(destination.path);
+      await downloader.download(
+        uri: uri,
+        destinationPath: destinationPath,
+        headers: <String, String>{
+          HttpHeaders.authorizationHeader: 'Bearer ${connection.token}',
+        },
+        expectedBytes: track.byteLength > 0 ? track.byteLength : null,
+        onProgress: onProgress,
+      );
+    } on HttpRangeDownloadException catch (error) {
+      throw MediaHubClientException(error.message);
+    } on SocketException catch (error) {
+      throw MediaHubClientException('下载音频时网络中断: ${error.message}');
+    } on TimeoutException {
+      throw const MediaHubClientException('下载音频超时，请检查局域网连接');
     } catch (error) {
-      try {
-        await sink.flush();
-      } catch (_) {
-        // Best-effort flush before closing an already-failed stream; the
-        // original download error is rethrown below and the partial file stays
-        // on disk for Range resumption.
-      }
-      await sink.close();
-      // Preserve the partial file so the next retry resumes via HTTP Range.
       throw MediaHubClientException('下载音频失败: $error');
     }
   }

@@ -5,6 +5,15 @@ import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../../domain/services/sleep_timer_service.dart';
 
+/// App-scoped sleep timer supporting both fixed-duration countdowns and
+/// "stop after current track" mode.
+///
+/// Hardened against:
+/// - rapid/repeated `start()` or `stopAfterCurrentTrack()` calls
+/// - empty playback queues when arming `stopAfterCurrentTrack()`
+/// - manual pause/resume cycles (never false-triggers)
+/// - duplicate pause invocations or stream races
+/// - post-dispose timer ticks or stream callbacks
 class DefaultSleepTimerService implements SleepTimerService {
   final PlaybackSessionService _playbackSession;
   final AudioPlayerService _audioPlayer;
@@ -17,6 +26,9 @@ class DefaultSleepTimerService implements SleepTimerService {
   SleepTimerState _state = const SleepTimerState.off();
   Timer? _timer;
   String? _armedItemId;
+  int _armedQueueIndex = -1;
+  bool _wasCompletedBeforeArming = false;
+  bool _triggerInFlight = false;
   StreamSubscription<PlaybackSessionState>? _sessionSub;
   StreamSubscription<PlaybackState>? _audioSub;
   bool _disposed = false;
@@ -43,9 +55,7 @@ class DefaultSleepTimerService implements SleepTimerService {
   @override
   void start(Duration duration) {
     if (_disposed) return;
-    _timer?.cancel();
-    _timer = null;
-    _armedItemId = null;
+    _clearPending();
 
     if (duration <= Duration.zero) {
       _triggerPauseAndReset();
@@ -66,19 +76,27 @@ class DefaultSleepTimerService implements SleepTimerService {
   @override
   void stopAfterCurrentTrack() {
     if (_disposed) return;
-    _timer?.cancel();
-    _timer = null;
-    _armedItemId = _playbackSession.currentState.currentItem?.id;
+    _clearPending();
+    final session = _playbackSession.currentState;
+    final current = session.currentItem;
+    if (current == null) {
+      // Queue is currently empty: stay off rather than leaving a dangling armed
+      // timer that would immediately stop the next song the user starts later.
+      _emit(const SleepTimerState.off());
+      return;
+    }
+    _armedItemId = current.id;
+    _armedQueueIndex = session.currentIndex;
+    _wasCompletedBeforeArming = _audioPlayer.currentState.isCompleted;
     _emit(const SleepTimerState(mode: SleepTimerMode.afterCurrentTrack));
   }
 
   @override
   void cancel() {
     if (_disposed) return;
-    _timer?.cancel();
-    _timer = null;
-    _armedItemId = null;
-    if (_state.isActive) {
+    final wasActive = _state.isActive;
+    _clearPending();
+    if (wasActive) {
       _emit(const SleepTimerState.off());
     }
   }
@@ -87,11 +105,20 @@ class DefaultSleepTimerService implements SleepTimerService {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _timer?.cancel();
-    _timer = null;
+    _clearPending();
     unawaited(_sessionSub?.cancel());
     unawaited(_audioSub?.cancel());
+    _sessionSub = null;
+    _audioSub = null;
     unawaited(_controller.close());
+  }
+
+  void _clearPending() {
+    _timer?.cancel();
+    _timer = null;
+    _armedItemId = null;
+    _armedQueueIndex = -1;
+    _wasCompletedBeforeArming = false;
   }
 
   void _onTick(DateTime endsAt) {
@@ -113,31 +140,52 @@ class DefaultSleepTimerService implements SleepTimerService {
   void _onSessionChanged(PlaybackSessionState sessionState) {
     if (_disposed || _state.mode != SleepTimerMode.afterCurrentTrack) return;
     final currentId = sessionState.currentItem?.id;
-    if (_armedItemId == null) {
-      _armedItemId = currentId;
+    if (currentId == null) {
+      // Queue was cleared while armed; disengage cleanly without issuing a
+      // spurious pause on an empty player.
+      _clearPending();
+      _emit(const SleepTimerState.off());
       return;
     }
-    if (currentId != _armedItemId) {
+    if (_armedItemId == null) {
+      _armedItemId = currentId;
+      _armedQueueIndex = sessionState.currentIndex;
+      return;
+    }
+    // Trigger when playback advances/switches away from the armed track
+    // (either different item ID or same item ID at a new queue slot).
+    if (currentId != _armedItemId ||
+        sessionState.currentIndex != _armedQueueIndex) {
       _triggerPauseAndReset();
     }
   }
 
   void _onAudioChanged(PlaybackState playbackState) {
     if (_disposed || _state.mode != SleepTimerMode.afterCurrentTrack) return;
-    if (playbackState.isCompleted) {
-      _triggerPauseAndReset();
+    if (!playbackState.isCompleted) {
+      // Clear initial completed latch once playback resumes or restarts so
+      // a fresh completion will still trigger.
+      _wasCompletedBeforeArming = false;
+      return;
     }
+    if (_wasCompletedBeforeArming) return;
+    _triggerPauseAndReset();
   }
 
   void _triggerPauseAndReset() {
-    _timer?.cancel();
-    _timer = null;
-    _armedItemId = null;
+    if (_disposed || _triggerInFlight) return;
+    _triggerInFlight = true;
+    _clearPending();
     _emit(const SleepTimerState.off());
-    unawaited(_pauseSafely());
+    unawaited(
+      _pauseSafely().whenComplete(() {
+        _triggerInFlight = false;
+      }),
+    );
   }
 
   Future<void> _pauseSafely() async {
+    if (_disposed) return;
     try {
       await _audioPlayer.pause();
     } catch (_) {
@@ -146,6 +194,7 @@ class DefaultSleepTimerService implements SleepTimerService {
   }
 
   void _emit(SleepTimerState next) {
+    if (_disposed) return;
     _state = next;
     if (!_controller.isClosed) {
       _controller.add(next);
