@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -13,15 +12,6 @@ import 'torrent_metadata.dart';
 /// tiers (`announce` + `announce-list`), BEP-19 `url-list` web seeds, piece
 /// layout, and filters audio files for selective importing.
 class TorrentFileParser {
-  static Future<TorrentMetadata> parseFile(String filePath) async {
-    final file = File(filePath);
-    if (!await file.exists()) {
-      throw FileSystemException('种子文件不存在', filePath);
-    }
-    final bytes = await file.readAsBytes();
-    return parseBytes(bytes, sourceFilePath: filePath);
-  }
-
   static TorrentMetadata parseBytes(Uint8List bytes, {String? sourceFilePath}) {
     final decoded = BencodeCodec.decodeWithInfoSlice(bytes);
     final root = decoded.value;

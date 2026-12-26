@@ -1,5 +1,3 @@
-import 'dart:io';
-
 /// Honest capability report for the active BitTorrent engine adapter on the
 /// current platform.
 class BitTorrentEngineCapability {
@@ -49,7 +47,9 @@ abstract class BitTorrentEngineAdapter {
 /// Default honest adapter shipped when no native BitTorrent swarm library is
 /// linked on the current build target.
 class UnavailableBitTorrentEngineAdapter implements BitTorrentEngineAdapter {
-  const UnavailableBitTorrentEngineAdapter();
+  final String platform;
+
+  const UnavailableBitTorrentEngineAdapter({this.platform = 'multi-platform'});
 
   @override
   BitTorrentEngineCapability checkCapability() {
@@ -58,7 +58,7 @@ class UnavailableBitTorrentEngineAdapter implements BitTorrentEngineAdapter {
       supportsFileSelection: true,
       supportsSwarmDownload: false,
       supportsDht: false,
-      platform: Platform.operatingSystem,
+      platform: platform,
       engineName: 'Metadata-Only (No Native Swarm Engine)',
       statusMessage:
           '当前版本已支持 .torrent / Magnet 元数据解析、多文件音轨筛选、Info Hash 去重与统一下载任务记录；'

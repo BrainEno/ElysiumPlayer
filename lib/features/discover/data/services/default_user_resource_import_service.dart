@@ -233,7 +233,15 @@ class DefaultUserResourceImportService implements UserResourceImportService {
 
   @override
   Future<ResourceImportResult> importTorrentFile(String filePath) async {
-    final metadata = await TorrentFileParser.parseFile(filePath);
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw FileSystemException('种子文件不存在', filePath);
+    }
+    final bytes = await file.readAsBytes();
+    final metadata = TorrentFileParser.parseBytes(
+      bytes,
+      sourceFilePath: filePath,
+    );
     final audioCount = metadata.audioFiles.length;
     final webSeed = metadata.webSeeds.isNotEmpty
         ? metadata.webSeeds.first
