@@ -4,6 +4,7 @@ import '../core/diagnostics/app_logger.dart';
 import '../core/navigation/playback_destination.dart';
 import '../core/navigation/route_not_found_screen.dart';
 import '../core/navigation/routes.dart';
+import '../features/discover/presentation/screens/mobile_open_audio_discover_screen.dart';
 import '../features/home/presentation/screens/dashboard_screen.dart';
 import '../features/import/presentation/screens/transcription_ready_import_screen.dart';
 import '../features/lyrics/presentation/screens/lyric_editor_screen.dart';
@@ -24,6 +25,7 @@ import '../features/transfer/presentation/screens/media_hub_qr_scanner_screen.da
 import '../features/transfer/presentation/screens/mobile_media_transfer_hub_screen.dart';
 import '../features/transfer/presentation/screens/mobile_remote_library_shell.dart';
 import 'app_services.dart';
+import 'discover_assembly.dart';
 import 'home_assembly.dart';
 import 'local_library_assembly.dart';
 import 'lyric_editor_assembly.dart';
@@ -207,6 +209,14 @@ class AppRouter {
 
       case Routes.mediaHubScanner:
         return _fadeRoute(const MediaHubQrScannerScreen(), settings);
+
+      case Routes.discover:
+        return _fadeRoute(
+          MobileOpenAudioDiscoverScreen(
+            dependencies: assembleOpenAudioDiscoverDependencies(services),
+          ),
+          settings,
+        );
 
       default:
         if (uri.pathSegments.length >= 2 && uri.pathSegments[0] == 'project') {

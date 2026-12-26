@@ -43,6 +43,7 @@ NowPlayingDependencies assembleNowPlayingDependencies(AppServices services) {
     lyricsResolver: buildPlaybackLyricsResolver(services),
     localCollectionRepository: services.localMediaCollectionRepository,
     immersiveKtv: assembleImmersiveKtvDependencies(services),
+    sleepTimer: services.sleepTimerService,
   );
 }
 

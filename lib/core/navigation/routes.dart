@@ -36,6 +36,7 @@ abstract class Routes {
   static const String remoteLibrary = '/remote-library';
   static const String remoteBrowse = '/remote-library/browse';
   static const String mediaHubScanner = '/media-hub-scanner';
+  static const String discover = '/discover';
 
   static String projectDetailPath(String id) => '/project/$id';
   static String lyricEditorPath(String id) => '/project/$id/lyrics';

@@ -56,11 +56,13 @@ class _MobileRemoteMusicLibraryScreenState
   final Map<String, LocalMediaLibraryEntry> _downloaded =
       <String, LocalMediaLibraryEntry>{};
   final Set<String> _handledCompletedTasks = <String>{};
+  final Set<String> _selectedTrackIds = <String>{};
 
   StreamSubscription<MediaTransferQueueSnapshot>? _queueSubscription;
   List<RemoteAudioTrack> _tracks = const <RemoteAudioTrack>[];
   MediaHubConnection? _savedConnection;
   _RemoteLibraryFilter _filter = _RemoteLibraryFilter.all;
+  bool _selectionMode = false;
   bool _busy = false;
   String? _error;
 
@@ -375,6 +377,89 @@ class _MobileRemoteMusicLibraryScreenState
     }
   }
 
+  void _enterSelection([RemoteAudioTrack? initial]) {
+    setState(() {
+      _selectionMode = true;
+      if (initial != null) {
+        _selectedTrackIds.add(initial.id);
+      }
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selectionMode = false;
+      _selectedTrackIds.clear();
+    });
+  }
+
+  void _toggleTrackSelection(String trackId) {
+    setState(() {
+      if (!_selectedTrackIds.remove(trackId)) {
+        _selectedTrackIds.add(trackId);
+      }
+    });
+  }
+
+  void _selectAllUndownloaded(List<RemoteAudioTrack> visible) {
+    setState(() {
+      _selectionMode = true;
+      for (final track in visible) {
+        if (!_downloaded.containsKey(track.id)) {
+          _selectedTrackIds.add(track.id);
+        }
+      }
+    });
+  }
+
+  Future<void> _downloadBatch(List<RemoteAudioTrack> tracks) async {
+    final pending = <RemoteAudioTrack>[];
+    for (final track in tracks) {
+      if (_downloaded.containsKey(track.id)) continue;
+      final existing = _queueItemFor(track);
+      if (existing?.status == MediaTransferQueueStatus.queued ||
+          existing?.status == MediaTransferQueueStatus.transferring) {
+        continue;
+      }
+      if (existing?.status == MediaTransferQueueStatus.completed) {
+        await _transferQueue.remove(existing!.id);
+      }
+      pending.add(track);
+    }
+
+    if (pending.isEmpty) {
+      _showMessage('所选歌曲均已下载或正在队列中');
+      if (_selectionMode) _exitSelection();
+      return;
+    }
+
+    setState(() => _error = null);
+    try {
+      await _transferQueue.enqueueDownloads(pending);
+      await _transferQueue.resume();
+      if (mounted && _selectionMode) _exitSelection();
+      _showMessage('已将 ${pending.length} 首歌曲加入离线下载队列');
+    } catch (error) {
+      if (mounted) setState(() => _error = '批量加入下载队列失败：$error');
+    }
+  }
+
+  Future<void> _playSelected(List<RemoteAudioTrack> visible) async {
+    final selected = visible
+        .where((track) => _selectedTrackIds.contains(track.id))
+        .toList(growable: false);
+    if (selected.isEmpty) return;
+    try {
+      await _playbackSession.setQueue(
+        selected.map(_itemFor).toList(growable: false),
+        startIndex: 0,
+      );
+      if (mounted) _exitSelection();
+    } catch (error) {
+      if (mounted) setState(() => _error = '播放失败：$error');
+    }
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(
@@ -385,32 +470,113 @@ class _MobileRemoteMusicLibraryScreenState
   @override
   Widget build(BuildContext context) {
     final connection = _client.currentConnection;
+    final visible = _visibleTracks;
+    final selectedTracks = visible
+        .where((track) => _selectedTrackIds.contains(track.id))
+        .toList(growable: false);
+    final selectedPendingCount = selectedTracks
+        .where((track) => !_downloaded.containsKey(track.id))
+        .length;
+
     return Scaffold(
       backgroundColor: AppColors.bgBase,
       appBar: AppBar(
         automaticallyImplyLeading: false,
+        leading: _selectionMode
+            ? IconButton(
+                tooltip: '取消多选',
+                onPressed: _exitSelection,
+                icon: const Icon(Icons.close_rounded),
+              )
+            : null,
         backgroundColor: AppColors.bgBase,
-        title: const Text('桌面音乐库'),
+        title: Text(
+          _selectionMode ? '已选 ${_selectedTrackIds.length} 首' : '桌面音乐库',
+        ),
         actions: [
-          if (_client.isConnected)
-            IconButton(
-              tooltip: '刷新',
-              onPressed: _busy ? null : _loadTracks,
-              icon: const Icon(Icons.refresh_rounded),
+          if (_client.isConnected && _selectionMode) ...[
+            TextButton(
+              onPressed: () => _selectAllUndownloaded(visible),
+              child: const Text('全选未下载'),
             ),
-          if (_client.isConnected)
-            PopupMenuButton<String>(
-              onSelected: (value) {
-                if (value == 'disconnect') unawaited(_disconnect());
-                if (value == 'forget') unawaited(_disconnect(forget: true));
-              },
-              itemBuilder: (_) => const <PopupMenuEntry<String>>[
-                PopupMenuItem(value: 'disconnect', child: Text('断开连接')),
-                PopupMenuItem(value: 'forget', child: Text('忘记此桌面端')),
-              ],
-            ),
+            if (_selectedTrackIds.isNotEmpty)
+              TextButton(
+                onPressed: () => setState(_selectedTrackIds.clear),
+                child: const Text('清空'),
+              ),
+          ] else ...[
+            if (_client.isConnected && _tracks.isNotEmpty)
+              IconButton(
+                tooltip: '多选批量下载',
+                onPressed: _busy ? null : () => _enterSelection(),
+                icon: const Icon(Icons.checklist_rounded),
+              ),
+            if (_client.isConnected)
+              IconButton(
+                tooltip: '刷新',
+                onPressed: _busy ? null : _loadTracks,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            if (_client.isConnected)
+              PopupMenuButton<String>(
+                onSelected: (value) {
+                  if (value == 'download_all') {
+                    unawaited(_downloadBatch(visible));
+                  }
+                  if (value == 'disconnect') unawaited(_disconnect());
+                  if (value == 'forget') unawaited(_disconnect(forget: true));
+                },
+                itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                  PopupMenuItem(
+                    value: 'download_all',
+                    child: Text('下载当前列表全部未下载'),
+                  ),
+                  PopupMenuItem(value: 'disconnect', child: Text('断开连接')),
+                  PopupMenuItem(value: 'forget', child: Text('忘记此桌面端')),
+                ],
+              ),
+          ],
         ],
       ),
+      bottomNavigationBar: _client.isConnected && _selectionMode
+          ? SafeArea(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.bgElevated,
+                  border: Border(top: BorderSide(color: AppColors.borderMuted)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: selectedPendingCount == 0
+                            ? null
+                            : () => _downloadBatch(selectedTracks),
+                        icon: const Icon(Icons.download_for_offline_rounded),
+                        label: Text(
+                          selectedPendingCount == 0
+                              ? '所选已下载'
+                              : '批量下载 ($selectedPendingCount)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    OutlinedButton.icon(
+                      onPressed: selectedTracks.isEmpty
+                          ? null
+                          : () => _playSelected(visible),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: const Text('播放'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
       body: SafeArea(
         child: connection == null || !_client.isConnected
             ? _buildConnectState()
@@ -447,7 +613,7 @@ class _MobileRemoteMusicLibraryScreenState
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  '连接后可以搜索、在线播放，并把歌曲加入持久化下载队列。',
+                  '同一 Wi-Fi 或手机开热点连电脑即可零流量高速互传；配对过一次后换 IP 会自动局域网重连。',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: AppColors.textSecondary,
@@ -640,8 +806,12 @@ class _MobileRemoteMusicLibraryScreenState
                 client: _client,
                 localEntry: _downloaded[track.id],
                 queueItem: _queueItemFor(track),
+                selectionMode: _selectionMode,
+                selected: _selectedTrackIds.contains(track.id),
                 onPlay: () => _play(track),
                 onDownload: () => _download(track),
+                onToggleSelect: () => _toggleTrackSelection(track.id),
+                onLongPress: () => _enterSelection(track),
               ),
               const SizedBox(height: AppSpacing.xs),
             ],
@@ -656,16 +826,24 @@ class _RemoteTrackTile extends StatelessWidget {
   final MediaHubClientService client;
   final LocalMediaLibraryEntry? localEntry;
   final MediaTransferQueueItem? queueItem;
+  final bool selectionMode;
+  final bool selected;
   final VoidCallback onPlay;
   final VoidCallback onDownload;
+  final VoidCallback onToggleSelect;
+  final VoidCallback onLongPress;
 
   const _RemoteTrackTile({
     required this.track,
     required this.client,
     required this.localEntry,
     required this.queueItem,
+    required this.selectionMode,
+    required this.selected,
     required this.onPlay,
     required this.onDownload,
+    required this.onToggleSelect,
+    required this.onLongPress,
   });
 
   @override
@@ -700,7 +878,8 @@ class _RemoteTrackTile extends StatelessWidget {
       progress: download.progressValue,
       notice: download.notice,
       noticeIsError: download.noticeIsError,
-      onTap: onPlay,
+      onTap: selectionMode ? onToggleSelect : onPlay,
+      onLongPress: selectionMode ? onToggleSelect : onLongPress,
       semanticLabel: RemoteLibrarySemantics.trackTile(
         title: track.title,
         artist: track.artist?.trim(),
@@ -711,17 +890,21 @@ class _RemoteTrackTile extends StatelessWidget {
         fraction: download.fraction,
         error: download.error,
       ),
-      semanticHint: RemoteLibrarySemantics.playHint,
+      semanticHint: selectionMode
+          ? (selected ? '取消勾选' : '勾选以批量下载')
+          : RemoteLibrarySemantics.playHint,
       semanticActions: {
         download.tooltip: download.canDownload ? onDownload : null,
       },
-      trailing: IconButton(
-        tooltip: download.tooltip,
-        onPressed: download.canDownload ? onDownload : null,
-        icon: download.showsSpinner
-            ? const AppButtonSpinner(size: 20)
-            : Icon(download.icon),
-      ),
+      trailing: selectionMode
+          ? Checkbox(value: selected, onChanged: (_) => onToggleSelect())
+          : IconButton(
+              tooltip: download.tooltip,
+              onPressed: download.canDownload ? onDownload : null,
+              icon: download.showsSpinner
+                  ? const AppButtonSpinner(size: 20)
+                  : Icon(download.icon),
+            ),
     );
   }
 }

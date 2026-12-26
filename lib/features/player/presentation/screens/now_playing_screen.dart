@@ -10,6 +10,7 @@ import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/playback_lyrics_availability.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../../domain/services/sleep_timer_service.dart';
 import '../playback_screen_dependencies.dart';
 import '../widgets/now_playing_lyrics_project_action.dart';
 import '../widgets/playback_artwork.dart';
@@ -84,8 +85,114 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
+  Future<void> _showSleepTimerSheet(SleepTimerService sleepTimer) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.bgSurface,
+      builder: (sheetContext) {
+        return StreamBuilder<SleepTimerState>(
+          stream: sleepTimer.stateStream,
+          initialData: sleepTimer.currentState,
+          builder: (context, snapshot) {
+            final state = snapshot.data ?? sleepTimer.currentState;
+            const presets = <(String, Duration)>[
+              ('15 分钟', Duration(minutes: 15)),
+              ('30 分钟', Duration(minutes: 30)),
+              ('45 分钟', Duration(minutes: 45)),
+              ('60 分钟', Duration(minutes: 60)),
+            ];
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  0,
+                  AppSpacing.md,
+                  AppSpacing.md,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '睡眠定时',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const Spacer(),
+                        if (state.isActive)
+                          Text(
+                            state.mode == SleepTimerMode.afterCurrentTrack
+                                ? '播完当前曲目后停止'
+                                : '剩余 ${state.shortLabel}',
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: AppColors.accent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    for (final preset in presets)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.timer_outlined),
+                        title: Text(preset.$1),
+                        onTap: () {
+                          sleepTimer.start(preset.$2);
+                          Navigator.pop(sheetContext);
+                        },
+                      ),
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        Icons.skip_next_rounded,
+                        color: state.mode == SleepTimerMode.afterCurrentTrack
+                            ? AppColors.accent
+                            : null,
+                      ),
+                      title: const Text('播完当前曲目后停止'),
+                      trailing: state.mode == SleepTimerMode.afterCurrentTrack
+                          ? Icon(Icons.check_rounded, color: AppColors.accent)
+                          : null,
+                      onTap: () {
+                        sleepTimer.stopAfterCurrentTrack();
+                        Navigator.pop(sheetContext);
+                      },
+                    ),
+                    if (state.isActive)
+                      ListTile(
+                        dense: true,
+                        leading: Icon(
+                          Icons.timer_off_outlined,
+                          color: AppColors.errorText,
+                        ),
+                        title: Text(
+                          '关闭定时',
+                          style: TextStyle(color: AppColors.errorText),
+                        ),
+                        onTap: () {
+                          sleepTimer.cancel();
+                          Navigator.pop(sheetContext);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final sleepTimer = widget.dependencies.sleepTimer;
     return StreamBuilder<PlaybackSessionState>(
       stream: _session.stateStream,
       initialData: _session.currentState,
@@ -99,6 +206,37 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             backgroundColor: AppColors.bgBase,
             title: const Text('正在播放'),
             actions: [
+              if (item != null && sleepTimer != null)
+                StreamBuilder<SleepTimerState>(
+                  stream: sleepTimer.stateStream,
+                  initialData: sleepTimer.currentState,
+                  builder: (context, timerSnap) {
+                    final timerState =
+                        timerSnap.data ?? sleepTimer.currentState;
+                    if (timerState.isActive) {
+                      return TextButton.icon(
+                        onPressed: () => _showSleepTimerSheet(sleepTimer),
+                        icon: Icon(
+                          Icons.bedtime_rounded,
+                          size: 18,
+                          color: AppColors.accent,
+                        ),
+                        label: Text(
+                          timerState.shortLabel,
+                          style: TextStyle(
+                            color: AppColors.accent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      );
+                    }
+                    return IconButton(
+                      onPressed: () => _showSleepTimerSheet(sleepTimer),
+                      tooltip: '睡眠定时',
+                      icon: const Icon(Icons.bedtime_outlined),
+                    );
+                  },
+                ),
               if (item != null)
                 IconButton(
                   onPressed: _showQueue,
@@ -470,6 +608,8 @@ class _NowPlayingDetails extends StatelessWidget {
         Row(
           children: [
             PlaybackModeControls(session: session, compact: true),
+            const SizedBox(width: AppSpacing.xs),
+            _PlaybackSpeedButton(speed: playback.speed, audio: audio),
             const Spacer(),
             NowPlayingLyricsProjectAction(
               item: item,
@@ -479,6 +619,116 @@ class _NowPlayingDetails extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _PlaybackSpeedButton extends StatelessWidget {
+  final double speed;
+  final AudioPlayerService audio;
+
+  const _PlaybackSpeedButton({required this.speed, required this.audio});
+
+  static const _presets = <double>[0.75, 1.0, 1.25, 1.5, 2.0];
+
+  String _formatSpeed(double value) {
+    if ((value - value.roundToDouble()).abs() < 0.001) {
+      return '${value.toStringAsFixed(1)}x';
+    }
+    return '${value.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '')}x';
+  }
+
+  Future<void> _applySpeed(BuildContext context, double preset) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await audio.setSpeed(preset);
+    } on UnsupportedError {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            '当前音频后端暂不支持调整播放倍速',
+            style: TextStyle(color: AppColors.errorText),
+          ),
+        ),
+      );
+    } catch (error) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            '切换播放倍速失败：$error',
+            style: TextStyle(color: AppColors.errorText),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showSpeedSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.bgSurface,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              0,
+              AppSpacing.md,
+              AppSpacing.md,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '播放倍速',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                for (final preset in _presets)
+                  ListTile(
+                    dense: true,
+                    title: Text(_formatSpeed(preset)),
+                    trailing: (speed - preset).abs() < 0.01
+                        ? Icon(Icons.check_rounded, color: AppColors.accent)
+                        : null,
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _applySpeed(context, preset);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNormal = (speed - 1.0).abs() < 0.01;
+    return Tooltip(
+      message: '播放倍速',
+      child: TextButton(
+        style: TextButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          minimumSize: const Size(44, 36),
+        ),
+        onPressed: () => _showSpeedSheet(context),
+        child: Text(
+          _formatSpeed(speed),
+          style: TextStyle(
+            color: isNormal ? AppColors.textSecondary : AppColors.accent,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     );
   }
 }

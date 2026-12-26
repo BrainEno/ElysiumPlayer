@@ -21,11 +21,13 @@ class MobileMediaTransferDependencies {
   final MediaHubClientService client;
   final MediaTransferQueueService transferQueue;
   final AudioLibraryImportService audioLibraryImport;
+  final LocalMediaLibraryRepository? localLibrary;
 
   const MobileMediaTransferDependencies({
     required this.client,
     required this.transferQueue,
     required this.audioLibraryImport,
+    this.localLibrary,
   });
 }
 

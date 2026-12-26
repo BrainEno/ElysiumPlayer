@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../../../core/network/http_range_downloader.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/models/media_hub_connection.dart';
 import '../../domain/models/remote_audio_track.dart';
@@ -247,44 +248,24 @@ class HttpMediaHubClientService implements MediaHubClientService {
   }) async {
     final connection = _requireConnection();
     final uri = connection.resolve(track.downloadPath);
-    final response = await _authorizedGet(connection, uri);
-
-    if (response.statusCode != HttpStatus.ok &&
-        response.statusCode != HttpStatus.partialContent) {
-      await response.drain<void>();
-      throw MediaHubClientException('下载音频失败，HTTP ${response.statusCode}');
-    }
-
-    final destination = File(destinationPath);
-    final partial = File('$destinationPath.part');
-    await partial.parent.create(recursive: true);
-
-    if (await partial.exists()) {
-      await partial.delete();
-    }
-
-    final sink = partial.openWrite();
-    var transferred = 0;
-    final total = response.contentLength > 0 ? response.contentLength : null;
-
+    final downloader = HttpRangeDownloader(httpClient: _httpClient);
     try {
-      await for (final chunk in response) {
-        sink.add(chunk);
-        transferred += chunk.length;
-        onProgress?.call(transferred, total);
-      }
-      await sink.flush();
-      await sink.close();
-
-      if (await destination.exists()) {
-        await destination.delete();
-      }
-      await partial.rename(destination.path);
+      await downloader.download(
+        uri: uri,
+        destinationPath: destinationPath,
+        headers: <String, String>{
+          HttpHeaders.authorizationHeader: 'Bearer ${connection.token}',
+        },
+        expectedBytes: track.byteLength > 0 ? track.byteLength : null,
+        onProgress: onProgress,
+      );
+    } on HttpRangeDownloadException catch (error) {
+      throw MediaHubClientException(error.message);
+    } on SocketException catch (error) {
+      throw MediaHubClientException('下载音频时网络中断: ${error.message}');
+    } on TimeoutException {
+      throw const MediaHubClientException('下载音频超时，请检查局域网连接');
     } catch (error) {
-      await sink.close();
-      if (await partial.exists()) {
-        await partial.delete();
-      }
       throw MediaHubClientException('下载音频失败: $error');
     }
   }
@@ -633,8 +614,9 @@ class HttpMediaHubClientService implements MediaHubClientService {
 
   Future<HttpClientResponse> _authorizedGet(
     MediaHubConnection connection,
-    Uri uri,
-  ) async {
+    Uri uri, {
+    Map<String, String>? headers,
+  }) async {
     try {
       final request = await _httpClient.getUrl(uri);
       request.headers.set(
@@ -642,6 +624,11 @@ class HttpMediaHubClientService implements MediaHubClientService {
         'Bearer ${connection.token}',
       );
       request.headers.set(HttpHeaders.acceptHeader, 'application/json, */*');
+      if (headers != null) {
+        for (final entry in headers.entries) {
+          request.headers.set(entry.key, entry.value);
+        }
+      }
       return await request.close();
     } on SocketException catch (error) {
       throw MediaHubClientException('无法连接桌面端: ${error.message}');

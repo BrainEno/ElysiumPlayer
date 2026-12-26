@@ -12,6 +12,21 @@ import '../core/diagnostics/app_logger.dart';
 import '../core/onboarding/file_getting_started_store.dart';
 import '../core/onboarding/getting_started_store.dart';
 import '../core/theme/app_appearance.dart';
+import '../features/discover/data/services/composite_music_discovery_service.dart';
+import '../features/discover/data/services/default_album_archive_import_service.dart';
+import '../features/discover/data/services/default_user_resource_import_service.dart';
+import '../features/discover/data/services/file_collector_wishlist_store.dart';
+import '../features/discover/data/services/file_discover_search_history_store.dart';
+import '../features/discover/data/services/internet_archive_audio_service.dart';
+import '../features/discover/data/services/radio_browser_music_provider.dart';
+import '../features/discover/data/services/ubuweb_sound_music_provider.dart';
+import '../features/discover/data/services/wikimedia_commons_music_provider.dart';
+import '../features/discover/domain/services/album_archive_import_service.dart';
+import '../features/discover/domain/services/collector_wishlist_store.dart';
+import '../features/discover/domain/services/discover_search_history_store.dart';
+import '../features/discover/domain/services/music_resource_provider.dart';
+import '../features/discover/domain/services/open_audio_discovery_service.dart';
+import '../features/discover/domain/services/user_resource_import_service.dart';
 import '../features/lyrics/data/services/local_lyric_file_export_service.dart';
 import '../features/lyrics/data/services/local_multiformat_lyric_export_service.dart';
 import '../features/lyrics/data/services/multiformat_export_recovery_registry.dart';
@@ -28,6 +43,7 @@ import '../features/player/data/repositories/file_local_media_metadata_repositor
 import '../features/player/data/repositories/file_play_history_repository.dart';
 import '../features/player/data/repositories/file_playback_session_store.dart';
 import '../features/player/data/services/default_playback_session_service.dart';
+import '../features/player/data/services/default_sleep_timer_service.dart';
 import '../features/player/data/services/local_media_import_service.dart';
 import '../features/player/data/services/method_channel_media_audio_extractor.dart';
 import '../features/player/data/services/exclusive_audio_preview_service.dart';
@@ -61,6 +77,7 @@ import '../features/player/domain/services/library_folder_settings.dart';
 import '../features/player/domain/services/library_lyrics_auto_linker.dart';
 import '../features/player/domain/services/local_media_relink_service.dart';
 import '../features/player/domain/services/playback_session_service.dart';
+import '../features/player/domain/services/sleep_timer_service.dart';
 import '../features/project/data/repositories/file_project_repository.dart';
 import '../features/project/data/services/local_project_deletion_service.dart';
 import '../features/project/domain/repositories/project_repository.dart';
@@ -108,6 +125,7 @@ import '../features/transfer/data/services/discoverable_media_hub_service.dart';
 import '../features/transfer/data/services/file_media_hub_connection_store.dart';
 import '../features/transfer/data/services/file_media_hub_device_identity_store.dart';
 import '../features/transfer/data/services/file_media_transfer_queue_service.dart';
+import '../features/transfer/data/services/file_unified_download_manager.dart';
 import '../features/transfer/data/services/http_media_hub_client_service.dart';
 import '../features/transfer/data/services/http_media_hub_service.dart';
 import '../features/transfer/data/services/local_library_media_share_catalog.dart';
@@ -117,12 +135,14 @@ import '../features/transfer/data/services/media_hub_rebinding_audio_player_serv
 import '../features/transfer/data/services/media_hub_remote_playback_item_resolver.dart';
 import '../features/transfer/data/services/remote_project_import_service.dart';
 import '../features/transfer/data/services/udp_media_hub_discovery_service.dart';
+import '../features/transfer/domain/services/bittorrent_engine_adapter.dart';
 import '../features/transfer/domain/services/media_hub_client_service.dart';
 import '../features/transfer/domain/services/media_hub_connection_store.dart';
 import '../features/transfer/domain/services/media_hub_service.dart';
 import '../features/transfer/domain/services/media_share_catalog.dart';
 import '../features/transfer/domain/services/media_transfer_queue_service.dart';
 import '../features/transfer/domain/services/media_transfer_service.dart';
+import '../features/transfer/domain/services/unified_download_manager.dart';
 
 /// The composition root's product: every app-scoped service, built once.
 ///
@@ -204,6 +224,7 @@ class AppServices {
   late final PlayHistoryRepository playHistoryRepository;
   late final PlaybackSessionStore playbackSessionStore;
   late final PlaybackSessionService playbackSessionService;
+  late final SleepTimerService sleepTimerService;
   late final AudioPathCanonicalizer audioPathCanonicalizer;
   late final MediaHubService mediaHubService;
   late final MediaShareCatalog mediaShareCatalog;
@@ -231,6 +252,13 @@ class AppServices {
   late final MediaHubConnectionStore mediaHubConnectionStore;
   late final MediaTransferService mediaTransferService;
   late final MediaTransferQueueService mediaTransferQueueService;
+  late final OpenAudioDiscoveryService openAudioDiscoveryService;
+  late final DiscoverSearchHistoryStore discoverSearchHistoryStore;
+  late final UserResourceImportService userResourceImportService;
+  late final CollectorWishlistStore collectorWishlistStore;
+  late final AlbumArchiveImportService albumArchiveImportService;
+  late final BitTorrentEngineAdapter bitTorrentEngineAdapter;
+  late final UnifiedDownloadManager unifiedDownloadManager;
 
   void initialize() {
     _initialized = true;
@@ -396,6 +424,10 @@ class AppServices {
       delegate: metadataPlaybackSession,
       resolver: remoteResolver,
     );
+    sleepTimerService = DefaultSleepTimerService(
+      playbackSession: playbackSessionService,
+      audioPlayer: audioPlayerService,
+    );
 
     audioPathCanonicalizer = const FileAudioPathCanonicalizer();
     final fileProjectRepository = FileProjectRepository(
@@ -448,6 +480,45 @@ class AppServices {
       client: mediaHubClientService,
     );
     unawaited(mediaTransferQueueService.initialize());
+    Future<String> resolveOpenAudioRoot() async {
+      final dir = await getApplicationDocumentsDirectory();
+      return '${dir.path}/open_audio';
+    }
+
+    openAudioDiscoveryService = CompositeMusicDiscoveryService(
+      providers: <MusicResourceProvider>[
+        InternetArchiveAudioService(),
+        RadioBrowserMusicProvider(),
+        WikimediaCommonsMusicProvider(
+          downloadRootResolver: resolveOpenAudioRoot,
+        ),
+        UbuWebSoundMusicProvider(downloadRootResolver: resolveOpenAudioRoot),
+      ],
+    );
+    discoverSearchHistoryStore = FileDiscoverSearchHistoryStore();
+    userResourceImportService = DefaultUserResourceImportService();
+    collectorWishlistStore = FileCollectorWishlistStore(
+      filePathResolver: () async {
+        final dir = await getApplicationDocumentsDirectory();
+        return '${dir.path}/collector_wishlist.json';
+      },
+    );
+    albumArchiveImportService = DefaultAlbumArchiveImportService(
+      extractRootResolver: () async {
+        final dir = await getApplicationDocumentsDirectory();
+        return '${dir.path}/imported_albums';
+      },
+      localLibrary: localMediaLibraryRepository,
+      metadataReader: embeddedAudioMetadataReader,
+    );
+    bitTorrentEngineAdapter = UnavailableBitTorrentEngineAdapter(
+      platform: Platform.operatingSystem,
+    );
+    unifiedDownloadManager = FileUnifiedDownloadManager(
+      localLibrary: localMediaLibraryRepository,
+      bitTorrentAdapter: bitTorrentEngineAdapter,
+    );
+    unawaited(unifiedDownloadManager.initialize());
     transcriptionProfileResolver = NativeTranscriptionProfileResolver();
     asrManagedStorageService = LocalAsrManagedStorageService();
     asrStoragePreflightService = LocalAsrStoragePreflightService(

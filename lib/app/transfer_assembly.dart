@@ -17,6 +17,7 @@ MobileMediaTransferDependencies assembleMobileMediaTransferDependencies(
     client: services.mediaHubClientService,
     transferQueue: services.mediaTransferQueueService,
     audioLibraryImport: services.audioLibraryImportService,
+    localLibrary: services.localMediaLibraryRepository,
   );
 }
 
