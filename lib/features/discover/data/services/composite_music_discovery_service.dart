@@ -1,15 +1,20 @@
+import 'dart:async';
+
 import '../../domain/models/open_audio_models.dart';
 import '../../domain/services/music_resource_provider.dart';
 import '../../domain/services/open_audio_discovery_service.dart';
 
 /// Aggregates multiple [MusicResourceProvider] instances behind a single
-/// [OpenAudioDiscoveryService], isolating per-provider failures so one slow or
-/// unavailable catalog never breaks discovery across other providers.
+/// [OpenAudioDiscoveryService], isolating per-provider failures and timeouts
+/// so one slow or unavailable catalog never breaks discovery across other
+/// providers.
 class CompositeMusicDiscoveryService implements OpenAudioDiscoveryService {
   final List<MusicResourceProvider> _providers;
+  final Duration providerTimeout;
 
   CompositeMusicDiscoveryService({
     required List<MusicResourceProvider> providers,
+    this.providerTimeout = const Duration(seconds: 25),
   }) : _providers = List<MusicResourceProvider>.unmodifiable(providers);
 
   List<MusicResourceProvider> get providers => _providers;
@@ -67,7 +72,7 @@ class CompositeMusicDiscoveryService implements OpenAudioDiscoveryService {
     final pages = await Future.wait<MusicSearchPage?>(
       activeProviders.map((provider) async {
         try {
-          return await provider.searchResources(query);
+          return await provider.searchResources(query).timeout(providerTimeout);
         } catch (error) {
           issues.add(
             MusicProviderIssue(
@@ -113,7 +118,10 @@ class CompositeMusicDiscoveryService implements OpenAudioDiscoveryService {
     for (final provider in _providers) {
       if (provider.providerId == providerId) return provider;
     }
-    return _providers.first;
+    if (_providers.isEmpty) {
+      throw StateError('未注册任何音乐资源提供方');
+    }
+    throw StateError('未找到指定的音乐资源提供方：$providerId');
   }
 
   @override
@@ -134,7 +142,11 @@ class CompositeMusicDiscoveryService implements OpenAudioDiscoveryService {
   @override
   Future<void> dispose() async {
     for (final provider in _providers) {
-      await provider.dispose();
+      try {
+        await provider.dispose();
+      } catch (_) {
+        // Ensure one provider's dispose failure does not block disposing others.
+      }
     }
   }
 }

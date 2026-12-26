@@ -221,6 +221,8 @@ class HttpRangeDownloader {
     int? expectedBytes,
     HttpRangeProgressCallback? onProgress,
     HttpRangeCancellationToken? cancelToken,
+    bool Function(Uri targetUri)? redirectValidator,
+    int maxRedirects = 5,
   }) async {
     final lockKey = _normalizeKey(destinationPath);
     if (!_inFlightPaths.add(lockKey)) {
@@ -293,6 +295,8 @@ class HttpRangeDownloader {
           ifRange: allowRange
               ? (savedMeta?.etag ?? savedMeta?.lastModified)
               : null,
+          redirectValidator: redirectValidator,
+          maxRedirects: maxRedirects,
         );
 
         if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
@@ -476,18 +480,68 @@ class HttpRangeDownloader {
     Map<String, String>? headers,
     int? rangeStart,
     String? ifRange,
+    bool Function(Uri targetUri)? redirectValidator,
+    int maxRedirects = 5,
   }) async {
-    final request = await _httpClient.getUrl(uri).timeout(requestTimeout);
-    headers?.forEach((key, value) {
-      request.headers.set(key, value);
-    });
-    if (rangeStart != null && rangeStart > 0) {
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$rangeStart-');
-      if (ifRange != null && ifRange.trim().isNotEmpty) {
-        request.headers.set(HttpHeaders.ifRangeHeader, ifRange.trim());
+    var currentUri = uri;
+    var hops = 0;
+
+    while (true) {
+      if (redirectValidator != null && !redirectValidator(currentUri)) {
+        throw HttpRangeDownloadException(
+          '下载目标地址未通过安全来源校验：$currentUri',
+          uri: currentUri,
+        );
       }
+
+      final request = await _httpClient
+          .getUrl(currentUri)
+          .timeout(requestTimeout);
+      if (redirectValidator != null) {
+        request.followRedirects = false;
+      }
+      headers?.forEach((key, value) {
+        request.headers.set(key, value);
+      });
+      if (rangeStart != null && rangeStart > 0) {
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$rangeStart-');
+        if (ifRange != null && ifRange.trim().isNotEmpty) {
+          request.headers.set(HttpHeaders.ifRangeHeader, ifRange.trim());
+        }
+      }
+      final response = await request.close().timeout(requestTimeout);
+
+      final isRedirect =
+          response.statusCode == HttpStatus.movedPermanently ||
+          response.statusCode == HttpStatus.found ||
+          response.statusCode == HttpStatus.seeOther ||
+          response.statusCode == HttpStatus.temporaryRedirect ||
+          response.statusCode == HttpStatus.permanentRedirect;
+
+      if (redirectValidator != null && isRedirect) {
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        await response.drain<void>();
+        if (location == null || location.trim().isEmpty) {
+          throw HttpRangeDownloadException(
+            '下载重定向缺少 Location 头',
+            statusCode: response.statusCode,
+            uri: currentUri,
+          );
+        }
+        hops++;
+        if (hops > maxRedirects) {
+          throw HttpRangeDownloadException(
+            '下载重定向次数超过上限（$maxRedirects 次）',
+            statusCode: response.statusCode,
+            uri: currentUri,
+          );
+        }
+        currentUri = currentUri.resolve(location.trim());
+        continue;
+      }
+
+      return response;
     }
-    return request.close().timeout(requestTimeout);
   }
 
   static bool _hasRemoteValidatorChanged({

@@ -31,16 +31,21 @@ class CollectorWishlistParser {
   static const Set<String> _titleHeaders = <String>{
     'title',
     'name',
-    'album',
     'release',
     'track',
     '标题',
-    '专辑',
-    '专辑名',
     '唱片',
     '曲名',
     '歌名',
     '名称',
+  };
+
+  static const Set<String> _albumHeaders = <String>{
+    'album',
+    'album title',
+    'record',
+    '专辑',
+    '专辑名',
   };
 
   static const Set<String> _artistHeaders = <String>{
@@ -67,6 +72,15 @@ class CollectorWishlistParser {
     '发行时间',
     '发行年份',
     '日期',
+  };
+
+  static const Set<String> _editionHeaders = <String>{
+    'edition',
+    'version',
+    'pressing',
+    'release type',
+    '版本',
+    '发行版本',
   };
 
   static const Set<String> _tagHeaders = <String>{
@@ -124,11 +138,14 @@ class CollectorWishlistParser {
     final header = rows.first.map((c) => c.trim().toLowerCase()).toList();
     final hasHeader =
         header.any(_titleHeaders.contains) ||
+        header.any(_albumHeaders.contains) ||
         header.any(_artistHeaders.contains);
 
     int titleCol = -1;
+    int albumCol = -1;
     int artistCol = -1;
     int yearCol = -1;
+    int editionCol = -1;
     int tagCol = -1;
 
     if (hasHeader) {
@@ -136,14 +153,30 @@ class CollectorWishlistParser {
         final col = header[i];
         if (titleCol < 0 && _titleHeaders.contains(col)) {
           titleCol = i;
+        } else if (albumCol < 0 && _albumHeaders.contains(col)) {
+          albumCol = i;
         } else if (artistCol < 0 && _artistHeaders.contains(col)) {
           artistCol = i;
         } else if (yearCol < 0 && _yearHeaders.contains(col)) {
           yearCol = i;
+        } else if (editionCol < 0 && _editionHeaders.contains(col)) {
+          editionCol = i;
         } else if (tagCol < 0 && _tagHeaders.contains(col)) {
           tagCol = i;
         }
       }
+    }
+
+    final hasExplicitAlbumCol = albumCol >= 0;
+    final hasExplicitTrackTitleCol =
+        titleCol >= 0 &&
+        hasHeader &&
+        (header[titleCol] == 'track' ||
+            header[titleCol] == '曲名' ||
+            header[titleCol] == '歌名');
+
+    if (titleCol < 0 && albumCol >= 0) {
+      titleCol = albumCol;
     }
     if (titleCol < 0) {
       titleCol = 0;
@@ -164,15 +197,18 @@ class CollectorWishlistParser {
         continue;
       }
       final rawTitle = titleCol < row.length ? row[titleCol].trim() : '';
+      final rawAlbum = albumCol >= 0 && albumCol < row.length
+          ? row[albumCol].trim()
+          : '';
       final rawArtist = artistCol >= 0 && artistCol < row.length
           ? row[artistCol].trim()
           : '';
-      if (_isPlaceholder(rawTitle)) {
+      if (_isPlaceholder(rawTitle) && _isPlaceholder(rawAlbum)) {
         skippedPlaceholders++;
         continue;
       }
 
-      var title = rawTitle;
+      var title = _isPlaceholder(rawTitle) ? rawAlbum : rawTitle;
       var artist = _isPlaceholder(rawArtist) ? '' : rawArtist;
       if (artist.isEmpty && title.contains(' - ')) {
         final split = title.split(' - ');
@@ -182,10 +218,22 @@ class CollectorWishlistParser {
         }
       }
 
+      final album = !_isPlaceholder(rawAlbum)
+          ? rawAlbum
+          : (hasExplicitTrackTitleCol ? '' : title);
+      final kind = hasExplicitTrackTitleCol
+          ? CollectorWishlistItemKind.track
+          : (hasExplicitAlbumCol && albumCol == titleCol
+                ? CollectorWishlistItemKind.album
+                : CollectorWishlistItemKind.release);
+
       final rawYear = yearCol >= 0 && yearCol < row.length
           ? row[yearCol].trim()
           : '';
       final yearMatch = RegExp(r'\b(19|20)\d{2}\b').firstMatch(rawYear);
+      final rawEdition = editionCol >= 0 && editionCol < row.length
+          ? row[editionCol].trim()
+          : '';
       final rawTags = tagCol >= 0 && tagCol < row.length
           ? row[tagCol].trim()
           : '';
@@ -197,7 +245,13 @@ class CollectorWishlistParser {
                 .where((t) => t.isNotEmpty)
                 .toList(growable: false);
 
-      final dedupKey = _dedupKey(artist, title);
+      final year = yearMatch?.group(0) ?? '';
+      final dedupKey = _dedupKey(
+        artist,
+        title,
+        year: year,
+        edition: rawEdition,
+      );
       if (!seenKeys.add(dedupKey)) {
         duplicates++;
         continue;
@@ -208,8 +262,10 @@ class CollectorWishlistParser {
           id: 'wl:$dedupKey',
           title: title,
           artist: artist,
-          album: title,
-          year: yearMatch?.group(0) ?? '',
+          album: album,
+          year: year,
+          edition: _isPlaceholder(rawEdition) ? '' : rawEdition,
+          kind: kind,
           tags: tags,
           source: source,
           addedAt: timestamp,
@@ -278,6 +334,7 @@ class CollectorWishlistParser {
           id: 'wl:$key',
           title: title,
           artist: artist,
+          kind: CollectorWishlistItemKind.track,
           source: source,
           addedAt: timestamp,
         ),
@@ -409,6 +466,7 @@ class CollectorWishlistParser {
     }
     final cols = firstLine.split(',').map((c) => c.trim().replaceAll('"', ''));
     return cols.any(_titleHeaders.contains) ||
+        cols.any(_albumHeaders.contains) ||
         cols.any(_artistHeaders.contains);
   }
 
@@ -417,7 +475,12 @@ class CollectorWishlistParser {
     return _placeholderValues.contains(normalized);
   }
 
-  static String _dedupKey(String artist, String title) {
+  static String _dedupKey(
+    String artist,
+    String title, {
+    String year = '',
+    String edition = '',
+  }) {
     final normArtist = artist.trim().toLowerCase().replaceAll(
       RegExp(r'\s+'),
       ' ',
@@ -426,7 +489,13 @@ class CollectorWishlistParser {
       RegExp(r'\s+'),
       ' ',
     );
-    return '$normArtist::$normTitle';
+    final suffix = <String>[
+      if (year.trim().isNotEmpty) year.trim(),
+      if (edition.trim().isNotEmpty) edition.trim().toLowerCase(),
+    ].join('|');
+    return suffix.isEmpty
+        ? '$normArtist::$normTitle'
+        : '$normArtist::$normTitle::$suffix';
   }
 
   static String _stemFromPath(String path) {

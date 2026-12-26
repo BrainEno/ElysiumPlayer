@@ -9,7 +9,7 @@ import '../../domain/models/collector_wishlist_models.dart';
 import '../../domain/services/collector_wishlist_matcher.dart';
 import '../../domain/services/collector_wishlist_store.dart';
 
-enum _WishlistFilter { all, missing, owned }
+enum _WishlistFilter { all, missing, needsReview, owned }
 
 /// Modal sheet for importing personal collector wishlists (Douban CSV, M3U8,
 /// or plain text), matching entries against the local library, and launching
@@ -125,8 +125,17 @@ class _CollectorWishlistSheetState extends State<CollectorWishlistSheet> {
       type: FileType.custom,
       allowedExtensions: const <String>['csv', 'm3u', 'm3u8', 'txt'],
     );
-    final path = picked?.files.single.path;
+    if (picked == null || picked.files.isEmpty) {
+      return;
+    }
+    final path = picked.files.single.path;
     if (path == null || path.isEmpty) {
+      if (mounted) {
+        setState(() => _errorMessage = '未能获取文件路径（移动端临时文件可能不可读，请将文件保存至本地后重试）');
+      }
+      return;
+    }
+    if (!mounted) {
       return;
     }
     setState(() {
@@ -172,7 +181,11 @@ class _CollectorWishlistSheetState extends State<CollectorWishlistSheet> {
       case _WishlistFilter.all:
         return _summary.items;
       case _WishlistFilter.missing:
-        return _summary.items.where((i) => !i.isOwned).toList(growable: false);
+        return _summary.items.where((i) => i.isMissing).toList(growable: false);
+      case _WishlistFilter.needsReview:
+        return _summary.items
+            .where((i) => i.needsReview)
+            .toList(growable: false);
       case _WishlistFilter.owned:
         return _summary.items.where((i) => i.isOwned).toList(growable: false);
     }
@@ -211,7 +224,9 @@ class _CollectorWishlistSheetState extends State<CollectorWishlistSheet> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '共 ${_summary.total} 条 · 本地已有 ${_summary.ownedCount} · 待收集 ${_summary.missingCount}',
+                            _summary.needsReviewCount > 0
+                                ? '共 ${_summary.total} 条 · 本地已有 ${_summary.ownedCount} · 待确认 ${_summary.needsReviewCount} · 待收集 ${_summary.missingCount}'
+                                : '共 ${_summary.total} 条 · 本地已有 ${_summary.ownedCount} · 待收集 ${_summary.missingCount}',
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: AppColors.textSecondary),
                           ),
@@ -307,6 +322,14 @@ class _CollectorWishlistSheetState extends State<CollectorWishlistSheet> {
                       onSelected: (_) =>
                           setState(() => _filter = _WishlistFilter.missing),
                     ),
+                    if (_summary.needsReviewCount > 0)
+                      ChoiceChip(
+                        label: Text('待确认 (${_summary.needsReviewCount})'),
+                        selected: _filter == _WishlistFilter.needsReview,
+                        onSelected: (_) => setState(
+                          () => _filter = _WishlistFilter.needsReview,
+                        ),
+                      ),
                     ChoiceChip(
                       label: Text('本地已有 (${_summary.ownedCount})'),
                       selected: _filter == _WishlistFilter.owned,
@@ -349,10 +372,14 @@ class _CollectorWishlistSheetState extends State<CollectorWishlistSheet> {
                                         Icon(
                                           item.isOwned
                                               ? Icons.check_circle_rounded
+                                              : item.needsReview
+                                              ? Icons.help_outline_rounded
                                               : Icons.radio_button_unchecked,
                                           size: 18,
                                           color: item.isOwned
                                               ? AppColors.accent
+                                              : item.needsReview
+                                              ? AppColors.warning
                                               : AppColors.textSecondary,
                                         ),
                                         const SizedBox(width: AppSpacing.xs),
@@ -372,11 +399,30 @@ class _CollectorWishlistSheetState extends State<CollectorWishlistSheet> {
                                         Chip(
                                           visualDensity: VisualDensity.compact,
                                           label: Text(
-                                            item.isOwned ? '已入库' : '待收集',
+                                            item.isOwned
+                                                ? '已入库'
+                                                : item.needsReview
+                                                ? '待确认'
+                                                : '待收集',
                                           ),
                                         ),
                                       ],
                                     ),
+                                    if (item.needsReview &&
+                                        item.matchReason != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          '${item.matchReason}'
+                                          '${item.matchConfidence != null ? '（置信度 ${(item.matchConfidence! * 100).round()}%）' : ''}',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: AppColors.warning,
+                                              ),
+                                        ),
+                                      ),
                                     if (item.artist.isNotEmpty ||
                                         item.year.isNotEmpty)
                                       Padding(

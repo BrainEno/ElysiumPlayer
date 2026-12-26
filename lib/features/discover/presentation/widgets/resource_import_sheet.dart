@@ -47,10 +47,13 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
   final Map<String, Set<int>> _selectedTorrentFiles = <String, Set<int>>{};
   bool _parsing = false;
   bool _importing = false;
+  bool _importingZip = false;
+  AlbumArchiveImportCancellationToken? _zipCancelToken;
   String? _statusMessage;
 
   @override
   void dispose() {
+    _zipCancelToken?.cancel();
     _inputController.dispose();
     super.dispose();
   }
@@ -93,8 +96,25 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
           'opus',
         ],
       );
-      final path = picked?.files.single.path;
-      if (path == null || path.isEmpty) return;
+      if (picked == null || picked.files.isEmpty) return;
+      final path = picked.files.single.path;
+      if (path == null || path.isEmpty) {
+        if (mounted) {
+          setState(
+            () => _warnings = const <String>[
+              '未能获取本地文件路径（移动端临时文件可能不可读，请将文件保存到本地目录后重试）',
+            ],
+          );
+        }
+        return;
+      }
+      if (!await File(path).exists()) {
+        if (mounted) {
+          setState(() => _warnings = const <String>['所选临时文件已被系统清理或不存在，请重新选择']);
+        }
+        return;
+      }
+      if (!mounted) return;
       setState(() {
         _parsing = true;
         _statusMessage = null;
@@ -133,20 +153,49 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
 
   Future<void> _pickZipArchive() async {
     final service = widget.albumArchiveImportService;
-    if (service == null) return;
+    if (service == null || _importingZip) return;
+    final cancelToken = AlbumArchiveImportCancellationToken();
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>['zip'],
       );
-      final path = picked?.files.single.path;
-      if (path == null || path.isEmpty) return;
+      if (picked == null || picked.files.isEmpty) return;
+      final path = picked.files.single.path;
+      if (path == null || path.isEmpty) {
+        if (mounted) {
+          setState(
+            () => _warnings = const <String>[
+              '未能获取压缩包路径（移动端文件选择器未返回可读路径，请将 .zip 移至本地存储后重试）',
+            ],
+          );
+        }
+        return;
+      }
+      if (!await File(path).exists()) {
+        if (mounted) {
+          setState(() => _warnings = const <String>['压缩包临时文件已被系统清理或不可读，请重新选择']);
+        }
+        return;
+      }
+      if (!mounted) return;
+      _zipCancelToken = cancelToken;
       setState(() {
         _parsing = true;
-        _statusMessage = null;
+        _importingZip = true;
+        _statusMessage = '正在校验并解压专辑压缩包…';
         _warnings = const <String>[];
       });
-      final report = await service.importZipArchive(path);
+      final report = await service.importZipArchive(
+        path,
+        cancelToken: cancelToken,
+        onProgress: (processed, total) {
+          if (!mounted || cancelToken.isCancelled) return;
+          setState(() {
+            _statusMessage = '正在解压并校验曲目 ($processed/$total)…';
+          });
+        },
+      );
       if (!mounted) return;
       setState(() {
         _warnings = report.warnings;
@@ -154,12 +203,34 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
             '已解压并入库《${report.albumTitle}》共 ${report.tracks.length} 首曲目'
             '${report.coverImagePath != null ? '（含封面图）' : ''}';
       });
+    } on AlbumArchiveImportException catch (error) {
+      if (mounted) {
+        setState(() {
+          _statusMessage = null;
+          _warnings = <String>[
+            error.code == AlbumArchiveImportErrorCode.cancelled
+                ? '已取消导入并清理临时文件'
+                : '导入专辑压缩包失败：${error.message}',
+          ];
+        });
+      }
     } catch (error) {
       if (mounted) {
-        setState(() => _warnings = <String>['导入专辑压缩包失败：$error']);
+        setState(() {
+          _statusMessage = null;
+          _warnings = <String>['导入专辑压缩包失败：$error'];
+        });
       }
     } finally {
-      if (mounted) setState(() => _parsing = false);
+      if (identical(_zipCancelToken, cancelToken)) {
+        _zipCancelToken = null;
+      }
+      if (mounted) {
+        setState(() {
+          _parsing = false;
+          _importingZip = false;
+        });
+      }
     }
   }
 
@@ -382,6 +453,12 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
                           onPressed: _parsing ? null : _pickZipArchive,
                           icon: const Icon(Icons.folder_zip_rounded),
                           label: const Text('导入专辑压缩包 (.zip)'),
+                        ),
+                      if (_importingZip)
+                        OutlinedButton.icon(
+                          onPressed: () => _zipCancelToken?.cancel(),
+                          icon: const Icon(Icons.cancel_outlined),
+                          label: const Text('取消解压'),
                         ),
                     ],
                   ),

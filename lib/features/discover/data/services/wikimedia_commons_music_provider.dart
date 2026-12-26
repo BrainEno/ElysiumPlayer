@@ -9,10 +9,14 @@ import '../../domain/services/open_audio_discovery_service.dart';
 
 /// Official Wikimedia Commons public MediaWiki API audio provider.
 ///
-/// Discovers openly licensed audio recordings (OGG, FLAC, WAV, MP3, Opus)
-/// including historical recordings, field recordings, electroacoustic/avant-garde
-/// works, and spoken/sound-art archives, with full source-page provenance and
-/// resumable HTTP Range downloads.
+/// Hardened with:
+/// - Strict URL scheme and trusted Wikimedia host validation before returning
+///   or downloading any resource.
+/// - Manual redirect handling with hop caps and per-hop domain verification.
+/// - Exponential backoff with `Retry-After` handling for 429/5xx/timeouts and
+///   fail-fast diagnostics for 403/404.
+/// - Cross-page pagination deduplication and strict `hasMore` termination.
+/// - Cooperative cancellation via `dispose()` or [HttpRangeCancellationToken].
 class WikimediaCommonsMusicProvider implements MusicResourceProvider {
   static const String kProviderId = 'wikimedia_commons';
   static const String _userAgent =
@@ -28,12 +32,22 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
     'm4a',
   };
 
+  static const Set<String> _trustedHostSuffixes = <String>{
+    'wikimedia.org',
+    'wikipedia.org',
+  };
+
   final HttpClient _httpClient;
   late final HttpRangeDownloader _downloader;
   final Uri _apiUri;
   final Future<String> Function() _downloadRootResolver;
   final Duration requestTimeout;
   final int maxRetries;
+  final Duration retryBaseDelay;
+  final int maxRedirects;
+
+  bool _disposed = false;
+  final Map<String, Set<String>> _seenIdsByQuery = <String, Set<String>>{};
 
   WikimediaCommonsMusicProvider({
     HttpClient? httpClient,
@@ -42,6 +56,8 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
     required Future<String> Function() downloadRootResolver,
     this.requestTimeout = const Duration(seconds: 20),
     this.maxRetries = 2,
+    this.retryBaseDelay = const Duration(milliseconds: 300),
+    this.maxRedirects = 5,
   }) : _httpClient = httpClient ?? HttpClient(),
        _apiUri = apiUri ?? Uri.https('commons.wikimedia.org', '/w/api.php'),
        _downloadRootResolver = downloadRootResolver {
@@ -69,8 +85,38 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
     MusicResourceKind.radioRecording,
   };
 
+  /// Validates that [uri] uses an allowed HTTP(S) protocol and resolves to a
+  /// trusted Wikimedia host (or the configured custom `_apiUri` host).
+  bool isTrustedUrl(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty) return false;
+
+    final isCustomApiHost = host == _apiUri.host.toLowerCase();
+    if (isCustomApiHost) {
+      return scheme == 'https' || scheme == 'http';
+    }
+    if (scheme != 'https') {
+      return false;
+    }
+    for (final suffix in _trustedHostSuffixes) {
+      if (host == suffix || host.endsWith('.$suffix')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @override
-  Uri resolveDownloadUri(OpenAudioTrack track) => track.downloadUri;
+  Uri resolveDownloadUri(OpenAudioTrack track) {
+    if (!isTrustedUrl(track.downloadUri)) {
+      throw HttpException(
+        'Wikimedia Commons 下载地址未通过可信域名校验：${track.downloadUri}',
+        uri: track.downloadUri,
+      );
+    }
+    return track.downloadUri;
+  }
 
   static String buildSearchTerm(MusicResourceSearchQuery query) {
     final parts = <String>[];
@@ -119,11 +165,14 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
 
   @override
   Future<MusicSearchPage> searchResources(
-    MusicResourceSearchQuery query,
-  ) async {
+    MusicResourceSearchQuery query, {
+    HttpRangeCancellationToken? cancelToken,
+  }) async {
+    _checkNotCancelled(cancelToken);
     final page = query.page < 1 ? 1 : query.page;
     final pageSize = query.pageSize.clamp(1, 50);
     final offset = (page - 1) * pageSize;
+    final searchTerm = buildSearchTerm(query);
 
     final uri = _apiUri.replace(
       queryParameters: <String, String>{
@@ -131,7 +180,7 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
         'format': 'json',
         'generator': 'search',
         'gsrnamespace': '6',
-        'gsrsearch': buildSearchTerm(query),
+        'gsrsearch': searchTerm,
         'gsrlimit': '$pageSize',
         'gsroffset': '$offset',
         'prop': 'imageinfo',
@@ -139,14 +188,15 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
       },
     );
 
-    final body = await _getWithRetry(uri);
-    final decoded = jsonDecode(body);
+    final body = await _getWithRetry(uri, cancelToken: cancelToken);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } on FormatException catch (e) {
+      throw FormatException('Wikimedia Commons API 返回了无效 JSON：${e.message}');
+    }
     if (decoded is! Map<String, Object?>) {
-      return MusicSearchPage(
-        releases: const <OpenAudioRelease>[],
-        page: page,
-        hasMore: false,
-      );
+      throw const FormatException('Wikimedia Commons API 响应格式异常（非 JSON 对象）');
     }
 
     final queryObj = decoded['query'];
@@ -154,11 +204,14 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
         ? queryObj['pages']
         : null;
     final continueObj = decoded['continue'];
-    final hasMore =
-        continueObj is Map<String, Object?> &&
-        continueObj.containsKey('gsroffset');
+    final nextOffsetRaw = continueObj is Map<String, Object?>
+        ? continueObj['gsroffset']
+        : null;
+    final nextOffset = nextOffsetRaw is int
+        ? nextOffsetRaw
+        : int.tryParse(nextOffsetRaw?.toString() ?? '');
 
-    if (pagesObj is! Map<String, Object?>) {
+    if (pagesObj is! Map<String, Object?> || pagesObj.isEmpty) {
       return MusicSearchPage(
         releases: const <OpenAudioRelease>[],
         page: page,
@@ -166,8 +219,16 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
       );
     }
 
+    final queryKey = '$searchTerm::$pageSize';
+    if (page == 1) {
+      _seenIdsByQuery[queryKey] = <String>{};
+    }
+    final seenAcrossPages = _seenIdsByQuery.putIfAbsent(
+      queryKey,
+      () => <String>{},
+    );
+    final seenInPage = <String>{};
     final releases = <OpenAudioRelease>[];
-    final seen = <String>{};
 
     for (final entry in pagesObj.values) {
       if (entry is! Map<String, Object?>) {
@@ -185,7 +246,7 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
       final urlRaw = (info['url'] as String? ?? '').trim();
       final mime = (info['mime'] as String? ?? '').toLowerCase();
       final uriParsed = Uri.tryParse(urlRaw);
-      if (uriParsed == null) {
+      if (uriParsed == null || !isTrustedUrl(uriParsed)) {
         continue;
       }
 
@@ -213,9 +274,15 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
       final cleanTitle = _stripExtension(fileName).replaceAll('_', ' ').trim();
       final pageId = entry['pageid']?.toString() ?? fileName;
       final id = '$kProviderId:$pageId';
-      if (!seen.add(id)) {
+      if (!seenInPage.add(id) || !seenAcrossPages.add(id)) {
         continue;
       }
+
+      final parsedDescUrl = Uri.tryParse(descriptionUrl);
+      final safeSourceUrl =
+          (parsedDescUrl != null && isTrustedUrl(parsedDescUrl))
+          ? parsedDescUrl
+          : uriParsed;
 
       releases.add(
         OpenAudioRelease(
@@ -228,9 +295,7 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
           sourceName: displayName,
           providerId: kProviderId,
           kind: MusicResourceKind.audioFile,
-          sourceUrl: Uri.tryParse(
-            descriptionUrl.isEmpty ? urlRaw : descriptionUrl,
-          ),
+          sourceUrl: safeSourceUrl,
           extraMetadata: <String, Object?>{
             'downloadUrl': urlRaw,
             'fileName': fileName,
@@ -242,6 +307,9 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
       );
     }
 
+    final hasMore =
+        nextOffset != null && nextOffset > offset && releases.isNotEmpty;
+
     return MusicSearchPage(releases: releases, page: page, hasMore: hasMore);
   }
 
@@ -252,7 +320,7 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
     final downloadUrl = (release.extraMetadata['downloadUrl'] as String? ?? '')
         .trim();
     final downloadUri = Uri.tryParse(downloadUrl);
-    if (downloadUri == null) {
+    if (downloadUri == null || !isTrustedUrl(downloadUri)) {
       return const <OpenAudioTrack>[];
     }
     final fileName =
@@ -282,7 +350,10 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
   Future<String> downloadTrack({
     required OpenAudioTrack track,
     OpenAudioDownloadProgress? onProgress,
+    HttpRangeCancellationToken? cancelToken,
   }) async {
+    _checkNotCancelled(cancelToken);
+    final validatedUri = resolveDownloadUri(track);
     final root = await _downloadRootResolver();
     final safeFolder = _sanitizeSegment(track.releaseId);
     final safeName = _sanitizeSegment(track.fileName);
@@ -291,51 +362,164 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
     final destinationPath = '${targetDir.path}/$safeName';
 
     final result = await _downloader.download(
-      uri: resolveDownloadUri(track),
+      uri: validatedUri,
       destinationPath: destinationPath,
       expectedBytes: track.sizeBytes,
       onProgress: onProgress == null
           ? null
           : (received, total) => onProgress(received, total),
+      cancelToken: cancelToken,
+      redirectValidator: isTrustedUrl,
+      maxRedirects: maxRedirects,
     );
     return result.path;
   }
 
-  Future<String> _getWithRetry(Uri uri) async {
+  Future<String> _getWithRetry(
+    Uri uri, {
+    HttpRangeCancellationToken? cancelToken,
+  }) async {
     Object? lastError;
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      _checkNotCancelled(cancelToken);
+      Duration? retryAfterDelay;
       try {
-        final request = await _httpClient.getUrl(uri).timeout(requestTimeout);
-        request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
-        request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-        final response = await request.close().timeout(requestTimeout);
+        final response = await _getFollowingTrustedRedirects(
+          uri,
+          cancelToken: cancelToken,
+        );
+        final status = response.statusCode;
         final text = await response
             .transform(utf8.decoder)
             .join()
             .timeout(requestTimeout);
-        if (response.statusCode == HttpStatus.ok) {
+        if (status == HttpStatus.ok) {
           return text;
         }
-        final retryable =
-            response.statusCode == 429 ||
-            response.statusCode == 502 ||
-            response.statusCode == 503 ||
-            response.statusCode == 504;
-        if (!retryable || attempt == maxRetries) {
+        // Fail fast on client errors (403, 404, etc. except 429).
+        if (status == HttpStatus.forbidden || status == HttpStatus.notFound) {
           throw HttpException(
-            'Wikimedia Commons returned HTTP ${response.statusCode}',
+            'Wikimedia Commons 拒绝或未找到资源（HTTP $status）',
             uri: uri,
           );
         }
+        final retryable =
+            status == 429 ||
+            status == 500 ||
+            status == 502 ||
+            status == 503 ||
+            status == 504;
+        if (!retryable || attempt == maxRetries) {
+          throw HttpException(
+            'Wikimedia Commons 返回异常状态码 HTTP $status',
+            uri: uri,
+          );
+        }
+        if (status == 429) {
+          retryAfterDelay = _parseRetryAfter(
+            response.headers.value(HttpHeaders.retryAfterHeader),
+          );
+        }
+      } on HttpRangeDownloadException {
+        rethrow;
+      } on HttpException catch (e) {
+        // Non-retryable client or redirect errors should fail immediately.
+        if (e.message.contains('HTTP 403') ||
+            e.message.contains('HTTP 404') ||
+            e.message.contains('重定向') ||
+            e.message.contains('可信域名')) {
+          rethrow;
+        }
+        lastError = e;
+        if (attempt == maxRetries) rethrow;
       } catch (e) {
         lastError = e;
         if (attempt == maxRetries) {
           rethrow;
         }
       }
-      await Future<void>.delayed(Duration(milliseconds: 300 * (attempt + 1)));
+
+      _checkNotCancelled(cancelToken);
+      final backoff =
+          retryAfterDelay ??
+          Duration(
+            milliseconds: retryBaseDelay.inMilliseconds * (1 << attempt),
+          );
+      await Future<void>.delayed(backoff);
     }
-    throw lastError ?? StateError('Wikimedia Commons request failed');
+    throw lastError ?? StateError('Wikimedia Commons 请求失败');
+  }
+
+  Future<HttpClientResponse> _getFollowingTrustedRedirects(
+    Uri initialUri, {
+    HttpRangeCancellationToken? cancelToken,
+  }) async {
+    var currentUri = initialUri;
+    var hops = 0;
+
+    while (true) {
+      _checkNotCancelled(cancelToken);
+      if (!isTrustedUrl(currentUri)) {
+        throw HttpException(
+          'Wikimedia Commons 请求地址未通过可信域名校验：$currentUri',
+          uri: currentUri,
+        );
+      }
+
+      final request = await _httpClient
+          .getUrl(currentUri)
+          .timeout(requestTimeout);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      final response = await request.close().timeout(requestTimeout);
+
+      final isRedirect =
+          response.statusCode == HttpStatus.movedPermanently ||
+          response.statusCode == HttpStatus.found ||
+          response.statusCode == HttpStatus.seeOther ||
+          response.statusCode == HttpStatus.temporaryRedirect ||
+          response.statusCode == HttpStatus.permanentRedirect;
+
+      if (!isRedirect) {
+        return response;
+      }
+
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      await response.drain<void>();
+      if (location == null || location.trim().isEmpty) {
+        throw HttpException(
+          'Wikimedia Commons 重定向缺少 Location 头',
+          uri: currentUri,
+        );
+      }
+      hops++;
+      if (hops > maxRedirects) {
+        throw HttpException(
+          'Wikimedia Commons 重定向次数超过上限（$maxRedirects 次）',
+          uri: currentUri,
+        );
+      }
+      currentUri = currentUri.resolve(location.trim());
+    }
+  }
+
+  void _checkNotCancelled(HttpRangeCancellationToken? cancelToken) {
+    if (_disposed || cancelToken?.isCancelled == true) {
+      throw const HttpRangeDownloadException(
+        'Wikimedia Commons 请求已取消',
+        isCancelled: true,
+      );
+    }
+  }
+
+  static Duration? _parseRetryAfter(String? header) {
+    if (header == null || header.trim().isEmpty) return null;
+    final seconds = int.tryParse(header.trim());
+    if (seconds != null && seconds >= 0) {
+      return Duration(seconds: seconds.clamp(0, 5));
+    }
+    return null;
   }
 
   static String _metaValue(Map<String, Object?> meta, String key) {
@@ -379,6 +563,7 @@ class WikimediaCommonsMusicProvider implements MusicResourceProvider {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
     _httpClient.close(force: true);
   }
 }
