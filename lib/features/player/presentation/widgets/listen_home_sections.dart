@@ -255,6 +255,8 @@ class ListenHomeLibraryShortcuts extends StatelessWidget {
     _Shortcut('专辑', Icons.album_rounded, Routes.libraryAlbums),
     _Shortcut('收藏', Icons.favorite_rounded, Routes.collections),
     _Shortcut('歌单', Icons.queue_music_rounded, Routes.playlists),
+    _Shortcut('发现音源', Icons.travel_explore_rounded, Routes.discover),
+    _Shortcut('传歌', Icons.wifi_tethering_rounded, Routes.remoteLibrary),
   ];
 
   static const double tileWidth = 96;

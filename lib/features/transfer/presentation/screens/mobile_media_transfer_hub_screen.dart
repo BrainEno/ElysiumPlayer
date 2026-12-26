@@ -8,6 +8,8 @@ import '../../../../core/navigation/transfer_entry.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../transfer_screen_dependencies.dart';
+import '../../../player/domain/models/local_media_library_entry.dart';
+import '../../../player/domain/repositories/local_media_library_repository.dart';
 import '../../../player/domain/services/audio_library_import_service.dart';
 import '../../domain/models/media_transfer_batch.dart';
 import '../../domain/models/media_transfer_queue.dart';
@@ -32,6 +34,7 @@ class _MobileMediaTransferHubScreenState
   late final MediaHubClientService _client;
   late final MediaTransferQueueService _queue;
   late final AudioLibraryImportService _audioImport;
+  LocalMediaLibraryRepository? _localLibrary;
 
   bool _picking = false;
 
@@ -41,6 +44,7 @@ class _MobileMediaTransferHubScreenState
     _client = widget.dependencies.client;
     _queue = widget.dependencies.transferQueue;
     _audioImport = widget.dependencies.audioLibraryImport;
+    _localLibrary = widget.dependencies.localLibrary;
     if (_client.isConnected) unawaited(_queue.resume());
   }
 
@@ -68,6 +72,46 @@ class _MobileMediaTransferHubScreenState
       _showMessage('已加入 ${paths.length} 首到后台传输队列');
     } catch (error) {
       _showMessage('加入传输队列失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _sendFromLocalLibrary() async {
+    final library = _localLibrary;
+    if (_picking || library == null) return;
+    if (!_client.isConnected) {
+      _showMessage('请先连接电脑，再发送本机曲库歌曲');
+      await _openDesktopLibrary();
+      return;
+    }
+
+    setState(() => _picking = true);
+    try {
+      final allEntries = await library.getAll();
+      final available = allEntries
+          .where((entry) => !entry.isMissing)
+          .toList(growable: false);
+      if (!mounted) return;
+      if (available.isEmpty) {
+        _showMessage('本机曲库里还没有可发送的音频文件');
+        return;
+      }
+
+      final selected = await showModalBottomSheet<List<String>>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: AppColors.bgSurface,
+        builder: (sheetContext) =>
+            _LocalLibraryUploadPickerSheet(entries: available),
+      );
+      if (!mounted || selected == null || selected.isEmpty) return;
+      await _queue.enqueueUploads(selected);
+      await _queue.resume();
+      _showMessage('已将 ${selected.length} 首曲库歌曲加入发送队列');
+    } catch (error) {
+      _showMessage('读取本机曲库失败：$error', error: true);
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -120,12 +164,27 @@ class _MobileMediaTransferHubScreenState
                   icon: Icons.upload_file_rounded,
                   title: '发送本机音乐到电脑',
                   subtitle: connected
-                      ? '可一次多选多首歌曲。任务会进入持久化后台队列，电脑完整收到后自动读取标签、封面并加入 Library。'
+                      ? '可一次多选多首歌曲（从文件或从本机曲库）。任务进入持久化队列，电脑完整收到后自动入库。'
                       : '连接电脑后，可以把手机里的本地音乐批量发送到电脑。',
                   actionLabel: connected
-                      ? (_picking ? '正在选择...' : '选择歌曲并加入队列')
+                      ? (_picking ? '正在选择...' : '从文件选择并发送')
                       : '先连接电脑',
                   onPressed: _picking ? null : _sendLocalMusic,
+                  secondaryActionLabel: connected && _localLibrary != null
+                      ? '从本机曲库勾选发送'
+                      : null,
+                  onSecondaryPressed: _picking ? null : _sendFromLocalLibrary,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                _TransferActionCard(
+                  icon: Icons.travel_explore_rounded,
+                  title: '开放音频发现与下载',
+                  subtitle:
+                      '检索 Internet Archive 公开音频（实验噪音、自由爵士、独立网络厂牌、现场档案），支持试听与 MP3/FLAC 离线下载入库。',
+                  actionLabel: '打开开放音频发现',
+                  onPressed: _picking
+                      ? null
+                      : () => Navigator.pushNamed(context, Routes.discover),
                 ),
                 SizedBox(height: layout.sectionGap),
                 StreamBuilder<MediaTransferQueueSnapshot>(
@@ -209,6 +268,8 @@ class _TransferActionCard extends StatelessWidget {
   final String subtitle;
   final String actionLabel;
   final VoidCallback? onPressed;
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryPressed;
 
   const _TransferActionCard({
     required this.icon,
@@ -216,6 +277,8 @@ class _TransferActionCard extends StatelessWidget {
     required this.subtitle,
     required this.actionLabel,
     required this.onPressed,
+    this.secondaryActionLabel,
+    this.onSecondaryPressed,
   });
 
   @override
@@ -275,9 +338,184 @@ class _TransferActionCard extends StatelessWidget {
                 minimumSize: Size(0, layout.minimumInteractiveExtent),
               ),
             ),
+            if (secondaryActionLabel != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                onPressed: onSecondaryPressed,
+                icon: const Icon(Icons.library_music_rounded),
+                label: Text(secondaryActionLabel!),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: Size(0, layout.minimumInteractiveExtent),
+                ),
+              ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LocalLibraryUploadPickerSheet extends StatefulWidget {
+  final List<LocalMediaLibraryEntry> entries;
+
+  const _LocalLibraryUploadPickerSheet({required this.entries});
+
+  @override
+  State<_LocalLibraryUploadPickerSheet> createState() =>
+      _LocalLibraryUploadPickerSheetState();
+}
+
+class _LocalLibraryUploadPickerSheetState
+    extends State<_LocalLibraryUploadPickerSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  final Set<String> _selectedPaths = <String>{};
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  String _titleFor(LocalMediaLibraryEntry entry) {
+    final title = entry.embeddedTitle?.trim();
+    if (title != null && title.isNotEmpty) return title;
+    final normalized = entry.sourcePath.replaceAll('\\', '/');
+    final fileName = normalized.split('/').last;
+    final dot = fileName.lastIndexOf('.');
+    return dot > 0 ? fileName.substring(0, dot) : fileName;
+  }
+
+  List<LocalMediaLibraryEntry> get _filtered {
+    final q = _searchController.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.entries;
+    return widget.entries
+        .where((entry) {
+          return _titleFor(entry).toLowerCase().contains(q) ||
+              (entry.embeddedArtist?.toLowerCase().contains(q) ?? false) ||
+              (entry.embeddedAlbum?.toLowerCase().contains(q) ?? false);
+        })
+        .toList(growable: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = _filtered;
+    final allVisibleSelected =
+        visible.isNotEmpty &&
+        visible.every((e) => _selectedPaths.contains(e.sourcePath));
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.78,
+      minChildSize: 0.5,
+      maxChildSize: 0.94,
+      builder: (context, controller) {
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+                AppSpacing.xs,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '从本机曲库选择发送 (${_selectedPaths.length})',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: visible.isEmpty
+                        ? null
+                        : () {
+                            setState(() {
+                              if (allVisibleSelected) {
+                                for (final e in visible) {
+                                  _selectedPaths.remove(e.sourcePath);
+                                }
+                              } else {
+                                for (final e in visible) {
+                                  _selectedPaths.add(e.sourcePath);
+                                }
+                              }
+                            });
+                          },
+                    child: Text(allVisibleSelected ? '取消全选' : '全选'),
+                  ),
+                  FilledButton(
+                    onPressed: _selectedPaths.isEmpty
+                        ? null
+                        : () => Navigator.pop(
+                            context,
+                            _selectedPaths.toList(growable: false),
+                          ),
+                    child: Text('发送 (${_selectedPaths.length})'),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.xs,
+              ),
+              child: TextField(
+                controller: _searchController,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: '搜索曲名、艺人或专辑',
+                  prefixIcon: Icon(Icons.search_rounded),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView.builder(
+                controller: controller,
+                itemCount: visible.length,
+                itemBuilder: (context, index) {
+                  final entry = visible[index];
+                  final selected = _selectedPaths.contains(entry.sourcePath);
+                  final subtitle = <String>[
+                    if (entry.embeddedArtist?.trim().isNotEmpty == true)
+                      entry.embeddedArtist!.trim(),
+                    if (entry.embeddedAlbum?.trim().isNotEmpty == true)
+                      entry.embeddedAlbum!.trim(),
+                    entry.format.toUpperCase(),
+                  ].join(' · ');
+                  return CheckboxListTile(
+                    value: selected,
+                    onChanged: (_) {
+                      setState(() {
+                        if (!_selectedPaths.remove(entry.sourcePath)) {
+                          _selectedPaths.add(entry.sourcePath);
+                        }
+                      });
+                    },
+                    title: Text(
+                      _titleFor(entry),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

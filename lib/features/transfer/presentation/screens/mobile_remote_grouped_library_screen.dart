@@ -15,6 +15,7 @@ import '../../../player/domain/services/playback_session_service.dart';
 import '../../../project/domain/models/audio_asset.dart';
 import '../../domain/models/remote_audio_track.dart';
 import '../../domain/services/media_hub_client_service.dart';
+import '../../domain/services/media_transfer_queue_service.dart';
 import '../widgets/remote_library_semantics.dart';
 import '../widgets/remote_media_artwork.dart';
 import '../widgets/transfer_list_states.dart';
@@ -43,6 +44,7 @@ class MobileRemoteGroupedLibraryScreen extends StatefulWidget {
 class _MobileRemoteGroupedLibraryScreenState
     extends State<MobileRemoteGroupedLibraryScreen> {
   late final MediaHubClientService _client;
+  late final MediaTransferQueueService _queue;
   late final LocalMediaLibraryRepository _localLibrary;
   late final PlaybackSessionService _session;
   final TextEditingController _searchController = TextEditingController();
@@ -67,6 +69,7 @@ class _MobileRemoteGroupedLibraryScreenState
   void initState() {
     super.initState();
     _client = widget.dependencies.client;
+    _queue = widget.dependencies.transferQueue;
     _localLibrary = widget.dependencies.localLibrary;
     _session = widget.dependencies.playbackSession;
     _searchController.addListener(_onSearchChanged);
@@ -217,7 +220,38 @@ class _MobileRemoteGroupedLibraryScreenState
     return tracks.first;
   }
 
+  Future<void> _downloadTracks(
+    String label,
+    List<RemoteAudioTrack> tracks,
+  ) async {
+    final pending = tracks
+        .where((track) => !_localEntries.containsKey(track.id))
+        .toList(growable: false);
+    if (pending.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('“$label”已全部下载到手机')));
+      }
+      return;
+    }
+    try {
+      await _queue.enqueueDownloads(pending);
+      await _queue.resume();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已将“$label”的 ${pending.length} 首歌曲加入离线下载队列')),
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '批量下载失败：$error');
+    }
+  }
+
   Future<void> _openGroup(String name, List<RemoteAudioTrack> tracks) async {
+    final undownloadedCount = tracks
+        .where((track) => !_localEntries.containsKey(track.id))
+        .length;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -253,17 +287,32 @@ class _MobileRemoteGroupedLibraryScreenState
                                   ?.copyWith(fontWeight: FontWeight.w900),
                             ),
                             Text(
-                              '${tracks.length} 首歌曲',
+                              '${tracks.length} 首歌曲 · ${tracks.length - undownloadedCount} 首已离线',
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(color: AppColors.textTertiary),
                             ),
                           ],
                         ),
                       ),
+                      OutlinedButton.icon(
+                        onPressed: undownloadedCount == 0
+                            ? null
+                            : () {
+                                Navigator.pop(sheetContext);
+                                unawaited(_downloadTracks(name, tracks));
+                              },
+                        icon: const Icon(Icons.download_for_offline_rounded),
+                        label: Text(
+                          undownloadedCount == 0
+                              ? '已离线'
+                              : '下载($undownloadedCount)',
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
                       FilledButton.tonalIcon(
                         onPressed: () => _playTracks(tracks),
                         icon: const Icon(Icons.play_arrow_rounded),
-                        label: const Text('播放全部'),
+                        label: const Text('播放'),
                       ),
                     ],
                   ),
@@ -302,10 +351,16 @@ class _MobileRemoteGroupedLibraryScreenState
                           overflow: TextOverflow.ellipsis,
                         ),
                         trailing: local == null
-                            ? Icon(
-                                Icons.cloud_outlined,
-                                size: 18,
-                                color: AppColors.textTertiary,
+                            ? IconButton(
+                                tooltip: '下载到手机',
+                                onPressed: () => unawaited(
+                                  _downloadTracks(track.title, [track]),
+                                ),
+                                icon: Icon(
+                                  Icons.download_for_offline_outlined,
+                                  size: 20,
+                                  color: AppColors.textSecondary,
+                                ),
                               )
                             : Icon(
                                 Icons.offline_pin_rounded,

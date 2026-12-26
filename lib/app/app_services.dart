@@ -12,6 +12,8 @@ import '../core/diagnostics/app_logger.dart';
 import '../core/onboarding/file_getting_started_store.dart';
 import '../core/onboarding/getting_started_store.dart';
 import '../core/theme/app_appearance.dart';
+import '../features/discover/data/services/internet_archive_audio_service.dart';
+import '../features/discover/domain/services/open_audio_discovery_service.dart';
 import '../features/lyrics/data/services/local_lyric_file_export_service.dart';
 import '../features/lyrics/data/services/local_multiformat_lyric_export_service.dart';
 import '../features/lyrics/data/services/multiformat_export_recovery_registry.dart';
@@ -28,6 +30,7 @@ import '../features/player/data/repositories/file_local_media_metadata_repositor
 import '../features/player/data/repositories/file_play_history_repository.dart';
 import '../features/player/data/repositories/file_playback_session_store.dart';
 import '../features/player/data/services/default_playback_session_service.dart';
+import '../features/player/data/services/default_sleep_timer_service.dart';
 import '../features/player/data/services/local_media_import_service.dart';
 import '../features/player/data/services/method_channel_media_audio_extractor.dart';
 import '../features/player/data/services/exclusive_audio_preview_service.dart';
@@ -61,6 +64,7 @@ import '../features/player/domain/services/library_folder_settings.dart';
 import '../features/player/domain/services/library_lyrics_auto_linker.dart';
 import '../features/player/domain/services/local_media_relink_service.dart';
 import '../features/player/domain/services/playback_session_service.dart';
+import '../features/player/domain/services/sleep_timer_service.dart';
 import '../features/project/data/repositories/file_project_repository.dart';
 import '../features/project/data/services/local_project_deletion_service.dart';
 import '../features/project/domain/repositories/project_repository.dart';
@@ -204,6 +208,7 @@ class AppServices {
   late final PlayHistoryRepository playHistoryRepository;
   late final PlaybackSessionStore playbackSessionStore;
   late final PlaybackSessionService playbackSessionService;
+  late final SleepTimerService sleepTimerService;
   late final AudioPathCanonicalizer audioPathCanonicalizer;
   late final MediaHubService mediaHubService;
   late final MediaShareCatalog mediaShareCatalog;
@@ -231,6 +236,7 @@ class AppServices {
   late final MediaHubConnectionStore mediaHubConnectionStore;
   late final MediaTransferService mediaTransferService;
   late final MediaTransferQueueService mediaTransferQueueService;
+  late final OpenAudioDiscoveryService openAudioDiscoveryService;
 
   void initialize() {
     _initialized = true;
@@ -396,6 +402,10 @@ class AppServices {
       delegate: metadataPlaybackSession,
       resolver: remoteResolver,
     );
+    sleepTimerService = DefaultSleepTimerService(
+      playbackSession: playbackSessionService,
+      audioPlayer: audioPlayerService,
+    );
 
     audioPathCanonicalizer = const FileAudioPathCanonicalizer();
     final fileProjectRepository = FileProjectRepository(
@@ -448,6 +458,7 @@ class AppServices {
       client: mediaHubClientService,
     );
     unawaited(mediaTransferQueueService.initialize());
+    openAudioDiscoveryService = InternetArchiveAudioService();
     transcriptionProfileResolver = NativeTranscriptionProfileResolver();
     asrManagedStorageService = LocalAsrManagedStorageService();
     asrStoragePreflightService = LocalAsrStoragePreflightService(

@@ -247,7 +247,40 @@ class HttpMediaHubClientService implements MediaHubClientService {
   }) async {
     final connection = _requireConnection();
     final uri = connection.resolve(track.downloadPath);
-    final response = await _authorizedGet(connection, uri);
+    final destination = File(destinationPath);
+    final partial = File('$destinationPath.part');
+    await partial.parent.create(recursive: true);
+
+    var existingBytes = 0;
+    if (await partial.exists()) {
+      existingBytes = await partial.length();
+      if (track.byteLength > 0 && existingBytes == track.byteLength) {
+        if (await destination.exists()) await destination.delete();
+        await partial.rename(destination.path);
+        onProgress?.call(existingBytes, existingBytes);
+        return;
+      }
+      if (track.byteLength > 0 && existingBytes > track.byteLength) {
+        await partial.delete();
+        existingBytes = 0;
+      }
+    }
+
+    var response = await _authorizedGet(
+      connection,
+      uri,
+      headers: existingBytes > 0
+          ? <String, String>{HttpHeaders.rangeHeader: 'bytes=$existingBytes-'}
+          : null,
+    );
+
+    if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
+        existingBytes > 0) {
+      await response.drain<void>();
+      if (await partial.exists()) await partial.delete();
+      existingBytes = 0;
+      response = await _authorizedGet(connection, uri);
+    }
 
     if (response.statusCode != HttpStatus.ok &&
         response.statusCode != HttpStatus.partialContent) {
@@ -255,17 +288,20 @@ class HttpMediaHubClientService implements MediaHubClientService {
       throw MediaHubClientException('下载音频失败，HTTP ${response.statusCode}');
     }
 
-    final destination = File(destinationPath);
-    final partial = File('$destinationPath.part');
-    await partial.parent.create(recursive: true);
-
-    if (await partial.exists()) {
-      await partial.delete();
+    final resuming =
+        response.statusCode == HttpStatus.partialContent && existingBytes > 0;
+    final sink = partial.openWrite(
+      mode: resuming ? FileMode.append : FileMode.write,
+    );
+    var transferred = resuming ? existingBytes : 0;
+    final total = response.contentLength > 0
+        ? (resuming
+              ? existingBytes + response.contentLength
+              : response.contentLength)
+        : (track.byteLength > 0 ? track.byteLength : null);
+    if (resuming) {
+      onProgress?.call(transferred, total);
     }
-
-    final sink = partial.openWrite();
-    var transferred = 0;
-    final total = response.contentLength > 0 ? response.contentLength : null;
 
     try {
       await for (final chunk in response) {
@@ -281,10 +317,15 @@ class HttpMediaHubClientService implements MediaHubClientService {
       }
       await partial.rename(destination.path);
     } catch (error) {
-      await sink.close();
-      if (await partial.exists()) {
-        await partial.delete();
+      try {
+        await sink.flush();
+      } catch (_) {
+        // Best-effort flush before closing an already-failed stream; the
+        // original download error is rethrown below and the partial file stays
+        // on disk for Range resumption.
       }
+      await sink.close();
+      // Preserve the partial file so the next retry resumes via HTTP Range.
       throw MediaHubClientException('下载音频失败: $error');
     }
   }
@@ -633,8 +674,9 @@ class HttpMediaHubClientService implements MediaHubClientService {
 
   Future<HttpClientResponse> _authorizedGet(
     MediaHubConnection connection,
-    Uri uri,
-  ) async {
+    Uri uri, {
+    Map<String, String>? headers,
+  }) async {
     try {
       final request = await _httpClient.getUrl(uri);
       request.headers.set(
@@ -642,6 +684,11 @@ class HttpMediaHubClientService implements MediaHubClientService {
         'Bearer ${connection.token}',
       );
       request.headers.set(HttpHeaders.acceptHeader, 'application/json, */*');
+      if (headers != null) {
+        for (final entry in headers.entries) {
+          request.headers.set(entry.key, entry.value);
+        }
+      }
       return await request.close();
     } on SocketException catch (error) {
       throw MediaHubClientException('无法连接桌面端: ${error.message}');
