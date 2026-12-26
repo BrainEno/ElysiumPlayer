@@ -90,6 +90,8 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   bool _proofreadPassRunning = false;
   bool _isRetranscribing = false;
   bool _followPlayback = true;
+  bool _autoAuditionOnEdit = false;
+  ProjectManifest? _loadedProject;
   AudioSourceType _auditionSource = AudioSourceType.original;
   LyricReviewFilter _filter = LyricReviewFilter.all;
   bool _showWaveformTimeline = false;
@@ -667,13 +669,17 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     );
   }
 
-  void _updateLine(int index, LyricLine updatedLine) => _applyRowEdit(
-    _editor.updateLine(
+  void _updateLine(int index, LyricLine updatedLine) {
+    final result = _editor.updateLine(
       index,
       updatedLine,
       auditionTarget: _isAuditionTarget(index),
-    ),
-  );
+    );
+    _applyRowEdit(result);
+    if (result.applied && _autoAuditionOnEdit && _loadedProject != null) {
+      unawaited(_audio.previewLine(_loadedProject!, index));
+    }
+  }
 
   /// Shared tail of row edits: drop (and pause) a stale audition, show a hint.
   void _applyRowEdit(LyricEditResult result) {
@@ -718,27 +724,6 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     return active.lineId != null
         ? active.lineId == lineId
         : active.lineIndex == index;
-  }
-
-  void _setLineStartFromPlayback(int index) {
-    final document = _editingDocument;
-    if (document == null || index < 0 || index >= document.lines.length) return;
-    final line = document.lines[index];
-    var next = _timelinePositionFromPlayback();
-    final latest = line.endTime - const Duration(milliseconds: 10);
-    if (next > latest) next = latest;
-    if (next.isNegative) next = Duration.zero;
-    _updateLine(index, line.copyWith(startTime: next));
-  }
-
-  void _setLineEndFromPlayback(int index) {
-    final document = _editingDocument;
-    if (document == null || index < 0 || index >= document.lines.length) return;
-    final line = document.lines[index];
-    var next = _timelinePositionFromPlayback();
-    final earliest = line.startTime + const Duration(milliseconds: 10);
-    if (next < earliest) next = earliest;
-    _updateLine(index, line.copyWith(endTime: next));
   }
 
   Duration _timelinePositionFromPlayback() {
@@ -1004,6 +989,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                               ?.projectId ==
                           project.id;
 
+                      _loadedProject = project;
                       return LyricEditorContent(
                         project: project,
                         document: document,
@@ -1065,6 +1051,8 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                               playbackBelongsToProject && playback.isPlaying,
                           loopCurrentLine: _audition.loopEnabled,
                           onLoopCurrentLineChanged: _setLoopCurrentLine,
+                          autoAuditionOnEdit: _autoAuditionOnEdit,
+                          onAutoAuditionOnEditChanged: _setAutoAuditionOnEdit,
                           auditionSource: _auditionSource,
                           onAuditionSourceChanged:
                               project.audioAsset?.vocalPath == null
@@ -1143,7 +1131,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     );
   }
 
-  LyricLineEditActions get _lineEditActions => LyricLineEditActions(
+  LyricLineEditActions get _lineEditActions => LyricLineEditActions.withTiming(
     onAddLine: _addNewLine,
     onInsertAtPlayback: _insertLineAtPlayback,
     onUpdateLine: _updateLine,
@@ -1151,9 +1139,14 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     onSplitLine: _splitLine,
     onMergeLineWithNext: _mergeLineWithNext,
     onUpdateOffset: _updateGlobalOffset,
-    onSetStartFromPlayback: _setLineStartFromPlayback,
-    onSetEndFromPlayback: _setLineEndFromPlayback,
     onBatchEdit: _applyRowEdit,
+    lines: () => _editingDocument?.lines,
+    playhead: _timelinePositionFromPlayback,
+    onNudgeAudition: (i) {
+      if (!_autoAuditionOnEdit && _loadedProject != null) {
+        unawaited(_audio.previewLine(_loadedProject!, i));
+      }
+    },
   );
 
   void _setLoopCurrentLine(bool value) {
@@ -1163,6 +1156,11 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
           ? LyricReviewStrings.loopCurrentLineEnabled
           : LyricReviewStrings.loopCurrentLineDisabled,
     );
+  }
+
+  void _setAutoAuditionOnEdit(bool value) {
+    setState(() => _autoAuditionOnEdit = value);
+    _showEditHint(value ? '已开启「修改后立即试听」' : '已关闭「修改后立即试听」');
   }
 
   @override

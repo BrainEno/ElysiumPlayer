@@ -78,6 +78,31 @@ class LyricReviewControls {
   int? get firstQueuedLine =>
       queue.isEmpty ? null : queue.items.first.lineIndex;
 
+  /// Next review-queue line in document order after [currentIndex] (wrapping to
+  /// the first queued line when past the end), or null when the queue is empty.
+  int? nextQueuedLine(int? currentIndex) {
+    if (queue.isEmpty) return null;
+    final ordered = queue.items.map((item) => item.lineIndex).toList()..sort();
+    if (currentIndex == null) return ordered.first;
+    for (final index in ordered) {
+      if (index > currentIndex) return index;
+    }
+    return ordered.first;
+  }
+
+  /// Previous review-queue line in document order before [currentIndex]
+  /// (wrapping to the last queued line when at/before the start), or null when
+  /// the queue is empty.
+  int? previousQueuedLine(int? currentIndex) {
+    if (queue.isEmpty) return null;
+    final ordered = queue.items.map((item) => item.lineIndex).toList()..sort();
+    if (currentIndex == null) return ordered.last;
+    for (var i = ordered.length - 1; i >= 0; i--) {
+      if (ordered[i] < currentIndex) return ordered[i];
+    }
+    return ordered.last;
+  }
+
   /// Whether a row can be marked or unmarked: it is in the queue, or it was
   /// already reviewed and the user may take that back.
   bool canRecordDecision(int index, {required bool isReviewed}) =>
