@@ -12,17 +12,19 @@ import '../../../transfer/domain/models/unified_download_task.dart';
 import '../../../transfer/domain/services/bittorrent_engine_adapter.dart';
 import '../../../transfer/domain/services/unified_download_manager.dart';
 import '../../domain/models/open_audio_models.dart';
+import '../../domain/services/album_archive_import_service.dart';
 import '../../domain/services/user_resource_import_service.dart';
 
 /// Mobile bottom sheet for importing user-supplied music resources:
 /// direct audio URLs, public cloud share links, M3U/M3U8 playlists, `.torrent`
 /// files (with multi-file audio selection), Magnet URIs, local audio files,
-/// and multi-line text manifests.
+/// lossless `.zip` album archives, and multi-line text manifests.
 class ResourceImportSheet extends StatefulWidget {
   final UserResourceImportService importService;
   final LocalMediaLibraryRepository localLibrary;
   final UnifiedDownloadManager? downloadManager;
   final BitTorrentEngineAdapter bitTorrentAdapter;
+  final AlbumArchiveImportService? albumArchiveImportService;
 
   const ResourceImportSheet({
     super.key,
@@ -30,6 +32,7 @@ class ResourceImportSheet extends StatefulWidget {
     required this.localLibrary,
     this.downloadManager,
     this.bitTorrentAdapter = const UnavailableBitTorrentEngineAdapter(),
+    this.albumArchiveImportService,
   });
 
   @override
@@ -122,6 +125,38 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
     } catch (error) {
       if (mounted) {
         setState(() => _warnings = <String>['扫描目录失败：$error']);
+      }
+    } finally {
+      if (mounted) setState(() => _parsing = false);
+    }
+  }
+
+  Future<void> _pickZipArchive() async {
+    final service = widget.albumArchiveImportService;
+    if (service == null) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const <String>['zip'],
+      );
+      final path = picked?.files.single.path;
+      if (path == null || path.isEmpty) return;
+      setState(() {
+        _parsing = true;
+        _statusMessage = null;
+        _warnings = const <String>[];
+      });
+      final report = await service.importZipArchive(path);
+      if (!mounted) return;
+      setState(() {
+        _warnings = report.warnings;
+        _statusMessage =
+            '已解压并入库《${report.albumTitle}》共 ${report.tracks.length} 首曲目'
+            '${report.coverImagePath != null ? '（含封面图）' : ''}';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _warnings = <String>['导入专辑压缩包失败：$error']);
       }
     } finally {
       if (mounted) setState(() => _parsing = false);
@@ -342,6 +377,12 @@ class _ResourceImportSheetState extends State<ResourceImportSheet> {
                         icon: const Icon(Icons.folder_open_rounded),
                         label: const Text('导入音频目录'),
                       ),
+                      if (widget.albumArchiveImportService != null)
+                        OutlinedButton.icon(
+                          onPressed: _parsing ? null : _pickZipArchive,
+                          icon: const Icon(Icons.folder_zip_rounded),
+                          label: const Text('导入专辑压缩包 (.zip)'),
+                        ),
                     ],
                   ),
                   if (hasTorrentItem) ...[

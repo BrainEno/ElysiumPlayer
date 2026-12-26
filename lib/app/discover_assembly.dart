@@ -12,5 +12,7 @@ OpenAudioDiscoverDependencies assembleOpenAudioDiscoverDependencies(
     resourceImportService: services.userResourceImportService,
     downloadManager: services.unifiedDownloadManager,
     bitTorrentAdapter: services.bitTorrentEngineAdapter,
+    collectorWishlistStore: services.collectorWishlistStore,
+    albumArchiveImportService: services.albumArchiveImportService,
   );
 }

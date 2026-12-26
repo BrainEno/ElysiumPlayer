@@ -13,10 +13,16 @@ import '../core/onboarding/file_getting_started_store.dart';
 import '../core/onboarding/getting_started_store.dart';
 import '../core/theme/app_appearance.dart';
 import '../features/discover/data/services/composite_music_discovery_service.dart';
+import '../features/discover/data/services/default_album_archive_import_service.dart';
 import '../features/discover/data/services/default_user_resource_import_service.dart';
+import '../features/discover/data/services/file_collector_wishlist_store.dart';
 import '../features/discover/data/services/file_discover_search_history_store.dart';
 import '../features/discover/data/services/internet_archive_audio_service.dart';
 import '../features/discover/data/services/radio_browser_music_provider.dart';
+import '../features/discover/data/services/ubuweb_sound_music_provider.dart';
+import '../features/discover/data/services/wikimedia_commons_music_provider.dart';
+import '../features/discover/domain/services/album_archive_import_service.dart';
+import '../features/discover/domain/services/collector_wishlist_store.dart';
 import '../features/discover/domain/services/discover_search_history_store.dart';
 import '../features/discover/domain/services/music_resource_provider.dart';
 import '../features/discover/domain/services/open_audio_discovery_service.dart';
@@ -249,6 +255,8 @@ class AppServices {
   late final OpenAudioDiscoveryService openAudioDiscoveryService;
   late final DiscoverSearchHistoryStore discoverSearchHistoryStore;
   late final UserResourceImportService userResourceImportService;
+  late final CollectorWishlistStore collectorWishlistStore;
+  late final AlbumArchiveImportService albumArchiveImportService;
   late final BitTorrentEngineAdapter bitTorrentEngineAdapter;
   late final UnifiedDownloadManager unifiedDownloadManager;
 
@@ -472,15 +480,40 @@ class AppServices {
       client: mediaHubClientService,
     );
     unawaited(mediaTransferQueueService.initialize());
+    Future<String> resolveOpenAudioRoot() async {
+      final dir = await getApplicationDocumentsDirectory();
+      return '${dir.path}/open_audio';
+    }
+
     openAudioDiscoveryService = CompositeMusicDiscoveryService(
       providers: <MusicResourceProvider>[
         InternetArchiveAudioService(),
         RadioBrowserMusicProvider(),
+        WikimediaCommonsMusicProvider(
+          downloadRootResolver: resolveOpenAudioRoot,
+        ),
+        UbuWebSoundMusicProvider(downloadRootResolver: resolveOpenAudioRoot),
       ],
     );
     discoverSearchHistoryStore = FileDiscoverSearchHistoryStore();
     userResourceImportService = DefaultUserResourceImportService();
-    bitTorrentEngineAdapter = const UnavailableBitTorrentEngineAdapter();
+    collectorWishlistStore = FileCollectorWishlistStore(
+      filePathResolver: () async {
+        final dir = await getApplicationDocumentsDirectory();
+        return '${dir.path}/collector_wishlist.json';
+      },
+    );
+    albumArchiveImportService = DefaultAlbumArchiveImportService(
+      extractRootResolver: () async {
+        final dir = await getApplicationDocumentsDirectory();
+        return '${dir.path}/imported_albums';
+      },
+      localLibrary: localMediaLibraryRepository,
+      metadataReader: embeddedAudioMetadataReader,
+    );
+    bitTorrentEngineAdapter = UnavailableBitTorrentEngineAdapter(
+      platform: Platform.operatingSystem,
+    );
     unifiedDownloadManager = FileUnifiedDownloadManager(
       localLibrary: localMediaLibraryRepository,
       bitTorrentAdapter: bitTorrentEngineAdapter,

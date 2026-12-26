@@ -9,6 +9,7 @@ import '../../../../core/widgets/app_artwork.dart';
 import '../../../transfer/domain/models/unified_download_task.dart';
 import '../../domain/models/open_audio_models.dart';
 import '../discover_dependencies.dart';
+import '../widgets/collector_wishlist_sheet.dart';
 import '../widgets/open_audio_release_sheet.dart';
 import '../widgets/resource_import_sheet.dart';
 import '../widgets/unified_downloads_sheet.dart';
@@ -268,6 +269,28 @@ class _MobileOpenAudioDiscoverScreenState
         localLibrary: widget.dependencies.localLibrary,
         downloadManager: widget.dependencies.downloadManager,
         bitTorrentAdapter: widget.dependencies.bitTorrentAdapter,
+        albumArchiveImportService:
+            widget.dependencies.albumArchiveImportService,
+      ),
+    );
+  }
+
+  Future<void> _openCollectorWishlist() async {
+    final wishlistStore = widget.dependencies.collectorWishlistStore;
+    if (wishlistStore == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.bgSurface,
+      builder: (_) => CollectorWishlistSheet(
+        store: wishlistStore,
+        localLibrary: widget.dependencies.localLibrary,
+        onSearchInDiscover: (query) {
+          _searchController.text = query;
+          setState(() {});
+          unawaited(_search());
+        },
       ),
     );
   }
@@ -296,6 +319,12 @@ class _MobileOpenAudioDiscoverScreenState
         backgroundColor: AppColors.bgBase,
         title: const Text('音频资源发现'),
         actions: [
+          if (widget.dependencies.collectorWishlistStore != null)
+            IconButton(
+              tooltip: '收藏清单 / CSV 匹配',
+              onPressed: _openCollectorWishlist,
+              icon: const Icon(Icons.playlist_add_check_rounded),
+            ),
           if (widget.dependencies.resourceImportService != null)
             IconButton(
               tooltip: '导入链接 / 种子 / 本地',
