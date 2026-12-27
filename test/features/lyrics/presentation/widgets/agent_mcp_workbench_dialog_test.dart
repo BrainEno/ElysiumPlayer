@@ -50,10 +50,18 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey('agent_mcp_session_status')),
+          findsOneWidget,
+        );
         expect(find.text('复制 OpenCode 配置'), findsOneWidget);
+        expect(find.text('复制通用 MCP 配置'), findsOneWidget);
+        expect(find.text('复制 Claude 命令'), findsOneWidget);
         expect(find.text('代理操作记录'), findsOneWidget);
+        expect(find.text('get_review_queue'), findsOneWidget);
         expect(find.text('auto_proofread_project'), findsOneWidget);
         expect(find.text('apply_proposal'), findsOneWidget);
+        expect(find.text('undo_last_proofread'), findsOneWidget);
       },
     );
   }
@@ -101,5 +109,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('最近 11 条 · 最新在上'), findsOneWidget);
+
+    final clearButton = find.byKey(const ValueKey('agent_mcp_clear_log'));
+    expect(clearButton, findsOneWidget);
+    await tester.ensureVisible(clearButton);
+    await tester.tap(clearButton);
+    await tester.pumpAndSettle();
+
+    expect(service.activityLog, isEmpty);
+    expect(find.text('最近 0 条 · 最新在上'), findsOneWidget);
   });
 }
