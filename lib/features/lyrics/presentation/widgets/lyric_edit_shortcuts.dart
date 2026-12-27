@@ -45,6 +45,21 @@ class LyricEditShortcuts extends StatelessWidget {
   /// Nudges the selected line's start timestamp later by 100 ms (`Alt+Right`).
   final VoidCallback? onNudgeStartLater;
 
+  /// Nudges the selected line's end timestamp earlier by 100 ms
+  /// (`Alt+Shift+Left`).
+  final VoidCallback? onNudgeEndEarlier;
+
+  /// Nudges the selected line's end timestamp later by 100 ms
+  /// (`Alt+Shift+Right`).
+  final VoidCallback? onNudgeEndLater;
+
+  /// Marks the selected review line confirmed, jumps to the next queued review
+  /// line, and immediately auditions it (`Alt+Enter` / `F9`).
+  final VoidCallback? onConfirmAndNextReview;
+
+  /// Toggles audition audio source between original and vocal stem (`Alt+V`).
+  final VoidCallback? onToggleVocalAudition;
+
   /// Toggles instant audition immediately after editing a line (`Alt+A`).
   final VoidCallback? onToggleAutoAuditionOnEdit;
 
@@ -67,6 +82,10 @@ class LyricEditShortcuts extends StatelessWidget {
     this.onPreviousReviewLine,
     this.onNudgeStartEarlier,
     this.onNudgeStartLater,
+    this.onNudgeEndEarlier,
+    this.onNudgeEndLater,
+    this.onConfirmAndNextReview,
+    this.onToggleVocalAudition,
     this.onToggleAutoAuditionOnEdit,
     this.onShowShortcutHelp,
     required this.child,
@@ -88,6 +107,10 @@ class LyricEditShortcuts extends StatelessWidget {
     final previousReviewLine = onPreviousReviewLine;
     final nudgeStartEarlier = onNudgeStartEarlier;
     final nudgeStartLater = onNudgeStartLater;
+    final nudgeEndEarlier = onNudgeEndEarlier;
+    final nudgeEndLater = onNudgeEndLater;
+    final confirmAndNextReview = onConfirmAndNextReview;
+    final toggleVocalAudition = onToggleVocalAudition;
     final toggleAutoAudition = onToggleAutoAuditionOnEdit;
     final showShortcutHelp = onShowShortcutHelp;
     return CallbackShortcuts(
@@ -121,6 +144,23 @@ class LyricEditShortcuts extends StatelessWidget {
             ?nudgeStartEarlier,
         const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
             ?nudgeStartLater,
+        const SingleActivator(
+          LogicalKeyboardKey.arrowLeft,
+          alt: true,
+          shift: true,
+        ): ?nudgeEndEarlier,
+        const SingleActivator(
+          LogicalKeyboardKey.arrowRight,
+          alt: true,
+          shift: true,
+        ): ?nudgeEndLater,
+        if (confirmAndNextReview != null) ...{
+          const SingleActivator(LogicalKeyboardKey.enter, alt: true):
+              confirmAndNextReview,
+          const SingleActivator(LogicalKeyboardKey.f9): confirmAndNextReview,
+        },
+        const SingleActivator(LogicalKeyboardKey.keyV, alt: true):
+            ?toggleVocalAudition,
         const SingleActivator(LogicalKeyboardKey.keyA, alt: true):
             ?toggleAutoAudition,
         if (showShortcutHelp != null) ...{
@@ -170,9 +210,12 @@ Future<void> showLyricShortcutHelpDialog(BuildContext context) {
     ('Alt + Space / F5', '试听 / 暂停当前选中行'),
     ('Alt + L', '切换当前行循环试听'),
     ('Alt + A', '切换「修改后立即试听」'),
+    ('Alt+V', '切换原声 / 人声轨试听'),
+    ('Alt+Enter / F9', '确认当前行并试听下一条待复核行'),
     ('F8 / Alt + N', '跳转到下一个待复核行'),
     ('Shift + F8 / Alt + P', '跳转到上一个待复核行'),
     ('Alt + ← / Alt + →', '当前行起始时间微调 -100ms / +100ms 并试听'),
+    ('Alt+Shift+←/→', '当前行结束时间微调 -100ms / +100ms 并试听'),
     ('Ctrl/Cmd + G', '跳转到指定行号'),
     ('Ctrl/Cmd + S', '保存当前修改'),
     ('Ctrl+H / ⌘⇧H', '全文查找与替换'),

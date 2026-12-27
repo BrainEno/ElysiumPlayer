@@ -8,6 +8,7 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/app_error_state.dart';
+import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/lyric_timing.dart';
 import '../../../project/domain/models/project_manifest.dart';
@@ -402,6 +403,38 @@ class LyricEditorContent extends StatelessWidget {
         selectedIndex == null || nudgeStart == null
         ? null
         : () => nudgeStart(selectedIndex, const Duration(milliseconds: 100));
+    final nudgeEnd = edits.onNudgeLineEnd;
+    final VoidCallback? nudgeEndEarlier =
+        selectedIndex == null || nudgeEnd == null
+        ? null
+        : () => nudgeEnd(selectedIndex, const Duration(milliseconds: -100));
+    final VoidCallback? nudgeEndLater =
+        selectedIndex == null || nudgeEnd == null
+        ? null
+        : () => nudgeEnd(selectedIndex, const Duration(milliseconds: 100));
+    final canConfirmSelected =
+        selectedIndex != null &&
+        document.lines[selectedIndex].id?.isNotEmpty == true &&
+        !_isLineReviewed(selectedIndex) &&
+        review.canRecordDecision(selectedIndex, isReviewed: false);
+    final VoidCallback? confirmAndNextReview = !canConfirmSelected
+        ? null
+        : () {
+            final nextTarget = review.firstQueuedLineExcluding(selectedIndex);
+            review.onDecision(selectedIndex, true);
+            if (nextTarget != null) {
+              jump.jumpTo(nextTarget);
+              audition.onPreviewLine(nextTarget);
+            }
+          };
+    final changeAuditionSource = audition.onAuditionSourceChanged;
+    final VoidCallback? toggleVocalAudition = changeAuditionSource == null
+        ? null
+        : () => changeAuditionSource(
+            audition.auditionSource == AudioSourceType.vocals
+                ? AudioSourceType.original
+                : AudioSourceType.vocals,
+          );
     final toggleAutoAudition = audition.onAutoAuditionOnEditChanged;
 
     return PopScope(
@@ -446,6 +479,10 @@ class LyricEditorContent extends StatelessWidget {
         onPreviousReviewLine: previousReviewLine,
         onNudgeStartEarlier: nudgeStartEarlier,
         onNudgeStartLater: nudgeStartLater,
+        onNudgeEndEarlier: nudgeEndEarlier,
+        onNudgeEndLater: nudgeEndLater,
+        onConfirmAndNextReview: confirmAndNextReview,
+        onToggleVocalAudition: toggleVocalAudition,
         onToggleAutoAuditionOnEdit: toggleAutoAudition == null
             ? null
             : () => toggleAutoAudition(!audition.autoAuditionOnEdit),

@@ -395,8 +395,8 @@ class _LineInspectorState extends State<LineInspector> {
               else
                 Tooltip(
                   message: widget.isCurrentPlaybackLine && widget.isPlaying
-                      ? '暂停试听'
-                      : '从这一行开始试听',
+                      ? '暂停试听（Alt+Space / F5）'
+                      : '从这一行开始试听（Alt+Space / F5）',
                   child: FilledButton.tonalIcon(
                     onPressed: widget.onPreview,
                     style: FilledButton.styleFrom(
@@ -482,14 +482,19 @@ class _LineInspectorState extends State<LineInspector> {
             const SizedBox(height: AppSpacing.md),
             SizedBox(
               width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => widget.onReviewDecision!(!widget.isReviewed),
-                icon: Icon(
-                  widget.isReviewed
-                      ? Icons.undo_rounded
-                      : Icons.check_circle_outline_rounded,
+              child: Tooltip(
+                message: widget.isReviewed
+                    ? '取消这一行的已复核标记'
+                    : '确认本行并跳到下一条待复核行试听（Alt+Enter / F9）',
+                child: OutlinedButton.icon(
+                  onPressed: () => widget.onReviewDecision!(!widget.isReviewed),
+                  icon: Icon(
+                    widget.isReviewed
+                        ? Icons.undo_rounded
+                        : Icons.check_circle_outline_rounded,
+                  ),
+                  label: Text(widget.isReviewed ? '取消已复核标记' : '确认歌词与时间无误并继续'),
                 ),
-                label: Text(widget.isReviewed ? '取消已复核标记' : '确认歌词与时间无误并继续'),
               ),
             ),
             const SizedBox(height: AppSpacing.md),

@@ -150,6 +150,7 @@ class LyricLineEditActions {
     required this.onSetStartFromPlayback,
     required this.onSetEndFromPlayback,
     this.onNudgeLineStart,
+    this.onNudgeLineEnd,
     this.onBatchEdit,
   });
 
@@ -172,6 +173,9 @@ class LyricLineEditActions {
 
   /// Nudges a row's start timestamp by [delta] and immediately auditions it.
   final void Function(int index, Duration delta)? onNudgeLineStart;
+
+  /// Nudges a row's end timestamp by [delta] and immediately auditions it.
+  final void Function(int index, Duration delta)? onNudgeLineEnd;
 
   /// Told about a batch edit the content made on the editor (D-066), so the
   /// screen can drop an audition of a row that moved or went away.
@@ -209,6 +213,17 @@ class LyricLineEditActions {
       minGap: const Duration(milliseconds: 50),
     );
     return updated.startTime == line.startTime ? null : updated;
+  }
+
+  /// Nudges [line]'s end time by [delta] to at least `line.startTime + 50ms`,
+  /// returning null when the clamped timestamp does not change.
+  static LyricLine? nudgedEndLine(LyricLine line, Duration delta) {
+    final updated = clampedEnd(
+      line,
+      line.endTime + delta,
+      minGap: const Duration(milliseconds: 50),
+    );
+    return updated.endTime == line.endTime ? null : updated;
   }
 
   /// Applies [transform] to row [index] of [lines], calling [onCommit] when
@@ -266,6 +281,16 @@ class LyricLineEditActions {
           lines(),
           i,
           (l) => nudgedStartLine(l, delta),
+          onUpdateLine,
+        )) {
+          onNudgeAudition(i);
+        }
+      },
+      onNudgeLineEnd: (i, delta) {
+        if (applyLineTransform(
+          lines(),
+          i,
+          (l) => nudgedEndLine(l, delta),
           onUpdateLine,
         )) {
           onNudgeAudition(i);

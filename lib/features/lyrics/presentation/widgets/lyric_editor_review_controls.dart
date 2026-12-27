@@ -78,6 +78,15 @@ class LyricReviewControls {
   int? get firstQueuedLine =>
       queue.isEmpty ? null : queue.items.first.lineIndex;
 
+  /// The highest-priority queued row other than [currentIndex], or null when no
+  /// other row remains in the review queue.
+  int? firstQueuedLineExcluding(int currentIndex) {
+    for (final item in queue.items) {
+      if (item.lineIndex != currentIndex) return item.lineIndex;
+    }
+    return null;
+  }
+
   /// Next review-queue line in document order after [currentIndex] (wrapping to
   /// the first queued line when past the end), or null when the queue is empty.
   int? nextQueuedLine(int? currentIndex) {
