@@ -40,6 +40,43 @@ class McpTool {
 typedef McpToolHandler =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> arguments);
 
+/// One argument accepted by an [McpPrompt].
+class McpPromptArgument {
+  const McpPromptArgument({
+    required this.name,
+    required this.description,
+    this.required = false,
+  });
+
+  final String name;
+  final String description;
+  final bool required;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'name': name,
+    'description': description,
+    'required': required,
+  };
+}
+
+/// One reusable prompt template exposed through `prompts/list` and `prompts/get`.
+class McpPrompt {
+  const McpPrompt({
+    required this.name,
+    required this.description,
+    this.arguments = const <McpPromptArgument>[],
+    required this.handler,
+  });
+
+  final String name;
+  final String description;
+  final List<McpPromptArgument> arguments;
+  final McpPromptHandler handler;
+}
+
+typedef McpPromptHandler =
+    Future<Map<String, dynamic>> Function(Map<String, dynamic> arguments);
+
 /// A running server: where to connect and with what token.
 class McpServerHandle {
   McpServerHandle(
@@ -47,12 +84,23 @@ class McpServerHandle {
     required this.endpoint,
     required this.token,
     required this.port,
-  });
+    int Function()? activeSessionCountProvider,
+    DateTime? Function()? lastRequestAtProvider,
+  }) : _activeSessionCountProvider = activeSessionCountProvider,
+       _lastRequestAtProvider = lastRequestAtProvider;
 
   final Uri endpoint;
   final String token;
   final int port;
   final HttpServer _server;
+  final int Function()? _activeSessionCountProvider;
+  final DateTime? Function()? _lastRequestAtProvider;
+
+  /// Number of currently active MCP client sessions.
+  int get activeSessionCount => _activeSessionCountProvider?.call() ?? 0;
+
+  /// Timestamp of the last authenticated MCP request, if any.
+  DateTime? get lastRequestAt => _lastRequestAtProvider?.call();
 
   Future<void> close() => _server.close(force: true);
 }
@@ -61,10 +109,12 @@ class McpServerHandle {
 class McpServer {
   McpServer._({
     required List<McpTool> tools,
+    required List<McpPrompt> prompts,
     required String serverName,
     required String serverVersion,
     required String token,
   }) : _tools = {for (final tool in tools) tool.name: tool},
+       _prompts = {for (final prompt in prompts) prompt.name: prompt},
        _serverName = serverName,
        _serverVersion = serverVersion,
        _token = token;
@@ -73,16 +123,19 @@ class McpServer {
   static const int _maxSessions = 16;
 
   final Map<String, McpTool> _tools;
+  final Map<String, McpPrompt> _prompts;
   final String _serverName;
   final String _serverVersion;
   final String _token;
   final List<String> _sessions = <String>[];
+  DateTime? _lastRequestAt;
 
   /// Starts the server on the loopback interface. `port` 0 picks a free one.
   /// When [fallbackToEphemeral] is true and binding [port] fails, retries with
   /// port 0.
   static Future<McpServerHandle> start({
     required List<McpTool> tools,
+    List<McpPrompt> prompts = const <McpPrompt>[],
     String serverName = 'LyricForgeKTV',
     String serverVersion = '1.0.0',
     int port = 0,
@@ -98,6 +151,7 @@ class McpServer {
     final token = _mintToken();
     final dispatcher = McpServer._(
       tools: tools,
+      prompts: prompts,
       serverName: serverName,
       serverVersion: serverVersion,
       token: token,
@@ -108,6 +162,8 @@ class McpServer {
       endpoint: Uri.parse('http://127.0.0.1:${server.port}/mcp'),
       token: token,
       port: server.port,
+      activeSessionCountProvider: () => dispatcher._sessions.length,
+      lastRequestAtProvider: () => dispatcher._lastRequestAt,
     );
   }
 
@@ -126,12 +182,13 @@ class McpServer {
       return;
     }
     final token = _tokenOf(request);
-    if (token == null || token != _token) {
+    if (token == null || !_constantTimeEquals(token, _token)) {
       await _sendJson(response, HttpStatus.unauthorized, <String, dynamic>{
         'error': 'missing or bad bearer token',
       });
       return;
     }
+    _lastRequestAt = DateTime.now().toUtc();
     switch (request.method) {
       case 'POST':
         await _onPost(request);
@@ -190,7 +247,10 @@ class McpServer {
       response.headers.set('Mcp-Session-Id', session);
       await _sendResult(response, id, <String, dynamic>{
         'protocolVersion': protocolVersion,
-        'capabilities': <String, dynamic>{'tools': <String, dynamic>{}},
+        'capabilities': <String, dynamic>{
+          'tools': <String, dynamic>{},
+          if (_prompts.isNotEmpty) 'prompts': <String, dynamic>{},
+        },
         'serverInfo': <String, dynamic>{
           'name': _serverName,
           'version': _serverVersion,
@@ -234,7 +294,21 @@ class McpServer {
       case 'tools/call':
         await _onToolsCall(response, id, message);
       case 'prompts/list':
-        await _sendResult(response, id, <String, dynamic>{'prompts': const []});
+        await _sendResult(response, id, <String, dynamic>{
+          'prompts': [
+            for (final prompt in _prompts.values)
+              <String, dynamic>{
+                'name': prompt.name,
+                'description': prompt.description,
+                if (prompt.arguments.isNotEmpty)
+                  'arguments': [
+                    for (final arg in prompt.arguments) arg.toJson(),
+                  ],
+              },
+          ],
+        });
+      case 'prompts/get':
+        await _onPromptsGet(response, id, message);
       case 'resources/list':
         await _sendResult(response, id, <String, dynamic>{
           'resources': const [],
@@ -289,6 +363,38 @@ class McpServer {
     }
   }
 
+  Future<void> _onPromptsGet(
+    HttpResponse response,
+    Object? id,
+    Map<String, dynamic> message,
+  ) async {
+    final params = message['params'];
+    if (params is! Map<String, dynamic>) {
+      await _sendError(response, id, -32602, 'params must be an object');
+      return;
+    }
+    final name = params['name'];
+    final prompt = name is String ? _prompts[name] : null;
+    if (prompt == null) {
+      await _sendError(response, id, -32602, 'unknown prompt: $name');
+      return;
+    }
+    final arguments = params['arguments'];
+    final map = arguments is Map<String, dynamic>
+        ? arguments
+        : <String, dynamic>{};
+    try {
+      final result = await prompt.handler(map);
+      await _sendResult(response, id, result);
+    } on Object catch (error) {
+      final raw = '$error';
+      final cleaned = raw.startsWith('Bad state: ')
+          ? raw.substring('Bad state: '.length)
+          : raw;
+      await _sendError(response, id, -32603, cleaned);
+    }
+  }
+
   Future<void> _sendResult(
     HttpResponse response,
     Object? id,
@@ -330,4 +436,17 @@ String? _tokenOf(HttpRequest request) {
   final header = request.headers.value('authorization');
   if (header == null || !header.startsWith('Bearer ')) return null;
   return header.substring('Bearer '.length).trim();
+}
+
+bool _constantTimeEquals(String a, String b) {
+  final aBytes = utf8.encode(a);
+  final bBytes = utf8.encode(b);
+  var diff = aBytes.length ^ bBytes.length;
+  final maxLen = aBytes.length > bBytes.length ? aBytes.length : bBytes.length;
+  for (var i = 0; i < maxLen; i++) {
+    final x = i < aBytes.length ? aBytes[i] : 0;
+    final y = i < bBytes.length ? bBytes[i] : 0;
+    diff |= x ^ y;
+  }
+  return diff == 0;
 }

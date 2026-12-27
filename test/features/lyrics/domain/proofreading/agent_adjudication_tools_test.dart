@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/lyrics/data/services/local_lyric_file_import_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_candidate.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_matcher.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/agent_adjudication_tools.dart';
+import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/agent_mcp_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/proofreading/proofread_proposal.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/reference_lyric_text_parser.dart';
 import 'package:lyric_forge_ktv/features/project/data/repositories/memory_project_repository.dart';
@@ -277,4 +280,118 @@ void main() {
       contains('must not carry timing fields'),
     );
   });
+
+  test('get_review_queue ranks low-confidence rows first', () async {
+    final res = await callTool('get_review_queue', {
+      'projectId': 'p1',
+      'maxItems': 10,
+    });
+    expect(res['projectId'], 'p1');
+    expect(res['totalLines'], 2);
+    expect(res['queueCount'], 1);
+    final items = res['items'] as List;
+    expect(items, hasLength(1));
+    expect((items.first as Map)['lineId'], 'l1');
+    expect((items.first as Map)['reasons'], isNotEmpty);
+  });
+
+  test(
+    'undo_last_proofread restores snapshot after apply_proposal and enforces single-slot & revision',
+    () async {
+      final before = (await repo.getProjectById('p1'))!;
+      final proposal = await callTool('propose_corrections', {
+        'projectId': 'p1',
+        'actor': 'mcp:reviewer',
+        'decisions': [
+          {
+            'kind': 'replace',
+            'lineId': 'l1',
+            'text': 'Modified text for undo test',
+            'reason': 'test undo flow',
+          },
+        ],
+      });
+      final applied = await callTool('apply_proposal', {
+        'projectId': 'p1',
+        'proposalId': proposal['proposalId'],
+        'expectedRevision': before.revision,
+      });
+      expect(applied['changed'], isTrue);
+      final afterApply = (await repo.getProjectById('p1'))!;
+      expect(
+        afterApply.lyricDocument!.lines.first.text,
+        'Modified text for undo test',
+      );
+
+      // Stale revision is rejected.
+      await expectLater(
+        () => callTool('undo_last_proofread', {
+          'projectId': 'p1',
+          'expectedRevision': before.revision,
+        }),
+        throwsA(isA<StateError>()),
+      );
+
+      // Valid revision restores original snapshot.
+      final undone = await callTool('undo_last_proofread', {
+        'projectId': 'p1',
+        'expectedRevision': afterApply.revision,
+      });
+      expect(undone['restored'], isTrue);
+      expect(undone['lineCount'], 2);
+      final afterUndo = (await repo.getProjectById('p1'))!;
+      expect(
+        afterUndo.lyricDocument!.lines.first.text,
+        'My wild love went riding she rode all the day',
+      );
+
+      // Second undo fails because single-slot backup was consumed.
+      await expectLater(
+        () => callTool('undo_last_proofread', {
+          'projectId': 'p1',
+          'expectedRevision': afterUndo.revision,
+        }),
+        throwsA(
+          predicate<Object>(
+            (e) => e is StateError && e.message.contains('backup-unavailable'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'prompts exposes proofread_project_lyrics and service formats client configs',
+    () async {
+      final prompts = tools.prompts();
+      expect(prompts.map((p) => p.name), contains('proofread_project_lyrics'));
+      final promptResult = await prompts.first.handler({'projectId': 'p1'});
+      final messages = promptResult['messages'] as List;
+      expect(messages.first['content']['text'], contains('p1'));
+
+      final stdJson =
+          jsonDecode(
+                AgentMcpService.standardMcpConfigJson(
+                  'http://127.0.0.1:38471/mcp',
+                  'secret-token',
+                ),
+              )
+              as Map<String, dynamic>;
+      expect(
+        stdJson['mcpServers']['lyricforge-ktv']['url'],
+        'http://127.0.0.1:38471/mcp',
+      );
+      expect(
+        stdJson['mcpServers']['lyricforge-ktv']['headers']['Authorization'],
+        'Bearer secret-token',
+      );
+
+      final cli = AgentMcpService.claudeCodeCliCommand(
+        'http://127.0.0.1:38471/mcp',
+        'secret-token',
+      );
+      expect(cli, contains('claude mcp add --transport http lyricforge-ktv'));
+      expect(cli, contains('Bearer secret-token'));
+    },
+  );
 }

@@ -7,6 +7,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
@@ -82,6 +83,13 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (endpoint != null) ...[
+            Text(
+              widget.service.activeSessionCount > 0
+                  ? '状态：运行中 · 已连接 ${widget.service.activeSessionCount} 个代理会话'
+                  : '状态：运行中 · 等待本地代理连接',
+              style: text.labelMedium?.copyWith(color: AppColors.accent),
+            ),
+            const SizedBox(height: AppSpacing.xs),
             SelectableText(
               'MCP 地址：${endpoint.endpoint}',
               style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
@@ -93,7 +101,7 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              '令牌只在启动时显示一次，仅接受本机连接。把这个地址和令牌填进你的助手即可接入。',
+              '令牌只在启动时显示一次，仅接受本机连接。支持 OpenCode、Cursor、Claude Desktop / Claude Code 等本地 MCP 客户端。',
               style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
           ] else
@@ -119,12 +127,33 @@ class _AgentMcpSettingsCardState extends State<AgentMcpSettingsCard> {
                   icon: const Icon(Icons.play_arrow_outlined),
                   label: Text(_busy ? '正在启动' : '启动代理接入'),
                 )
-              else
+              else ...[
                 FilledButton.tonalIcon(
                   onPressed: _busy ? null : _stop,
                   icon: const Icon(Icons.stop_outlined),
                   label: Text(_busy ? '正在停止' : '停止代理接入'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final live = widget.service.endpoint;
+                    if (live == null) return;
+                    await Clipboard.setData(
+                      ClipboardData(
+                        text: AgentMcpService.standardMcpConfigJson(
+                          live.endpoint.toString(),
+                          live.token,
+                        ),
+                      ),
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已复制通用 MCP 配置')),
+                    );
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  label: const Text('复制 MCP 配置'),
+                ),
+              ],
               OutlinedButton.icon(
                 onPressed: () => AgentMcpWorkbenchDialog.show(
                   context,

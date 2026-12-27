@@ -16,6 +16,7 @@ abstract final class AgentMcpToolCatalogue {
   static const List<(String, String)> tools = [
     ('list_projects', '列出工程：找到要核对的那首歌与当前 revision'),
     ('get_draft', '读取草稿：逐行文本、时间戳、健康诊断与双引擎候选'),
+    ('get_review_queue', '按风险排序返回高优先级待核对行（低置信度 / 双引擎分歧 / 时间轴异常）'),
     ('search_online_lyrics', '搜索网上候选歌词（LRCLIB / 网易云 / 酷狗）'),
     ('evaluate_candidate', '评估已搜索候选：比对覆盖度与逐行匹配'),
     ('evaluate_reference_lyrics', '导入网页/外部查到的参考歌词并计算原位替换方案'),
@@ -26,22 +27,31 @@ abstract final class AgentMcpToolCatalogue {
       '提交逐行决策（支持 replace/split_replace/merge_replace/keep/insert/delete）',
     ),
     ('apply_proposal', '带版本核对应用建议，并自动检验时间轴无冲突'),
+    ('undo_last_proofread', '带版本核对回滚上次校对前快照（消耗单槽撤销备份）'),
   ];
 
   /// Ready-to-paste OpenCode 2.x `opencode.json` MCP server snippet.
   static String opencodeConfigJson(String endpoint, String token) =>
       AgentMcpService.opencodeConfigJson(endpoint, token);
 
-  /// A ready-to-paste brief that tells OpenCode how to proofread a project end-to-end.
+  /// Standard Streamable HTTP `mcpServers` JSON snippet for Cursor / Claude Desktop.
+  static String standardMcpConfigJson(String endpoint, String token) =>
+      AgentMcpService.standardMcpConfigJson(endpoint, token);
+
+  /// One-line Claude Code CLI registration command.
+  static String claudeCodeCliCommand(String endpoint, String token) =>
+      AgentMcpService.claudeCodeCliCommand(endpoint, token);
+
+  /// A ready-to-paste brief that tells a local agent how to proofread a project end-to-end.
   static String brief(String endpoint, String token) {
     return '请连接 LyricForgeKTV MCP 服务 $endpoint，用令牌 Bearer $token 认证（仅本机 127.0.0.1）。'
         '任务：全自动校对歌词并直接产出可用版本（每次写入自动留撤销备份，不改手动编辑行、不手写时间戳）。'
         '步骤：1) list_projects 找到目标工程与 revision；'
-        '2) get_draft 查看歌词、双引擎备选与健康诊断；'
+        '2) get_draft 与 get_review_queue 查看草稿全貌、健康诊断与高风险待核对行；'
         '3) search_online_lyrics 找在线歌词；如未命中或在线版本疑似错词（如 LRCLIB 与识别结果冲突），请自行联网搜索该曲官方歌词原文；'
         '4) 先调用 evaluate_reference_lyrics 或 auto_proofread_project(apply: false) 预览 changes[]，确认无误后再用 apply: true（传 referenceText 或 candidateKey 与 expectedRevision）完成清理、原位替换、拆分合并替换与时间轴修复；'
-        '5) 对 remainingUncertainRows 中拿得准的行（及明显的间奏幻觉如 Thank you），使用 propose_corrections（优先 replace / split_replace / merge_replace / delete，禁止传时间戳）+ apply_proposal 应用；'
-        '6) 确认返回结果 timelineIssueCount == 0 并向我汇报改动摘要。';
+        '5) 对 remainingUncertainRows 中拿得准的行（及明显的间奏幻觉），使用 propose_corrections（优先 replace / split_replace / merge_replace / delete，禁止传时间戳）+ apply_proposal 应用；'
+        '6) 确认返回结果 timelineIssueCount == 0；如发现误改可用 undo_last_proofread 回滚，最后向我汇报改动摘要。';
   }
 }
 
@@ -209,7 +219,19 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                         ],
                       ),
                       if (endpoint != null) ...[
-                        const SizedBox(height: AppSpacing.sm),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          widget.service.activeSessionCount > 0
+                              ? '已连接 ${widget.service.activeSessionCount} 个代理会话 · 仅本机 127.0.0.1'
+                              : '等待本地代理连接 · 仅本机 127.0.0.1',
+                          key: const ValueKey('agent_mcp_session_status'),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: widget.service.activeSessionCount > 0
+                                ? AppColors.accent
+                                : AppColors.textTertiary,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
                         _ConnectionRow(
                           label: '连接地址',
                           value: endpoint.endpoint.toString(),
@@ -262,8 +284,8 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                     ),
                     children: [
                       Text(
-                        '1) 点「启动服务」；2) 点击「复制 OpenCode 配置」粘贴到你的 opencode.json；'
-                        '3) 把「复制任务说明」交给 OpenCode，它会自动搜歌词、原位替换错词、修时间轴并直接生成可用版本。',
+                        '1) 点「启动服务」；2) 按你的客户端复制对应配置（OpenCode / Cursor / Claude Desktop / Claude Code）；'
+                        '3) 直接调用内置提示词 proofread_project_lyrics，或粘贴「复制任务说明」让代理自动核对校对。',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: AppColors.textSecondary,
                         ),
@@ -292,6 +314,44 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                                   },
                             icon: const Icon(Icons.code_rounded, size: 16),
                             label: const Text('复制 OpenCode 配置'),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey(
+                              'agent_mcp_copy_standard_config',
+                            ),
+                            onPressed: endpoint == null
+                                ? null
+                                : () {
+                                    final live = widget.service.endpoint;
+                                    if (live == null) return;
+                                    _copy(
+                                      '通用 MCP 配置',
+                                      AgentMcpToolCatalogue.standardMcpConfigJson(
+                                        live.endpoint.toString(),
+                                        live.token,
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.tune_rounded, size: 16),
+                            label: const Text('复制通用 MCP 配置'),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey('agent_mcp_copy_claude_cli'),
+                            onPressed: endpoint == null
+                                ? null
+                                : () {
+                                    final live = widget.service.endpoint;
+                                    if (live == null) return;
+                                    _copy(
+                                      'Claude 命令',
+                                      AgentMcpToolCatalogue.claudeCodeCliCommand(
+                                        live.endpoint.toString(),
+                                        live.token,
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.terminal_rounded, size: 16),
+                            label: const Text('复制 Claude 命令'),
                           ),
                           OutlinedButton.icon(
                             onPressed: endpoint == null
@@ -366,6 +426,21 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                         color: AppColors.textTertiary,
                       ),
                     ),
+                    if (logEntries.isNotEmpty)
+                      TextButton(
+                        key: const ValueKey('agent_mcp_clear_log'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () {
+                          widget.service.clearActivityLog();
+                          setState(() {});
+                        },
+                        child: const Text('清空记录'),
+                      ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.xs),

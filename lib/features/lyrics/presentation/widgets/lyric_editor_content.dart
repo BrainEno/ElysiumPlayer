@@ -8,6 +8,7 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/app_error_state.dart';
+import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/lyric_timing.dart';
 import '../../../project/domain/models/project_manifest.dart';
@@ -374,6 +375,67 @@ class LyricEditorContent extends StatelessWidget {
     final VoidCallback? jumpToLine = document.lines.isEmpty
         ? null
         : () => unawaited(_jumpToLine(context, jump));
+    final VoidCallback? auditionCurrentLine = selectedIndex == null
+        ? null
+        : () => audition.onPreviewLine(selectedIndex);
+    final VoidCallback? nextReviewLine = review.queue.isEmpty
+        ? null
+        : () {
+            final target = review.nextQueuedLine(selectedIndex);
+            if (target == null) return;
+            review.onSelectLine(target);
+            jump.jumpTo(target);
+          };
+    final VoidCallback? previousReviewLine = review.queue.isEmpty
+        ? null
+        : () {
+            final target = review.previousQueuedLine(selectedIndex);
+            if (target == null) return;
+            review.onSelectLine(target);
+            jump.jumpTo(target);
+          };
+    final nudgeStart = edits.onNudgeLineStart;
+    final VoidCallback? nudgeStartEarlier =
+        selectedIndex == null || nudgeStart == null
+        ? null
+        : () => nudgeStart(selectedIndex, const Duration(milliseconds: -100));
+    final VoidCallback? nudgeStartLater =
+        selectedIndex == null || nudgeStart == null
+        ? null
+        : () => nudgeStart(selectedIndex, const Duration(milliseconds: 100));
+    final nudgeEnd = edits.onNudgeLineEnd;
+    final VoidCallback? nudgeEndEarlier =
+        selectedIndex == null || nudgeEnd == null
+        ? null
+        : () => nudgeEnd(selectedIndex, const Duration(milliseconds: -100));
+    final VoidCallback? nudgeEndLater =
+        selectedIndex == null || nudgeEnd == null
+        ? null
+        : () => nudgeEnd(selectedIndex, const Duration(milliseconds: 100));
+    final canConfirmSelected =
+        selectedIndex != null &&
+        document.lines[selectedIndex].id?.isNotEmpty == true &&
+        !_isLineReviewed(selectedIndex) &&
+        review.canRecordDecision(selectedIndex, isReviewed: false);
+    final VoidCallback? confirmAndNextReview = !canConfirmSelected
+        ? null
+        : () {
+            final nextTarget = review.firstQueuedLineExcluding(selectedIndex);
+            review.onDecision(selectedIndex, true);
+            if (nextTarget != null) {
+              jump.jumpTo(nextTarget);
+              audition.onPreviewLine(nextTarget);
+            }
+          };
+    final changeAuditionSource = audition.onAuditionSourceChanged;
+    final VoidCallback? toggleVocalAudition = changeAuditionSource == null
+        ? null
+        : () => changeAuditionSource(
+            audition.auditionSource == AudioSourceType.vocals
+                ? AudioSourceType.original
+                : AudioSourceType.vocals,
+          );
+    final toggleAutoAudition = audition.onAutoAuditionOnEditChanged;
 
     return PopScope(
       canPop: !hasChanges && !isSaving && !choosing,
@@ -410,6 +472,22 @@ class LyricEditorContent extends StatelessWidget {
         onFindReplace: _batchTool(LyricBatchTextTool.findReplace),
         onEndBatch: choosing ? editor?.endBatch : null,
         onJumpToLine: jumpToLine,
+        onAuditionCurrentLine: auditionCurrentLine,
+        onToggleLoopAudition: () =>
+            audition.onLoopCurrentLineChanged(!audition.loopCurrentLine),
+        onNextReviewLine: nextReviewLine,
+        onPreviousReviewLine: previousReviewLine,
+        onNudgeStartEarlier: nudgeStartEarlier,
+        onNudgeStartLater: nudgeStartLater,
+        onNudgeEndEarlier: nudgeEndEarlier,
+        onNudgeEndLater: nudgeEndLater,
+        onConfirmAndNextReview: confirmAndNextReview,
+        onToggleVocalAudition: toggleVocalAudition,
+        onToggleAutoAuditionOnEdit: toggleAutoAudition == null
+            ? null
+            : () => toggleAutoAudition(!audition.autoAuditionOnEdit),
+        onShowShortcutHelp: () =>
+            unawaited(showLyricShortcutHelpDialog(context)),
         child: Scaffold(
           backgroundColor: AppColors.bgBase,
           appBar: AppBar(
@@ -431,6 +509,30 @@ class LyricEditorContent extends StatelessWidget {
             ),
             actions: [
               if (!spec.isCompact) ...[
+                if (toggleAutoAudition != null)
+                  IconButton(
+                    key: const ValueKey('lyric_editor_appbar_auto_audition'),
+                    tooltip: audition.autoAuditionOnEdit
+                        ? '已开启「修改后立即试听」（Alt+A）'
+                        : '开启「修改后立即试听」（Alt+A）',
+                    onPressed: () =>
+                        toggleAutoAudition(!audition.autoAuditionOnEdit),
+                    icon: Icon(
+                      audition.autoAuditionOnEdit
+                          ? Icons.hearing_rounded
+                          : Icons.hearing_disabled_rounded,
+                      color: audition.autoAuditionOnEdit
+                          ? AppColors.accent
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                IconButton(
+                  key: const ValueKey('lyric_editor_appbar_shortcuts'),
+                  tooltip: '校对快捷键（Ctrl+/）',
+                  onPressed: () =>
+                      unawaited(showLyricShortcutHelpDialog(context)),
+                  icon: const Icon(Icons.keyboard_rounded),
+                ),
                 IconButton(
                   key: const ValueKey('lyric_editor_appbar_undo'),
                   tooltip: history.canUndo

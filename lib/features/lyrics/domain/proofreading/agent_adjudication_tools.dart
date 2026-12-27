@@ -20,6 +20,7 @@ import '../services/character_diff_service.dart';
 import '../services/lyric_alignment_service.dart';
 import '../services/lyric_draft_health_service.dart';
 import '../services/lyric_manual_edit_marker_service.dart';
+import '../services/lyric_review_priority_service.dart';
 import '../services/lyric_timeline_repair_planner.dart';
 import '../services/lyric_timeline_validator.dart';
 import '../services/reference_alignment_restore_service.dart';
@@ -282,6 +283,84 @@ class AgentAdjudicationTools {
         'required': <String>['projectId', 'proposalId', 'expectedRevision'],
       },
       handler: _applyProposal,
+    ),
+    McpTool(
+      name: 'get_review_queue',
+      description:
+          'Return the prioritized lyric review queue ranked by risk '
+          '(empty lines, low ASR confidence, dual-engine disagreement, '
+          'timeline issues) so the agent can focus on uncertain rows first.',
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'projectId': <String, dynamic>{'type': 'string'},
+          'maxItems': <String, dynamic>{
+            'type': 'integer',
+            'description': 'Maximum items to return (default 20, max 100).',
+          },
+        },
+        'required': <String>['projectId'],
+      },
+      handler: _getReviewQueue,
+    ),
+    McpTool(
+      name: 'undo_last_proofread',
+      description:
+          'Restore the single-slot backup snapshot written before the last '
+          'reference alignment or proposal apply, guarded by expectedRevision.',
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{
+          'projectId': <String, dynamic>{'type': 'string'},
+          'expectedRevision': <String, dynamic>{'type': 'integer'},
+        },
+        'required': <String>['projectId', 'expectedRevision'],
+      },
+      handler: _undoLastProofread,
+    ),
+  ];
+
+  /// Built-in MCP prompts so clients (Claude Code, Cursor, OpenCode) can invoke
+  /// the end-to-end proofreading workflow without pasting instructions manually.
+  List<McpPrompt> prompts() => <McpPrompt>[
+    McpPrompt(
+      name: 'proofread_project_lyrics',
+      description:
+          'End-to-end lyric proofreading workflow: inspect draft & review '
+          'queue, search/evaluate reference lyrics, preview changes, apply '
+          'safely with revision guard, and verify timeline health.',
+      arguments: const <McpPromptArgument>[
+        McpPromptArgument(
+          name: 'projectId',
+          description:
+              'Optional target project ID. If omitted, call list_projects first.',
+        ),
+      ],
+      handler: (arguments) async {
+        final projectId = arguments['projectId'] as String?;
+        final target = (projectId != null && projectId.trim().isNotEmpty)
+            ? '目标工程 ID：${projectId.trim()}。'
+            : '请先调用 list_projects 找到目标工程与当前 revision。';
+        return <String, dynamic>{
+          'description': 'ElysiumPlayer 歌词校对标准工作流',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    '$target\n'
+                    '按以下顺序完成校对（只改文字与行结构，不手写时间戳，不改手动编辑行）：\n'
+                    '1. 调用 get_draft 与 get_review_queue 查看草稿全貌、健康诊断与高风险待核对行。\n'
+                    '2. 调用 search_online_lyrics 检索在线参考歌词；如未命中或冲突，可自行联网核查官方歌词。\n'
+                    '3. 先用 evaluate_reference_lyrics 或 auto_proofread_project(apply: false) 预览变更。\n'
+                    '4. 确认无误后调用 auto_proofread_project(apply: true, expectedRevision: ...) 或 propose_corrections + apply_proposal 落盘。\n'
+                    '5. 核对 timelineIssueCount == 0；如发现误改，立即调用 undo_last_proofread 回滚并汇报改动摘要。',
+              },
+            },
+          ],
+        };
+      },
     ),
   ];
 
@@ -1131,6 +1210,113 @@ class AgentAdjudicationTools {
         'revision-conflict: the project moved to '
         '${conflict.currentProject?.revision} before the apply',
       );
+    }
+  }
+
+  Future<Map<String, dynamic>> _getReviewQueue(
+    Map<String, dynamic> arguments,
+  ) async {
+    final project = await _requireProject(arguments['projectId']);
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
+      throw StateError('project ${project.id} has no lyric draft');
+    }
+    final maxItemsRaw = arguments['maxItems'];
+    final maxItems = maxItemsRaw is int ? maxItemsRaw.clamp(1, 100) : 20;
+    final withIds = _ensureStableLineIds(rawDocument, project.id);
+    final manual = _manualIds(withIds);
+    final altByIndex = _alternativesByIndex(withIds);
+    final ranked = const LyricReviewPriorityService().rank(
+      withIds,
+      audioDuration: project.audioAsset?.duration,
+    );
+    final mustCheckCount = ranked
+        .where((item) => item.urgency == LyricReviewUrgency.mustCheck)
+        .length;
+    final items = <Map<String, dynamic>>[];
+    for (final entry in ranked.take(maxItems)) {
+      final line = withIds.lines[entry.lineIndex];
+      final alt = altByIndex[entry.lineIndex];
+      items.add(<String, dynamic>{
+        'lineIndex': entry.lineIndex,
+        'lineId': line.id,
+        'text': line.text,
+        'startTimeMs': line.startTime.inMilliseconds,
+        'endTimeMs': line.endTime.inMilliseconds,
+        'confidence': line.confidence,
+        'manualEdit': manual.contains(line.id),
+        'score': entry.score,
+        'urgency': entry.urgency.name,
+        'riskLevel': entry.level.name,
+        'reasons': [for (final reason in entry.reasons) reason.code.name],
+        if (alt != null) 'alternativeText': alt['alternativeText'],
+        if (alt != null && alt['alternativeEngine'] != null)
+          'alternativeEngine': alt['alternativeEngine'],
+      });
+    }
+    return <String, dynamic>{
+      'projectId': project.id,
+      'revision': project.revision,
+      'totalLines': withIds.lines.length,
+      'queueCount': ranked.length,
+      'mustCheckCount': mustCheckCount,
+      'worthCheckCount': ranked.length - mustCheckCount,
+      'items': items,
+    };
+  }
+
+  Future<Map<String, dynamic>> _undoLastProofread(
+    Map<String, dynamic> arguments,
+  ) async {
+    final project = await _requireProject(arguments['projectId']);
+    final expected = arguments['expectedRevision'];
+    if (expected is! int) {
+      throw StateError('expectedRevision must be an integer');
+    }
+    final rawDocument = project.lyricDocument;
+    if (rawDocument == null) {
+      throw StateError('project ${project.id} has no lyric draft');
+    }
+    final restored = const ReferenceAlignmentRestoreService().restore(
+      rawDocument,
+      now: _clock(),
+    );
+    switch (restored) {
+      case ReferenceAlignmentRestoreFailure(:final issue):
+        throw StateError('backup-unavailable: ${issue.name}');
+      case ReferenceAlignmentRestoreSuccess(:final document, :final summary):
+        final updated = project.copyWith(
+          lyricDocument: document,
+          updatedAt: _clock(),
+        );
+        try {
+          final saved = await repository.updateProjectIfUnchanged(
+            updated,
+            expectedRevision: expected,
+          );
+          onActivity?.call(
+            AgentActivityRecord(
+              occurredAt: _clock(),
+              tool: 'undo_last_proofread',
+              summary: '已回滚上次校对（恢复至 ${document.lines.length} 行快照）',
+              projectId: saved.id,
+            ),
+          );
+          onProjectUpdated?.call(saved.id);
+          return <String, dynamic>{
+            'restored': true,
+            'projectId': saved.id,
+            'newRevision': saved.revision,
+            'lineCount': document.lines.length,
+            'backupCreatedAt': summary.createdAt.toUtc().toIso8601String(),
+            'backupReason': summary.reason,
+          };
+        } on ProjectUpdateConflictException catch (conflict) {
+          throw StateError(
+            'revision-conflict: the project moved to '
+            '${conflict.currentProject?.revision} before the restore',
+          );
+        }
     }
   }
 

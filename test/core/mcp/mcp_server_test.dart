@@ -241,4 +241,80 @@ void main() {
     expect(second.port, greaterThan(0));
     expect(second.port, isNot(handle.port));
   });
+
+  test('支持 prompts/list、prompts/get 与活跃会话统计', () async {
+    final withPrompts = await McpServer.start(
+      tools: const [],
+      prompts: [
+        McpPrompt(
+          name: 'proofread_demo',
+          description: 'Demo proofreading prompt',
+          arguments: const [
+            McpPromptArgument(
+              name: 'projectId',
+              description: 'Target project ID',
+            ),
+          ],
+          handler: (args) async => <String, dynamic>{
+            'description': 'Demo workflow',
+            'messages': [
+              {
+                'role': 'user',
+                'content': {
+                  'type': 'text',
+                  'text': 'Proofread ${args['projectId'] ?? 'default'}',
+                },
+              },
+            ],
+          },
+        ),
+      ],
+    );
+    addTearDown(withPrompts.close);
+
+    expect(withPrompts.activeSessionCount, 0);
+    expect(withPrompts.lastRequestAt, isNull);
+
+    final init = await _post(withPrompts, '', <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'initialize',
+    });
+    final session = init['sessionId'] as String;
+    expect(withPrompts.activeSessionCount, 1);
+    expect(withPrompts.lastRequestAt, isNotNull);
+    expect(
+      (init['body']['result']['capabilities'] as Map).containsKey('prompts'),
+      isTrue,
+    );
+
+    final listed = await _post(withPrompts, session, <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 2,
+      'method': 'prompts/list',
+    });
+    final promptsList = listed['body']['result']['prompts'] as List;
+    expect(promptsList, hasLength(1));
+    expect(promptsList.first['name'], 'proofread_demo');
+
+    final fetched = await _post(withPrompts, session, <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 3,
+      'method': 'prompts/get',
+      'params': {
+        'name': 'proofread_demo',
+        'arguments': {'projectId': 'p42'},
+      },
+    });
+    final messages = fetched['body']['result']['messages'] as List;
+    expect(messages.first['content']['text'], 'Proofread p42');
+
+    final missing = await _post(withPrompts, session, <String, dynamic>{
+      'jsonrpc': '2.0',
+      'id': 4,
+      'method': 'prompts/get',
+      'params': {'name': 'does_not_exist'},
+    });
+    expect(missing['body']['error']['code'], -32602);
+  });
 }

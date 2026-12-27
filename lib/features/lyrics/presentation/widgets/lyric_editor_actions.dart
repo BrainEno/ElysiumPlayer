@@ -149,6 +149,8 @@ class LyricLineEditActions {
     required this.onUpdateOffset,
     required this.onSetStartFromPlayback,
     required this.onSetEndFromPlayback,
+    this.onNudgeLineStart,
+    this.onNudgeLineEnd,
     this.onBatchEdit,
   });
 
@@ -169,9 +171,134 @@ class LyricLineEditActions {
   final ValueChanged<int> onSetStartFromPlayback;
   final ValueChanged<int> onSetEndFromPlayback;
 
+  /// Nudges a row's start timestamp by [delta] and immediately auditions it.
+  final void Function(int index, Duration delta)? onNudgeLineStart;
+
+  /// Nudges a row's end timestamp by [delta] and immediately auditions it.
+  final void Function(int index, Duration delta)? onNudgeLineEnd;
+
   /// Told about a batch edit the content made on the editor (D-066), so the
   /// screen can drop an audition of a row that moved or went away.
   final ValueChanged<LyricEditResult>? onBatchEdit;
+
+  /// Clamps a new start time to `[0, line.endTime - minGap]`.
+  static LyricLine clampedStart(
+    LyricLine line,
+    Duration target, {
+    Duration minGap = const Duration(milliseconds: 10),
+  }) {
+    var next = target;
+    final latest = line.endTime - minGap;
+    if (next > latest) next = latest;
+    if (next.isNegative) next = Duration.zero;
+    return line.copyWith(startTime: next);
+  }
+
+  /// Clamps a new end time to at least `line.startTime + minGap`.
+  static LyricLine clampedEnd(
+    LyricLine line,
+    Duration target, {
+    Duration minGap = const Duration(milliseconds: 10),
+  }) {
+    final earliest = line.startTime + minGap;
+    return line.copyWith(endTime: target < earliest ? earliest : target);
+  }
+
+  /// Nudges [line]'s start time by [delta] within `[0, line.endTime - 50ms]`,
+  /// returning null when the clamped timestamp does not change.
+  static LyricLine? nudgedStartLine(LyricLine line, Duration delta) {
+    final updated = clampedStart(
+      line,
+      line.startTime + delta,
+      minGap: const Duration(milliseconds: 50),
+    );
+    return updated.startTime == line.startTime ? null : updated;
+  }
+
+  /// Nudges [line]'s end time by [delta] to at least `line.startTime + 50ms`,
+  /// returning null when the clamped timestamp does not change.
+  static LyricLine? nudgedEndLine(LyricLine line, Duration delta) {
+    final updated = clampedEnd(
+      line,
+      line.endTime + delta,
+      minGap: const Duration(milliseconds: 50),
+    );
+    return updated.endTime == line.endTime ? null : updated;
+  }
+
+  /// Applies [transform] to row [index] of [lines], calling [onCommit] when
+  /// the row actually changes.
+  static bool applyLineTransform(
+    List<LyricLine>? lines,
+    int index,
+    LyricLine? Function(LyricLine line) transform,
+    void Function(int index, LyricLine updated) onCommit,
+  ) {
+    if (lines == null || index < 0 || index >= lines.length) return false;
+    final updated = transform(lines[index]);
+    if (updated == null) return false;
+    onCommit(index, updated);
+    return true;
+  }
+
+  /// Builds [LyricLineEditActions] with clamped playback-time and nudge
+  /// handlers backed by [lines] and [playhead].
+  factory LyricLineEditActions.withTiming({
+    required VoidCallback onAddLine,
+    required VoidCallback onInsertAtPlayback,
+    required void Function(int index, LyricLine line) onUpdateLine,
+    required ValueChanged<int> onDeleteLine,
+    void Function(int index, int? textOffset, Duration? playhead)? onSplitLine,
+    ValueChanged<int>? onMergeLineWithNext,
+    required ValueChanged<Duration> onUpdateOffset,
+    ValueChanged<LyricEditResult>? onBatchEdit,
+    required List<LyricLine>? Function() lines,
+    required Duration Function() playhead,
+    required ValueChanged<int> onNudgeAudition,
+  }) {
+    return LyricLineEditActions(
+      onAddLine: onAddLine,
+      onInsertAtPlayback: onInsertAtPlayback,
+      onUpdateLine: onUpdateLine,
+      onDeleteLine: onDeleteLine,
+      onSplitLine: onSplitLine,
+      onMergeLineWithNext: onMergeLineWithNext,
+      onUpdateOffset: onUpdateOffset,
+      onSetStartFromPlayback: (i) => applyLineTransform(
+        lines(),
+        i,
+        (l) => clampedStart(l, playhead()),
+        onUpdateLine,
+      ),
+      onSetEndFromPlayback: (i) => applyLineTransform(
+        lines(),
+        i,
+        (l) => clampedEnd(l, playhead()),
+        onUpdateLine,
+      ),
+      onNudgeLineStart: (i, delta) {
+        if (applyLineTransform(
+          lines(),
+          i,
+          (l) => nudgedStartLine(l, delta),
+          onUpdateLine,
+        )) {
+          onNudgeAudition(i);
+        }
+      },
+      onNudgeLineEnd: (i, delta) {
+        if (applyLineTransform(
+          lines(),
+          i,
+          (l) => nudgedEndLine(l, delta),
+          onUpdateLine,
+        )) {
+          onNudgeAudition(i);
+        }
+      },
+      onBatchEdit: onBatchEdit,
+    );
+  }
 }
 
 /// Playing one row on its own while proofreading.
@@ -183,6 +310,8 @@ class LyricAuditionControls {
     this.playing = false,
     this.loopCurrentLine = false,
     required this.onLoopCurrentLineChanged,
+    this.autoAuditionOnEdit = false,
+    this.onAutoAuditionOnEditChanged,
     this.auditionSource,
     this.onAuditionSourceChanged,
   });
@@ -198,6 +327,10 @@ class LyricAuditionControls {
   /// Repeat the auditioned row until the user moves on.
   final bool loopCurrentLine;
   final ValueChanged<bool> onLoopCurrentLineChanged;
+
+  /// Automatically replay a line's audio slice right after editing it.
+  final bool autoAuditionOnEdit;
+  final ValueChanged<bool>? onAutoAuditionOnEditChanged;
 
   /// Currently selected audition audio source (`original` or `vocals`).
   final AudioSourceType? auditionSource;

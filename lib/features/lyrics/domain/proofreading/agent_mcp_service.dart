@@ -53,6 +53,25 @@ class AgentMcpService {
     });
   }
 
+  /// Standard Streamable HTTP `mcpServers` JSON snippet compatible with
+  /// Cursor, Claude Desktop, and generic MCP clients.
+  static String standardMcpConfigJson(String endpoint, String token) {
+    return const JsonEncoder.withIndent('  ').convert({
+      'mcpServers': {
+        'lyricforge-ktv': {
+          'url': endpoint,
+          'headers': {'Authorization': 'Bearer $token'},
+        },
+      },
+    });
+  }
+
+  /// One-line Claude Code CLI registration command for the live MCP server.
+  static String claudeCodeCliCommand(String endpoint, String token) {
+    return 'claude mcp add --transport http lyricforge-ktv "$endpoint" '
+        '--header "Authorization: Bearer $token"';
+  }
+
   final ProjectRepository repository;
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
@@ -73,6 +92,15 @@ class AgentMcpService {
   final List<AgentActivityRecord> activityLog = [];
 
   bool get isRunning => _handle != null;
+
+  /// Number of currently connected local MCP client sessions.
+  int get activeSessionCount => _handle?.activeSessionCount ?? 0;
+
+  /// Timestamp of the most recent authenticated MCP request, if any.
+  DateTime? get lastRequestAt => _handle?.lastRequestAt;
+
+  /// Clears the visible workbench activity journal.
+  void clearActivityLog() => activityLog.clear();
 
   AgentMcpEndpoint? get endpoint {
     final handle = _handle;
@@ -95,6 +123,7 @@ class AgentMcpService {
     );
     final handle = await McpServer.start(
       tools: tools.tools(),
+      prompts: tools.prompts(),
       serverName: 'LyricForgeKTV',
       port: preferredPort,
       fallbackToEphemeral: true,
