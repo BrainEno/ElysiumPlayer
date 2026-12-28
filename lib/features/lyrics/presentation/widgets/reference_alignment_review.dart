@@ -6,6 +6,7 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_badge.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../domain/models/reference_lyric_input.dart';
+import '../../domain/proofreading/lyric_anchor_gap_analyzer.dart';
 import '../../domain/services/character_diff_service.dart';
 import '../../domain/services/lyric_alignment_service.dart';
 import '../../domain/services/reference_alignment_batch_selector.dart';
@@ -134,6 +135,8 @@ class _ReferenceAlignmentReviewSheetState
   late final List<LyricAlignmentEntry> _missingEntries;
   late final Map<int, ReferenceLineCompletionInsertion> _missingInsertions;
   late final ReferenceLineCompletionPlan _completionPlan;
+  late final LyricAnchorGapReport _anchorGapReport;
+  late final Map<int, LyricGapKind> _gapKindByReferenceIndex;
   late final Map<int, List<CharacterDiffSegment>> _diffs;
   late final int _identicalCount;
   late final int _unmatchedCount;
@@ -188,6 +191,13 @@ class _ReferenceAlignmentReviewSheetState
       document: widget.document,
       alignment: widget.alignment,
     );
+    _anchorGapReport = LyricAnchorGapAnalyzer(
+      anchorSimilarityThreshold: widget.minimumSimilarity,
+    ).analyze(draft: widget.document, alignment: widget.alignment);
+    _gapKindByReferenceIndex = {
+      for (final gap in _anchorGapReport.gaps)
+        if (gap.referenceIndex != null) gap.referenceIndex!: gap.kind,
+    };
     _missingInsertions = {
       for (final insertion in _completionPlan.insertions)
         insertion.referenceIndex: insertion,
@@ -334,6 +344,7 @@ class _ReferenceAlignmentReviewSheetState
     return _ReviewCard(
       entry: entry,
       diff: _diffs[entry.referenceIndex] ?? const [],
+      gapKind: _gapKindByReferenceIndex[entry.referenceIndex],
       accepted: _acceptedReferenceIndices.contains(entry.referenceIndex),
       ambiguousChoice: _ambiguousChoice[entry.referenceIndex],
       locked: _isLocked(entry),
@@ -389,6 +400,10 @@ class _ReferenceAlignmentReviewSheetState
             padding: EdgeInsets.fromLTRB(gutter, 0, gutter, AppSpacing.md),
             children: [
               _buildMetrics(),
+              if (widget.alignment.entries.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.xs),
+                _buildAnchorGapSummary(),
+              ],
               if (widget.input.conflicts.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.sm),
                 _NoteBox(
@@ -582,6 +597,40 @@ class _ReferenceAlignmentReviewSheetState
     );
   }
 
+  Widget _buildAnchorGapSummary() {
+    final totalRef = widget.alignment.entries.length;
+    final anchored = _anchorGapReport.anchoredLineCount;
+    final coveragePercent = totalRef == 0
+        ? 0
+        : ((anchored / totalRef) * 100).round();
+    final counts = _anchorGapReport.countsByKind;
+    final soundAlike = counts[LyricGapKind.soundAlike.name] ?? 0;
+    final structural = counts[LyricGapKind.structuralMismatch.name] ?? 0;
+    final missingInAsr = counts[LyricGapKind.missingInAsr.name] ?? 0;
+    final extraInAsr = counts[LyricGapKind.extraInAsr.name] ?? 0;
+
+    return Wrap(
+      key: const ValueKey('reference-review:anchor-gap-summary'),
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      children: [
+        _Badge(
+          label:
+              '锚点段 ${_anchorGapReport.anchorRuns.length} 组 · 覆盖率 $coveragePercent%',
+          color: AppColors.accent,
+        ),
+        if (soundAlike > 0)
+          _Badge(label: '近音/同音 $soundAlike', color: AppColors.accent),
+        if (structural > 0)
+          _Badge(label: '结构差异 $structural', color: AppColors.warning),
+        if (missingInAsr > 0)
+          _Badge(label: '参考漏行 $missingInAsr', color: AppColors.warning),
+        if (extraInAsr > 0)
+          _Badge(label: 'ASR 多余 $extraInAsr', color: AppColors.textSecondary),
+      ],
+    );
+  }
+
   Widget _buildQuickActions(AppLayoutSpec spec) {
     return Wrap(
       spacing: AppSpacing.xs,
@@ -765,6 +814,7 @@ class _ReferenceAlignmentReviewSheetState
 class _ReviewCard extends StatelessWidget {
   final LyricAlignmentEntry entry;
   final List<CharacterDiffSegment> diff;
+  final LyricGapKind? gapKind;
   final bool accepted;
   final bool locked;
   final bool overridden;
@@ -781,6 +831,7 @@ class _ReviewCard extends StatelessWidget {
   const _ReviewCard({
     required this.entry,
     required this.diff,
+    this.gapKind,
     required this.accepted,
     required this.locked,
     required this.overridden,
@@ -848,6 +899,10 @@ class _ReviewCard extends StatelessWidget {
                       _Badge(label: '低相似', color: AppColors.warning),
                     if (entry.status == ReferenceLineAlignmentStatus.ambiguous)
                       _Badge(label: '歧义匹配', color: AppColors.warning),
+                    if (gapKind == LyricGapKind.soundAlike)
+                      _Badge(label: '近音/同音差异', color: AppColors.accent),
+                    if (gapKind == LyricGapKind.structuralMismatch)
+                      _Badge(label: '结构差异段', color: AppColors.warning),
                     if (locked)
                       _Badge(label: '已手动编辑', color: AppColors.warning),
                   ],

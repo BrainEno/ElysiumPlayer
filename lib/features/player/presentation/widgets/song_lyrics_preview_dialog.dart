@@ -164,6 +164,7 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
   int _selected = 0;
   Duration _offset = Duration.zero;
   _ScriptChoice _script = _ScriptChoice.keep;
+  bool _includeBilingual = false;
   Duration _position = Duration.zero;
   int? _activeIndex;
   bool _followPlayback = true;
@@ -200,7 +201,10 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
 
   /// The lyric as it would be saved with timing: shifted and converted.
   LyricImportResult? get _timedPreview {
-    final timed = _option?.timed;
+    final option = _option;
+    final timed = _includeBilingual
+        ? (option?.bilingualTimed ?? option?.timed)
+        : option?.timed;
     if (timed == null) return null;
     return scriptConvertedImportResult(
       shiftedImportResult(timed, _offset),
@@ -209,7 +213,10 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
   }
 
   LyricImportResult? get _plainPreview {
-    final plain = _option?.plain;
+    final option = _option;
+    final plain = _includeBilingual
+        ? (option?.bilingualPlain ?? option?.plain)
+        : option?.plain;
     if (plain == null) return null;
     return scriptConvertedImportResult(plain, _script.target);
   }
@@ -540,6 +547,14 @@ class _SongLyricsPreviewDialogState extends State<SongLyricsPreviewDialog> {
               selected: _script == choice,
               label: Text(choice.label),
               onSelected: (_) => setState(() => _script = choice),
+            ),
+          if (option.hasBilingual)
+            FilterChip(
+              key: const ValueKey('song-lyrics-bilingual-toggle'),
+              visualDensity: VisualDensity.compact,
+              selected: _includeBilingual,
+              label: Text(option.hasTranslation ? '合并译文' : '合并罗马音'),
+              onSelected: (value) => setState(() => _includeBilingual = value),
             ),
         ],
       ),

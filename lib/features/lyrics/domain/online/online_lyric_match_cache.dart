@@ -119,6 +119,14 @@ class OnlineLyricCacheEntry {
           'artist': c.artist,
           if (c.duration != null) 'durationMs': c.duration!.inMilliseconds,
           'lyricText': c.lyricText,
+          if (c.translationLyricText != null &&
+              c.translationLyricText!.trim().isNotEmpty)
+            'translationLyricText': c.translationLyricText,
+          if (c.romanizationLyricText != null &&
+              c.romanizationLyricText!.trim().isNotEmpty)
+            'romanizationLyricText': c.romanizationLyricText,
+          if (c.ttmlLyricText != null && c.ttmlLyricText!.trim().isNotEmpty)
+            'ttmlLyricText': c.ttmlLyricText,
         },
     ],
   };
@@ -174,6 +182,9 @@ class OnlineLyricCacheEntry {
       final kind = OnlineLyricSourceKind.values.asNameMap()[sourceName];
       if (kind == null) continue;
       final durMs = item['durationMs'];
+      final translationRaw = item['translationLyricText'];
+      final romanizationRaw = item['romanizationLyricText'];
+      final ttmlRaw = item['ttmlLyricText'];
       candidates.add(
         OnlineLyricCandidate(
           source: kind,
@@ -184,6 +195,17 @@ class OnlineLyricCacheEntry {
               ? Duration(milliseconds: durMs)
               : null,
           lyricText: lyricText,
+          translationLyricText:
+              translationRaw is String && translationRaw.trim().isNotEmpty
+              ? translationRaw
+              : null,
+          romanizationLyricText:
+              romanizationRaw is String && romanizationRaw.trim().isNotEmpty
+              ? romanizationRaw
+              : null,
+          ttmlLyricText: ttmlRaw is String && ttmlRaw.trim().isNotEmpty
+              ? ttmlRaw
+              : null,
         ),
       );
     }

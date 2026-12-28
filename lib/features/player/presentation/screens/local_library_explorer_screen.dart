@@ -328,6 +328,16 @@ class _LocalLibraryExplorerScreenState
     await _reload(showLoading: false);
   }
 
+  Future<void> _playNext(LocalLibraryExplorerSong song) async {
+    if (!song.playable) return;
+    final session = _session;
+    if (session is QueueErgonomicsController) {
+      await (session as QueueErgonomicsController).playNext(song.playbackItem);
+    } else {
+      await session.enqueue(song.playbackItem);
+    }
+  }
+
   Future<void> _enqueue(LocalLibraryExplorerSong song) async {
     if (song.playable) await _session.enqueue(song.playbackItem);
   }
@@ -589,6 +599,7 @@ class _LocalLibraryExplorerScreenState
                   ? LocalLibraryExplorerGrid(
                       songs: songs,
                       onPlay: _play,
+                      onPlayNext: _playNext,
                       onEnqueue: _enqueue,
                       onEdit: _edit,
                       onLyrics: _lyrics,
@@ -604,6 +615,7 @@ class _LocalLibraryExplorerScreenState
                             songs: songs,
                             nowPlaying: nowPlaying,
                             onPlay: _play,
+                            onPlayNext: _playNext,
                             onEnqueue: _enqueue,
                             onEdit: _edit,
                             onLyrics: _lyrics,

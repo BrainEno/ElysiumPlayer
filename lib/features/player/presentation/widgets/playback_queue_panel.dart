@@ -92,6 +92,10 @@ class PlaybackQueuePanel extends StatelessWidget {
 
   Widget _buildForState(BuildContext context, PlaybackSessionState state) {
     final savableQueueCount = localQueuePlaylistPaths(state).length;
+    final ergonomics = session is QueueErgonomicsController
+        ? session as QueueErgonomicsController
+        : null;
+    final canUndo = ergonomics?.canUndoQueueChange ?? false;
     return Container(
       height: height,
       decoration: BoxDecoration(
@@ -106,6 +110,9 @@ class PlaybackQueuePanel extends StatelessWidget {
             session: session,
             state: state,
             allowClearAll: allowClearAll,
+            onUndoQueueChange: canUndo
+                ? () => ergonomics!.undoLastQueueChange()
+                : null,
             onSaveQueue: savableQueueCount > 0
                 ? () => _saveQueue(context, state)
                 : null,
@@ -170,6 +177,12 @@ Future<void> _removeQueueItemWithUndo(
     messenger,
     message: '已从播放队列移除“${item.title}”',
     onUndo: () async {
+      if (session is QueueErgonomicsController &&
+          (session as QueueErgonomicsController).canUndoQueueChange) {
+        final restored = await (session as QueueErgonomicsController)
+            .undoLastQueueChange();
+        if (restored) return null;
+      }
       await restoreQueueItems(session, [(index: index, item: item)]);
       return null;
     },
@@ -198,6 +211,12 @@ Future<void> _clearQueueWithUndo(
         ? '已清空待播的 ${removed.length} 首'
         : '已清空播放队列（${removed.length} 首）',
     onUndo: () async {
+      if (session is QueueErgonomicsController &&
+          (session as QueueErgonomicsController).canUndoQueueChange) {
+        final restored = await (session as QueueErgonomicsController)
+            .undoLastQueueChange();
+        if (restored) return null;
+      }
       await restoreQueueItems(session, removed);
       return null;
     },
@@ -231,6 +250,7 @@ class _QueueHeader extends StatelessWidget {
   final PlaybackSessionService session;
   final PlaybackSessionState state;
   final bool allowClearAll;
+  final VoidCallback? onUndoQueueChange;
   final VoidCallback? onSaveQueue;
   final VoidCallback? onClearUpcoming;
   final VoidCallback? onClearAll;
@@ -239,6 +259,7 @@ class _QueueHeader extends StatelessWidget {
     required this.session,
     required this.state,
     required this.allowClearAll,
+    required this.onUndoQueueChange,
     required this.onSaveQueue,
     required this.onClearUpcoming,
     required this.onClearAll,
@@ -272,6 +293,14 @@ class _QueueHeader extends StatelessWidget {
                   ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
+              if (onUndoQueueChange != null)
+                IconButton(
+                  key: const ValueKey('queue-panel:undo'),
+                  tooltip: '撤销上次队列修改',
+                  onPressed: onUndoQueueChange,
+                  icon: const Icon(Icons.undo_rounded),
+                  iconSize: 20,
+                ),
               IconButton(
                 tooltip: onSaveQueue == null ? '当前队列没有可保存的本地歌曲' : '保存队列到播放列表',
                 onPressed: onSaveQueue,

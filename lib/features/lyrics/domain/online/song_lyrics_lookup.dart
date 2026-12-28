@@ -1,5 +1,7 @@
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/lyric_timing.dart';
+import '../formats/bilingual_lyric_merger.dart';
+import '../formats/ttml_lyric_codec.dart';
 import '../services/lyric_file_import_service.dart';
 import '../text/chinese_script_converter.dart';
 import 'online_lyric_candidate.dart';
@@ -28,6 +30,14 @@ class SongLyricsOption {
   /// The same words without timestamps; always present.
   final LyricImportResult plain;
 
+  /// Optional bilingual stacked variant (original + translation/romanization)
+  /// with timestamps, present when the source supplied a secondary track that
+  /// aligned cleanly with [timed].
+  final LyricImportResult? bilingualTimed;
+
+  /// Optional bilingual stacked variant without timestamps.
+  final LyricImportResult? bilingualPlain;
+
   /// Ranking score; higher is better. Only meaningful between options of the
   /// same lookup.
   final double score;
@@ -45,6 +55,8 @@ class SongLyricsOption {
     required this.candidate,
     required this.timed,
     required this.plain,
+    this.bilingualTimed,
+    this.bilingualPlain,
     required this.score,
     required this.titleMatches,
     required this.artistMatches,
@@ -52,6 +64,14 @@ class SongLyricsOption {
   });
 
   bool get hasTiming => timed != null;
+
+  bool get hasWordTimings => (timed?.wordTimedRows ?? 0) > 0;
+
+  bool get hasTranslation => candidate.hasTranslation;
+
+  bool get hasRomanization => candidate.hasRomanization;
+
+  bool get hasBilingual => bilingualTimed != null || bilingualPlain != null;
 
   int get lineCount => plain.document.lines.length;
 
@@ -69,6 +89,9 @@ class SongLyricsOption {
     final difference = durationDifference;
     return [
       hasTiming ? '带时间轴' : '纯文本',
+      if (hasWordTimings) '逐字',
+      if (hasTranslation) '含译文',
+      if (hasRomanization) '含罗马音',
       '$lineCount 行',
       if (difference != null && durationMismatch)
         '时长相差 ${difference.abs().inSeconds} 秒',
@@ -108,6 +131,8 @@ class SongLyricsLookup {
   final OnlineLyricSearchService search;
   final LyricFileImportService importer;
   final OnlineLyricSanitizer sanitizer;
+  final TtmlLyricCodec ttmlCodec;
+  final BilingualLyricMerger bilingualMerger;
 
   /// How many options the dialog offers at most.
   final int maxOptions;
@@ -119,6 +144,8 @@ class SongLyricsLookup {
     required this.search,
     required this.importer,
     this.sanitizer = const OnlineLyricSanitizer(),
+    this.ttmlCodec = const TtmlLyricCodec(),
+    this.bilingualMerger = const BilingualLyricMerger(),
     this.maxOptions = 8,
   });
 
@@ -160,30 +187,72 @@ class SongLyricsLookup {
     OnlineLyricCandidate candidate,
     OnlineLyricQuery query,
   ) {
-    final cleaned = sanitizer.sanitize(
-      candidate.lyricText,
-      title: candidate.title.isEmpty ? query.title : candidate.title,
-      artist: candidate.artist.isEmpty ? query.artist : candidate.artist,
-    );
-    if (cleaned.trim().isEmpty) return null;
+    final resolvedTitle = candidate.title.isEmpty
+        ? query.title
+        : candidate.title;
+    final resolvedArtist = candidate.artist.isEmpty
+        ? query.artist
+        : candidate.artist;
 
-    LyricImportResult? timed;
-    if (sanitizer.isTimed(cleaned)) {
-      timed = _parse(cleaned, 'lrc', candidate);
-      final document = timed?.document;
-      if (document == null || document.lines.isEmpty || document.isUntimed) {
-        timed = null;
+    LyricImportResult? timed = _parseTtml(candidate);
+    if (timed == null) {
+      final cleaned = sanitizer.sanitize(
+        candidate.lyricText,
+        title: resolvedTitle,
+        artist: resolvedArtist,
+      );
+      if (cleaned.trim().isEmpty) return null;
+
+      if (sanitizer.isTimed(cleaned)) {
+        timed = _parse(cleaned, 'lrc', candidate);
+        final document = timed?.document;
+        if (document == null || document.lines.isEmpty || document.isUntimed) {
+          timed = null;
+        }
+      }
+      if (timed == null) {
+        final parsed = _parse(_withoutTags(cleaned), 'txt', candidate);
+        if (parsed == null || parsed.document.lines.isEmpty) return null;
+        return _buildOption(
+          candidate: candidate,
+          query: query,
+          timed: null,
+          plain: parsed,
+          bilingualTimed: null,
+          bilingualPlain: null,
+        );
       }
     }
-    final LyricImportResult plain;
-    if (timed != null) {
-      plain = untimedImportResult(timed);
-    } else {
-      final parsed = _parse(_withoutTags(cleaned), 'txt', candidate);
-      if (parsed == null || parsed.document.lines.isEmpty) return null;
-      plain = parsed;
-    }
 
+    final plain = untimedImportResult(timed);
+    final bilingualTimed = _buildBilingualTimed(
+      timed: timed,
+      candidate: candidate,
+      title: resolvedTitle,
+      artist: resolvedArtist,
+    );
+    final bilingualPlain = bilingualTimed == null
+        ? null
+        : untimedImportResult(bilingualTimed);
+
+    return _buildOption(
+      candidate: candidate,
+      query: query,
+      timed: timed,
+      plain: plain,
+      bilingualTimed: bilingualTimed,
+      bilingualPlain: bilingualPlain,
+    );
+  }
+
+  SongLyricsOption _buildOption({
+    required OnlineLyricCandidate candidate,
+    required OnlineLyricQuery query,
+    required LyricImportResult? timed,
+    required LyricImportResult plain,
+    required LyricImportResult? bilingualTimed,
+    required LyricImportResult? bilingualPlain,
+  }) {
     final titleKey = _key(OnlineLyricQuery.cleanTitle(candidate.title));
     final wantedTitle = _key(query.title);
     final titleMatches = titleKey.isNotEmpty && titleKey == wantedTitle;
@@ -230,15 +299,95 @@ class SongLyricsLookup {
       }
     }
     if (timed != null) score += 0.08;
+    if ((timed?.wordTimedRows ?? 0) > 0) score += 0.04;
+    if (bilingualTimed != null) score += 0.02;
 
     return SongLyricsOption(
       candidate: candidate,
       timed: timed,
       plain: plain,
+      bilingualTimed: bilingualTimed,
+      bilingualPlain: bilingualPlain,
       score: score,
       titleMatches: titleMatches,
       artistMatches: artistMatches,
       durationDifference: difference,
+    );
+  }
+
+  LyricImportResult? _parseTtml(OnlineLyricCandidate candidate) {
+    final ttml = candidate.ttmlLyricText;
+    if (ttml == null || ttml.trim().isEmpty) return null;
+    final parsed = ttmlCodec.parse(ttml);
+    final document = parsed.document;
+    if (parsed.hasErrors || document.lines.isEmpty || document.isUntimed) {
+      return null;
+    }
+    return withOnlineProvenance(
+      LyricImportResult(
+        document: document,
+        format: LyricImportFormat.lrc,
+        sourcePath: '',
+        detectedEncoding: 'utf-8',
+        title: parsed.metadata.title,
+        artist: parsed.metadata.artist,
+        album: parsed.metadata.album,
+      ),
+      candidate,
+    );
+  }
+
+  LyricImportResult? _buildBilingualTimed({
+    required LyricImportResult timed,
+    required OnlineLyricCandidate candidate,
+    required String title,
+    required String artist,
+  }) {
+    final secondaryRaw = candidate.hasTranslation
+        ? candidate.translationLyricText
+        : candidate.hasRomanization
+        ? candidate.romanizationLyricText
+        : null;
+    if (secondaryRaw == null || secondaryRaw.trim().isEmpty) return null;
+    final cleanedSecondary = sanitizer.sanitize(
+      secondaryRaw,
+      title: title,
+      artist: artist,
+    );
+    if (cleanedSecondary.trim().isEmpty ||
+        !sanitizer.isTimed(cleanedSecondary)) {
+      return null;
+    }
+    final secondary = _parse(cleanedSecondary, 'lrc', candidate);
+    if (secondary == null ||
+        secondary.document.lines.isEmpty ||
+        secondary.document.isUntimed) {
+      return null;
+    }
+    final merged = bilingualMerger.merge(
+      primary: timed.document,
+      secondary: secondary.document,
+    );
+    if (merged.pairedLineCount <= 0) return null;
+    return withOnlineProvenance(
+      LyricImportResult(
+        document: merged.document.copyWith(
+          metadata: {
+            ...merged.document.metadata,
+            'bilingualSource': candidate.hasTranslation
+                ? 'translation'
+                : 'romanization',
+          },
+        ),
+        format: timed.format,
+        sourcePath: timed.sourcePath,
+        detectedEncoding: timed.detectedEncoding,
+        title: timed.title,
+        artist: timed.artist,
+        album: timed.album,
+        conflicts: timed.conflicts,
+      ),
+      candidate,
     );
   }
 
