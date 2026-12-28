@@ -140,9 +140,55 @@ abstract interface class QueueErgonomicsController {
   /// Whether a destructive queue edit can currently be undone.
   bool get canUndoQueueChange;
 
-  /// Restores the queue state captured before the last `clearQueue` or
-  /// `removeAt` call. Returns `true` when restored.
+  /// Restores the queue state captured before the last `clearQueue`,
+  /// `removeAt`, or `deduplicateQueue` call. Returns `true` when restored.
   Future<bool> undoLastQueueChange();
+
+  /// Removes duplicate tracks from the queue in a single undoable operation,
+  /// always preserving the currently playing track when it belongs to a
+  /// duplicate group. Returns the number of removed items.
+  Future<int> deduplicateQueue();
+}
+
+/// Stable deduplication key for a queue item.
+///
+/// Remote streams match by normalized URI, local tracks match by normalized
+/// original audio path, and items without either fall back to their item ID.
+String playbackItemDedupeKey(PlaybackItem item) {
+  final uri = item.streamUri?.toString().trim();
+  if (uri != null && uri.isNotEmpty) {
+    return 'uri:${uri.toLowerCase()}';
+  }
+  final path = item.audioAsset.originalPath.trim();
+  if (path.isNotEmpty) {
+    return 'path:${path.replaceAll(r'\', '/').toLowerCase()}';
+  }
+  return 'id:${item.id}';
+}
+
+/// Returns the sorted zero-based indices of duplicate items in [state.queue].
+///
+/// Within each duplicate group, the currently playing slot ([state.currentIndex])
+/// is always kept if present; otherwise the earliest occurrence is kept.
+List<int> findDuplicateQueueIndices(PlaybackSessionState state) {
+  if (state.queue.length < 2) return const <int>[];
+  final groups = <String, List<int>>{};
+  for (var index = 0; index < state.queue.length; index++) {
+    final key = playbackItemDedupeKey(state.queue[index]);
+    (groups[key] ??= <int>[]).add(index);
+  }
+  final duplicates = <int>[];
+  for (final indices in groups.values) {
+    if (indices.length < 2) continue;
+    final keepIndex = indices.contains(state.currentIndex)
+        ? state.currentIndex
+        : indices.first;
+    for (final index in indices) {
+      if (index != keepIndex) duplicates.add(index);
+    }
+  }
+  duplicates.sort();
+  return duplicates;
 }
 
 abstract class PlaybackSessionService {

@@ -232,6 +232,170 @@ void main() {
     expect(audio.pauseCount, 0);
     expect(service.currentState.isActive, isFalse);
   });
+
+  test(
+    'countdown smoothly fades volume in final window and restores volume after pause',
+    () async {
+      var now = DateTime(2026, 1, 1, 23, 0, 0);
+      final session = _FakeSession();
+      final audio = _RecordingVolumeAudioPlayer(initialVolume: 0.8);
+      final service = DefaultSleepTimerService(
+        playbackSession: session,
+        audioPlayer: audio,
+        clock: () => now,
+        tickInterval: const Duration(milliseconds: 20),
+        fadeOutDuration: const Duration(seconds: 10),
+      );
+      addTearDown(() {
+        service.dispose();
+        session.close();
+        audio.close();
+      });
+
+      service.start(const Duration(seconds: 20));
+      // 15s remaining: outside 10s fade window
+      now = now.add(const Duration(seconds: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.currentState.isFadingOut, isFalse);
+      expect(audio.volumeHistory, isEmpty);
+
+      // 5s remaining: halfway through 10s fade window -> ~0.4
+      now = now.add(const Duration(seconds: 10));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.currentState.isFadingOut, isTrue);
+      expect(audio.currentState.volume, closeTo(0.4, 0.01));
+
+      // 2s remaining -> ~0.16
+      now = now.add(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(audio.currentState.volume, closeTo(0.16, 0.01));
+
+      // Expired: pause first, then restore original 0.8 volume
+      now = now.add(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(audio.pauseCount, 1);
+      expect(service.currentState.isActive, isFalse);
+      expect(service.currentState.isFadingOut, isFalse);
+      expect(audio.currentState.volume, closeTo(0.8, 0.001));
+      expect(audio.events.last, 'setVolume:0.800');
+      expect(
+        audio.events.indexOf('pause'),
+        lessThan(audio.events.lastIndexOf('setVolume:0.800')),
+      );
+    },
+  );
+
+  test('cancel during fade-out restores pre-fade volume immediately', () async {
+    var now = DateTime(2026, 1, 1, 23, 0, 0);
+    final session = _FakeSession();
+    final audio = _RecordingVolumeAudioPlayer(initialVolume: 0.75);
+    final service = DefaultSleepTimerService(
+      playbackSession: session,
+      audioPlayer: audio,
+      clock: () => now,
+      tickInterval: const Duration(milliseconds: 20),
+      fadeOutDuration: const Duration(seconds: 10),
+    );
+    addTearDown(() {
+      service.dispose();
+      session.close();
+      audio.close();
+    });
+
+    service.start(const Duration(seconds: 10));
+    now = now.add(const Duration(seconds: 6));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(service.currentState.isFadingOut, isTrue);
+    expect(audio.currentState.volume, closeTo(0.3, 0.01));
+
+    service.cancel();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(audio.pauseCount, 0);
+    expect(audio.currentState.volume, closeTo(0.75, 0.001));
+    expect(service.currentState.isFadingOut, isFalse);
+  });
+
+  test(
+    'short countdown below fadeOutDuration scales across full duration',
+    () async {
+      var now = DateTime(2026, 1, 1, 23, 0, 0);
+      final session = _FakeSession();
+      final audio = _RecordingVolumeAudioPlayer(initialVolume: 1.0);
+      final service = DefaultSleepTimerService(
+        playbackSession: session,
+        audioPlayer: audio,
+        clock: () => now,
+        tickInterval: const Duration(milliseconds: 20),
+        fadeOutDuration: const Duration(seconds: 15),
+      );
+      addTearDown(() {
+        service.dispose();
+        session.close();
+        audio.close();
+      });
+
+      service.start(const Duration(seconds: 6));
+      now = now.add(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(service.currentState.isFadingOut, isTrue);
+      expect(audio.currentState.volume, closeTo(0.5, 0.01));
+    },
+  );
+
+  test('fadeOutDuration Duration.zero disables volume fade-out', () async {
+    var now = DateTime(2026, 1, 1, 23, 0, 0);
+    final session = _FakeSession();
+    final audio = _RecordingVolumeAudioPlayer(initialVolume: 0.9);
+    final service = DefaultSleepTimerService(
+      playbackSession: session,
+      audioPlayer: audio,
+      clock: () => now,
+      tickInterval: const Duration(milliseconds: 20),
+      fadeOutDuration: Duration.zero,
+    );
+    addTearDown(() {
+      service.dispose();
+      session.close();
+      audio.close();
+    });
+
+    service.start(const Duration(seconds: 5));
+    now = now.add(const Duration(seconds: 3));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(service.currentState.isFadingOut, isFalse);
+    expect(audio.volumeHistory, isEmpty);
+  });
+
+  test('dispose during fade-out restores pre-fade volume', () async {
+    var now = DateTime(2026, 1, 1, 23, 0, 0);
+    final session = _FakeSession();
+    final audio = _RecordingVolumeAudioPlayer(initialVolume: 0.6);
+    final service = DefaultSleepTimerService(
+      playbackSession: session,
+      audioPlayer: audio,
+      clock: () => now,
+      tickInterval: const Duration(milliseconds: 20),
+      fadeOutDuration: const Duration(seconds: 10),
+    );
+    addTearDown(() {
+      session.close();
+      audio.close();
+    });
+
+    service.start(const Duration(seconds: 10));
+    now = now.add(const Duration(seconds: 5));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(audio.currentState.volume, closeTo(0.3, 0.01));
+
+    service.dispose();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(audio.currentState.volume, closeTo(0.6, 0.001));
+  });
 }
 
 PlaybackItem _item(String id) => PlaybackItem(
@@ -291,4 +455,27 @@ class _FakeAudioPlayer implements AudioPlayerService {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RecordingVolumeAudioPlayer extends _FakeAudioPlayer {
+  final List<double> volumeHistory = [];
+  final List<String> events = [];
+
+  _RecordingVolumeAudioPlayer({double initialVolume = 1.0}) {
+    _state = const PlaybackState.idle().copyWith(volume: initialVolume);
+  }
+
+  @override
+  Future<void> pause() async {
+    events.add('pause');
+    await super.pause();
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    volumeHistory.add(volume);
+    events.add('setVolume:${volume.toStringAsFixed(3)}');
+    _state = _state.copyWith(volume: volume);
+    _controller.add(_state);
+  }
 }

@@ -7,12 +7,21 @@ class SleepTimerState {
   final Duration? remaining;
   final DateTime? endsAt;
 
-  const SleepTimerState({required this.mode, this.remaining, this.endsAt});
+  /// True during the final volume fade-out window before a countdown pauses.
+  final bool isFadingOut;
+
+  const SleepTimerState({
+    required this.mode,
+    this.remaining,
+    this.endsAt,
+    this.isFadingOut = false,
+  });
 
   const SleepTimerState.off()
     : mode = SleepTimerMode.off,
       remaining = null,
-      endsAt = null;
+      endsAt = null,
+      isFadingOut = false;
 
   bool get isActive => mode != SleepTimerMode.off;
 
