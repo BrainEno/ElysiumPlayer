@@ -186,6 +186,17 @@ class _LocalArtistAlbumBrowserScreenState
     await _session.setQueue(playable, startIndex: startIndex);
   }
 
+  Future<void> _playNext(_CatalogSong song) async {
+    final item = song.playbackItem;
+    if (item == null) return;
+    final session = _session;
+    if (session is QueueErgonomicsController) {
+      await (session as QueueErgonomicsController).playNext(item);
+    } else {
+      await session.enqueue(item);
+    }
+  }
+
   Future<void> _enqueue(_CatalogSong song) async {
     final item = song.playbackItem;
     if (item != null) await _session.enqueue(item);
@@ -377,6 +388,7 @@ class _LocalArtistAlbumBrowserScreenState
                   index: index,
                   dependencies: widget.dependencies,
                   onPlay: () => _playSongs(songs, requestedIndex: index),
+                  onPlayNext: () => _playNext(songs[index]),
                   onEnqueue: () => _enqueue(songs[index]),
                 ),
               ),
@@ -430,6 +442,7 @@ class _LocalArtistAlbumBrowserScreenState
               index: index,
               dependencies: widget.dependencies,
               onPlay: () => _playSongs(songs, requestedIndex: index),
+              onPlayNext: () => _playNext(songs[index]),
               onEnqueue: () => _enqueue(songs[index]),
               showTrackNumber: true,
             ),
@@ -648,6 +661,7 @@ class _CatalogSongTile extends StatelessWidget {
   final int index;
   final LocalLibraryDependencies dependencies;
   final VoidCallback onPlay;
+  final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
   final bool showTrackNumber;
 
@@ -656,6 +670,7 @@ class _CatalogSongTile extends StatelessWidget {
     required this.index,
     required this.dependencies,
     required this.onPlay,
+    this.onPlayNext,
     required this.onEnqueue,
     this.showTrackNumber = false,
   });
@@ -691,12 +706,18 @@ class _CatalogSongTile extends StatelessWidget {
                 tooltip: '更多歌曲操作',
                 enabled: available,
                 onSelected: (value) {
+                  if (value == 'play_next') onPlayNext?.call();
                   if (value == 'playlist') _addToPlaylist(context);
                   if (value == 'queue') onEnqueue();
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'playlist', child: Text('加入播放列表')),
-                  PopupMenuItem(value: 'queue', child: Text('加入播放队列')),
+                itemBuilder: (_) => [
+                  if (onPlayNext != null)
+                    const PopupMenuItem(
+                      value: 'play_next',
+                      child: Text('下一首播放'),
+                    ),
+                  const PopupMenuItem(value: 'playlist', child: Text('加入播放列表')),
+                  const PopupMenuItem(value: 'queue', child: Text('加入播放队列')),
                 ],
                 icon: const Icon(Icons.more_horiz_rounded),
               ),
@@ -706,6 +727,12 @@ class _CatalogSongTile extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               favorite,
+              if (onPlayNext != null)
+                IconButton(
+                  tooltip: '下一首播放',
+                  onPressed: available ? onPlayNext : null,
+                  icon: const Icon(Icons.playlist_play_rounded),
+                ),
               IconButton(
                 tooltip: '加入播放列表',
                 onPressed: available ? () => _addToPlaylist(context) : null,
@@ -747,6 +774,7 @@ class _CatalogSongTile extends StatelessWidget {
             : AppSongRowPlayback.none,
         onTap: onPlay,
         semanticActions: {
+          if (available && onPlayNext != null) '下一首播放': onPlayNext,
           if (available) '加入播放列表': () => _addToPlaylist(context),
           if (available) '加入播放队列': onEnqueue,
         },

@@ -12,6 +12,7 @@ import 'local_library_semantics.dart';
 class FavoriteCollectionSongActions extends StatelessWidget {
   final bool compact;
   final bool canPlay;
+  final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
   final VoidCallback onRemoveFavorite;
   final VoidCallback onAddToPlaylist;
@@ -20,6 +21,7 @@ class FavoriteCollectionSongActions extends StatelessWidget {
     super.key,
     required this.compact,
     required this.canPlay,
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onRemoveFavorite,
     required this.onAddToPlaylist,
@@ -31,11 +33,18 @@ class FavoriteCollectionSongActions extends StatelessWidget {
       return PopupMenuButton<String>(
         tooltip: '歌曲操作',
         onSelected: (value) {
+          if (value == 'play_next' && canPlay) onPlayNext?.call();
           if (value == 'queue' && canPlay) onEnqueue();
           if (value == 'unfavorite') onRemoveFavorite();
           if (value == 'playlist') onAddToPlaylist();
         },
         itemBuilder: (_) => [
+          if (onPlayNext != null)
+            PopupMenuItem(
+              value: 'play_next',
+              enabled: canPlay,
+              child: const Text('下一首播放'),
+            ),
           PopupMenuItem(
             value: 'queue',
             enabled: canPlay,
@@ -51,6 +60,12 @@ class FavoriteCollectionSongActions extends StatelessWidget {
     return Wrap(
       spacing: AppSpacing.xs,
       children: [
+        if (onPlayNext != null)
+          IconButton(
+            tooltip: '下一首播放',
+            onPressed: canPlay ? onPlayNext : null,
+            icon: const Icon(Icons.playlist_play_rounded),
+          ),
         IconButton(
           tooltip: '加入播放队列',
           onPressed: canPlay ? onEnqueue : null,
@@ -75,6 +90,7 @@ class PlaylistCollectionSongActions extends StatelessWidget {
   final int index;
   final bool compact;
   final bool canPlay;
+  final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
   final VoidCallback onRemove;
 
@@ -83,6 +99,7 @@ class PlaylistCollectionSongActions extends StatelessWidget {
     required this.index,
     required this.compact,
     required this.canPlay,
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onRemove,
   });
@@ -108,10 +125,17 @@ class PlaylistCollectionSongActions extends StatelessWidget {
           PopupMenuButton<String>(
             tooltip: '歌曲操作',
             onSelected: (value) {
+              if (value == 'play_next' && canPlay) onPlayNext?.call();
               if (value == 'queue' && canPlay) onEnqueue();
               if (value == 'remove') onRemove();
             },
             itemBuilder: (_) => [
+              if (onPlayNext != null)
+                PopupMenuItem(
+                  value: 'play_next',
+                  enabled: canPlay,
+                  child: const Text('下一首播放'),
+                ),
               PopupMenuItem(
                 value: 'queue',
                 enabled: canPlay,
@@ -130,6 +154,12 @@ class PlaylistCollectionSongActions extends StatelessWidget {
       spacing: AppSpacing.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (onPlayNext != null)
+          IconButton(
+            tooltip: '下一首播放',
+            onPressed: canPlay ? onPlayNext : null,
+            icon: const Icon(Icons.playlist_play_rounded),
+          ),
         IconButton(
           tooltip: '加入播放队列',
           onPressed: canPlay ? onEnqueue : null,

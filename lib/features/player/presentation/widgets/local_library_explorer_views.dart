@@ -14,6 +14,7 @@ import 'now_playing_listener.dart';
 class LocalLibraryExplorerGrid extends StatelessWidget {
   final List<LocalLibraryExplorerSong> songs;
   final ValueChanged<LocalLibraryExplorerSong> onPlay;
+  final ValueChanged<LocalLibraryExplorerSong>? onPlayNext;
   final ValueChanged<LocalLibraryExplorerSong> onEnqueue;
   final ValueChanged<LocalLibraryExplorerSong> onEdit;
   final ValueChanged<LocalLibraryExplorerSong> onLyrics;
@@ -25,6 +26,7 @@ class LocalLibraryExplorerGrid extends StatelessWidget {
     super.key,
     required this.songs,
     required this.onPlay,
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onEdit,
     required this.onLyrics,
@@ -45,10 +47,12 @@ class LocalLibraryExplorerGrid extends StatelessWidget {
           itemBuilder: (context, index) {
             final song = songs[index];
             final unpair = onUnpair;
+            final playNext = onPlayNext;
             return _ExplorerCard(
               song: song,
               compact: layout.isCompact,
               onPlay: () => onPlay(song),
+              onPlayNext: playNext == null ? null : () => playNext(song),
               onEnqueue: () => onEnqueue(song),
               onEdit: () => onEdit(song),
               onLyrics: () => onLyrics(song),
@@ -67,6 +71,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
   final List<LocalLibraryExplorerSong> songs;
   final NowPlaying nowPlaying;
   final ValueChanged<LocalLibraryExplorerSong> onPlay;
+  final ValueChanged<LocalLibraryExplorerSong>? onPlayNext;
   final ValueChanged<LocalLibraryExplorerSong> onEnqueue;
   final ValueChanged<LocalLibraryExplorerSong> onEdit;
   final ValueChanged<LocalLibraryExplorerSong> onLyrics;
@@ -79,6 +84,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
     required this.songs,
     required this.nowPlaying,
     required this.onPlay,
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onEdit,
     required this.onLyrics,
@@ -100,7 +106,9 @@ class LocalLibraryExplorerList extends StatelessWidget {
       itemBuilder: (context, index) {
         final song = songs[index];
         final unpair = onUnpair;
+        final playNext = onPlayNext;
         final menu = _SongMenuCallbacks(
+          onPlayNext: playNext == null ? null : () => playNext(song),
           onEnqueue: () => onEnqueue(song),
           onEdit: () => onEdit(song),
           onLyrics: () => onLyrics(song),
@@ -138,6 +146,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
           semanticActions: _songActions(song, menu),
           trailing: _SongMenu(
             song: song,
+            onPlayNext: menu.onPlayNext,
             onEnqueue: menu.onEnqueue,
             onEdit: menu.onEdit,
             onLyrics: menu.onLyrics,
@@ -155,6 +164,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
 /// screen-reader actions of its card or row.
 class _SongMenuCallbacks {
   const _SongMenuCallbacks({
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onEdit,
     required this.onLyrics,
@@ -163,6 +173,7 @@ class _SongMenuCallbacks {
     required this.onRemove,
   });
 
+  final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
   final VoidCallback onEdit;
   final VoidCallback onLyrics;
@@ -198,6 +209,7 @@ Map<String, VoidCallback?> _songActions(
   LocalLibraryExplorerSong song,
   _SongMenuCallbacks menu,
 ) => {
+  if (song.playable && menu.onPlayNext != null) '下一首播放': menu.onPlayNext,
   if (song.playable) '加入播放队列': menu.onEnqueue,
   if (song.playable) '编辑资料与封面': menu.onEdit,
   if (song.playable) (song.hasLyrics ? '打开歌词' : '导入歌词'): menu.onLyrics,
@@ -211,6 +223,7 @@ class _ExplorerCard extends StatelessWidget {
   final LocalLibraryExplorerSong song;
   final bool compact;
   final VoidCallback onPlay;
+  final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
   final VoidCallback onEdit;
   final VoidCallback onLyrics;
@@ -222,6 +235,7 @@ class _ExplorerCard extends StatelessWidget {
     required this.song,
     required this.compact,
     required this.onPlay,
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onEdit,
     required this.onLyrics,
@@ -249,6 +263,7 @@ class _ExplorerCard extends StatelessWidget {
       title: song.title,
       titleTrailing: _SongMenu(
         song: song,
+        onPlayNext: onPlayNext,
         onEnqueue: onEnqueue,
         onEdit: onEdit,
         onLyrics: onLyrics,
@@ -268,6 +283,7 @@ class _ExplorerCard extends StatelessWidget {
   Map<String, VoidCallback?> get semanticActions => _songActions(
     song,
     _SongMenuCallbacks(
+      onPlayNext: onPlayNext,
       onEnqueue: onEnqueue,
       onEdit: onEdit,
       onLyrics: onLyrics,
@@ -280,6 +296,7 @@ class _ExplorerCard extends StatelessWidget {
 
 class _SongMenu extends StatelessWidget {
   final LocalLibraryExplorerSong song;
+  final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
   final VoidCallback onEdit;
   final VoidCallback onLyrics;
@@ -289,6 +306,7 @@ class _SongMenu extends StatelessWidget {
 
   const _SongMenu({
     required this.song,
+    this.onPlayNext,
     required this.onEnqueue,
     required this.onEdit,
     required this.onLyrics,
@@ -302,6 +320,9 @@ class _SongMenu extends StatelessWidget {
     return PopupMenuButton<String>(
       onSelected: (value) {
         switch (value) {
+          case 'play_next':
+            onPlayNext?.call();
+            return;
           case 'queue':
             onEnqueue();
             return;
@@ -323,6 +344,8 @@ class _SongMenu extends StatelessWidget {
         }
       },
       itemBuilder: (_) => [
+        if (song.playable && onPlayNext != null)
+          const PopupMenuItem(value: 'play_next', child: Text('下一首播放')),
         if (song.playable)
           const PopupMenuItem(value: 'queue', child: Text('加入播放队列')),
         if (song.playable)

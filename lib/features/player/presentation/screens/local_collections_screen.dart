@@ -201,6 +201,17 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     await _session.setQueue(playable, startIndex: startIndex);
   }
 
+  Future<void> _playNext(LocalCollectionSong song) async {
+    final item = song.playbackItem;
+    if (item == null) return;
+    final session = _session;
+    if (session is QueueErgonomicsController) {
+      await (session as QueueErgonomicsController).playNext(item);
+    } else {
+      await session.enqueue(item);
+    }
+  }
+
   Future<void> _enqueue(LocalCollectionSong song) async {
     final item = song.playbackItem;
     if (item == null) return;
@@ -464,6 +475,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
                 trailing: FavoriteCollectionSongActions(
                   compact: spec.isCompactOrMedium,
                   canPlay: song.playbackItem != null,
+                  onPlayNext: () => _playNext(song),
                   onEnqueue: () => _enqueue(song),
                   onRemoveFavorite: () => _removeFavorite(song),
                   onAddToPlaylist: () => _addFavoriteToPlaylist(song),
@@ -570,6 +582,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
                           index: index,
                           compact: spec.isCompactOrMedium,
                           canPlay: song.playbackItem != null,
+                          onPlayNext: () => _playNext(song),
                           onEnqueue: () => _enqueue(song),
                           onRemove: () => _removeFromPlaylist(playlist, song),
                         ),
