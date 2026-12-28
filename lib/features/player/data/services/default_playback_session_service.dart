@@ -16,7 +16,14 @@ import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/automatic_accompaniment.dart';
 
 class DefaultPlaybackSessionService
-    implements PlaybackSessionService, ActiveProjectPlaybackSourceUpdater {
+    implements
+        PlaybackSessionService,
+        ActiveProjectPlaybackSourceUpdater,
+        QueueErgonomicsController {
+  /// Upper bound on tracks restored from a persisted queue on startup
+  /// (inspired by Finamp), preventing unbounded queues from stalling launch.
+  static const int maxRestoredQueueLength = 500;
+
   final AudioPlayerService _audioPlayer;
   final PlayHistoryRepository? _playHistoryRepository;
   final LocalMediaMetadataRepository? _localMediaMetadataRepository;
@@ -38,6 +45,10 @@ class DefaultPlaybackSessionService
   Duration? _pendingResumePosition;
   String? _loadedItemId;
   List<String>? _unshuffledOrder;
+  String? _playNextAnchorTrackId;
+  int _playNextInsertedCount = 0;
+  ({List<PlaybackItem> queue, int currentIndex, List<String>? unshuffledOrder})?
+  _undoQueueSnapshot;
 
   DefaultPlaybackSessionService(
     this._audioPlayer, {
@@ -132,8 +143,12 @@ class DefaultPlaybackSessionService
       if (snapshot == null || snapshot.state.queue.isEmpty) return;
 
       final originalCurrentId = snapshot.state.currentItem?.id;
+      final boundedQueue = _boundedRestorableSlice(
+        snapshot.state.queue,
+        snapshot.state.currentIndex,
+      );
       final restored = <PlaybackItem>[];
-      for (final item in snapshot.state.queue) {
+      for (final item in boundedQueue) {
         if (!await _isRestorable(item)) continue;
         restored.add(await _withLocalMediaMetadata(item));
       }
@@ -583,6 +598,7 @@ class DefaultPlaybackSessionService
     }
     final currentId = resolvedItems[safeIndex].id;
     final shuffledIndex = queue.indexWhere((item) => item.id == currentId);
+    _resetPlayNextCursor();
     _emit(
       _state.copyWith(
         queue: List<PlaybackItem>.unmodifiable(queue),
@@ -591,6 +607,131 @@ class DefaultPlaybackSessionService
     );
     _handledCompletion = false;
     await _loadCurrent();
+  }
+
+  static List<PlaybackItem> _boundedRestorableSlice(
+    List<PlaybackItem> queue,
+    int currentIndex,
+  ) {
+    if (queue.length <= maxRestoredQueueLength) return queue;
+    final clampedIndex = currentIndex.clamp(0, queue.length - 1).toInt();
+    final half = maxRestoredQueueLength ~/ 2;
+    var start = clampedIndex - half;
+    if (start < 0) start = 0;
+    var end = start + maxRestoredQueueLength;
+    if (end > queue.length) {
+      end = queue.length;
+      start = end - maxRestoredQueueLength;
+    }
+    return queue.sublist(start, end);
+  }
+
+  void _resetPlayNextCursor() {
+    _playNextAnchorTrackId = null;
+    _playNextInsertedCount = 0;
+  }
+
+  void _captureUndoSnapshot() {
+    if (_state.queue.isEmpty) return;
+    _undoQueueSnapshot = (
+      queue: List<PlaybackItem>.unmodifiable(_state.queue),
+      currentIndex: _state.currentIndex,
+      unshuffledOrder: _unshuffledOrder == null
+          ? null
+          : List<String>.unmodifiable(_unshuffledOrder!),
+    );
+  }
+
+  @override
+  bool get canUndoQueueChange => _undoQueueSnapshot != null;
+
+  @override
+  Future<bool> undoLastQueueChange() async {
+    await _awaitRestore();
+    final snapshot = _undoQueueSnapshot;
+    if (snapshot == null) return false;
+    _undoQueueSnapshot = null;
+    _resetPlayNextCursor();
+    final previousCurrentId = _state.currentItem?.id;
+    _unshuffledOrder = snapshot.unshuffledOrder == null
+        ? null
+        : List<String>.from(snapshot.unshuffledOrder!);
+    _emit(
+      _state.copyWith(
+        queue: snapshot.queue,
+        currentIndex: snapshot.currentIndex,
+      ),
+    );
+    final restoredCurrent = _state.currentItem;
+    if (restoredCurrent != null && restoredCurrent.id != previousCurrentId) {
+      _handledCompletion = false;
+      await _loadCurrent(autoplay: false);
+    }
+    _scheduleSessionPersist();
+    return true;
+  }
+
+  @override
+  Future<void> playNext(PlaybackItem item) async {
+    await _awaitRestore();
+    final resolved = await _withLocalMediaMetadata(item);
+    final queue = List<PlaybackItem>.from(_state.queue);
+    if (queue.isEmpty || _state.currentIndex < 0) {
+      _resetPlayNextCursor();
+      await playItem(resolved);
+      return;
+    }
+
+    final currentItem = _state.currentItem!;
+    if (resolved.id == currentItem.id) return;
+
+    if (_playNextAnchorTrackId != currentItem.id) {
+      _playNextAnchorTrackId = currentItem.id;
+      _playNextInsertedCount = 0;
+    }
+
+    final existingIndex = queue.indexWhere((entry) => entry.id == resolved.id);
+    var currentIndex = _state.currentIndex;
+    if (existingIndex >= 0) {
+      queue.removeAt(existingIndex);
+      if (existingIndex < currentIndex) {
+        currentIndex--;
+      } else if (existingIndex > currentIndex &&
+          existingIndex <= currentIndex + _playNextInsertedCount) {
+        _playNextInsertedCount = (_playNextInsertedCount - 1).clamp(
+          0,
+          queue.length,
+        );
+      }
+    }
+
+    final insertIndex = (currentIndex + 1 + _playNextInsertedCount).clamp(
+      0,
+      queue.length,
+    );
+    queue.insert(insertIndex, resolved);
+    _playNextInsertedCount++;
+
+    if (_state.shuffleEnabled) {
+      _unshuffledOrder ??= _state.queue.map((entry) => entry.id).toList();
+      _unshuffledOrder!.remove(resolved.id);
+      final anchorPos = _unshuffledOrder!.indexOf(currentItem.id);
+      final unshuffledInsert = anchorPos < 0
+          ? _unshuffledOrder!.length
+          : (anchorPos + _playNextInsertedCount).clamp(
+              0,
+              _unshuffledOrder!.length,
+            );
+      _unshuffledOrder!.insert(unshuffledInsert, resolved.id);
+    }
+
+    _emit(
+      _state.copyWith(
+        queue: List<PlaybackItem>.unmodifiable(queue),
+        currentIndex: currentIndex,
+      ),
+    );
+    _scheduleSessionPersist();
   }
 
   @override
@@ -721,6 +862,8 @@ class DefaultPlaybackSessionService
     await _awaitRestore();
     if (index < 0 || index >= _state.queue.length) return;
 
+    _captureUndoSnapshot();
+    _resetPlayNextCursor();
     final queue = List<PlaybackItem>.from(_state.queue);
     final removed = queue[index];
     final removingCurrent = index == _state.currentIndex;
@@ -798,6 +941,8 @@ class DefaultPlaybackSessionService
   @override
   Future<void> clearQueue({bool keepCurrent = true}) async {
     await _awaitRestore();
+    _captureUndoSnapshot();
+    _resetPlayNextCursor();
     final current = _state.currentItem;
     if (keepCurrent && current != null) {
       if (_state.shuffleEnabled) _unshuffledOrder = <String>[current.id];

@@ -27,6 +27,7 @@ import '../services/reference_alignment_restore_service.dart';
 import '../services/reference_slot_replacement_resolver.dart';
 import '../services/reference_timeline_completion_service.dart';
 import 'apply_reference_alignment_use_case.dart';
+import 'lyric_anchor_gap_analyzer.dart';
 import 'one_click_proofread_use_case.dart';
 import 'proofread_proposal.dart';
 
@@ -579,6 +580,10 @@ class AgentAdjudicationTools {
       completionPlan: completion,
       protectedLineIndices: protected,
     );
+    final anchorGapReport = const LyricAnchorGapAnalyzer().analyze(
+      draft: withIds,
+      alignment: plan.alignment,
+    );
 
     return <String, dynamic>{
       'candidateKey': candidateKey,
@@ -588,6 +593,7 @@ class AgentAdjudicationTools {
       'accepted': match.accepted,
       'timingOffsetMs': match.timingOffset?.inMilliseconds,
       'timingDropped': match.timingDropped,
+      'anchorGapSummary': anchorGapReport.toSummaryJson(),
       'slotActions': [
         for (final action in resolution.actions)
           <String, dynamic>{

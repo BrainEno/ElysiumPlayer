@@ -4,6 +4,7 @@ import '../../lyrics/domain/services/lyric_file_import_service.dart';
 import '../../project/domain/repositories/project_repository.dart';
 import '../domain/repositories/local_media_collection_repository.dart';
 import '../domain/repositories/local_media_metadata_repository.dart';
+import '../domain/services/ab_loop_service.dart';
 import '../domain/services/audio_path_canonicalizer.dart';
 import '../domain/services/audio_player_service.dart';
 import '../domain/services/audio_preview_service.dart';
@@ -80,6 +81,9 @@ class NowPlayingDependencies {
   /// Optional app-scoped sleep timer; null hides the sleep timer button.
   final SleepTimerService? sleepTimer;
 
+  /// Optional app-scoped A-B section repeat service; null hides the A-B button.
+  final AbLoopService? abLoop;
+
   const NowPlayingDependencies({
     required this.playbackSession,
     required this.audioPlayer,
@@ -87,6 +91,7 @@ class NowPlayingDependencies {
     required this.localCollectionRepository,
     required this.immersiveKtv,
     this.sleepTimer,
+    this.abLoop,
   });
 }
 

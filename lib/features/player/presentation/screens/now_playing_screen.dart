@@ -6,6 +6,7 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../domain/models/playback_state.dart';
+import '../../domain/services/ab_loop_service.dart';
 import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/playback_lyrics_availability.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
@@ -193,6 +194,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   @override
   Widget build(BuildContext context) {
     final sleepTimer = widget.dependencies.sleepTimer;
+    final abLoop = widget.dependencies.abLoop;
     return StreamBuilder<PlaybackSessionState>(
       stream: _session.stateStream,
       initialData: _session.currentState,
@@ -206,6 +208,43 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             backgroundColor: AppColors.bgBase,
             title: const Text('正在播放'),
             actions: [
+              if (item != null && abLoop != null)
+                StreamBuilder<AbLoopState>(
+                  stream: abLoop.stateStream,
+                  initialData: abLoop.currentState,
+                  builder: (context, abSnap) {
+                    final abState = abSnap.data ?? abLoop.currentState;
+                    final tooltip = switch (abState.phase) {
+                      AbLoopPhase.inactive => '设置 A-B 复读起点 A',
+                      AbLoopPhase.pointASet => '设置 A-B 复读终点 B',
+                      AbLoopPhase.active => '取消 A-B 复读',
+                    };
+                    if (abState.hasPointA) {
+                      return TextButton.icon(
+                        key: const ValueKey('now-playing:ab-loop'),
+                        onPressed: abLoop.toggleAtCurrentPosition,
+                        icon: Icon(
+                          Icons.repeat_rounded,
+                          size: 18,
+                          color: AppColors.accent,
+                        ),
+                        label: Text(
+                          abState.shortLabel,
+                          style: TextStyle(
+                            color: AppColors.accent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      );
+                    }
+                    return IconButton(
+                      key: const ValueKey('now-playing:ab-loop'),
+                      onPressed: abLoop.toggleAtCurrentPosition,
+                      tooltip: tooltip,
+                      icon: const Icon(Icons.repeat_rounded),
+                    );
+                  },
+                ),
               if (item != null && sleepTimer != null)
                 StreamBuilder<SleepTimerState>(
                   stream: sleepTimer.stateStream,

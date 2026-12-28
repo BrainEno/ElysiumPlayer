@@ -33,6 +33,15 @@ class OnlineLyricCandidate {
   /// otherwise. Credits and metadata are removed later by the sanitizer.
   final String lyricText;
 
+  /// Optional translated lyric track (e.g. NetEase `tlyric`).
+  final String? translationLyricText;
+
+  /// Optional romanization / pronunciation track (e.g. NetEase `romalrc`).
+  final String? romanizationLyricText;
+
+  /// Optional curated word-level TTML (e.g. from `amll-ttml-db`).
+  final String? ttmlLyricText;
+
   const OnlineLyricCandidate({
     required this.source,
     required this.sourceId,
@@ -40,7 +49,19 @@ class OnlineLyricCandidate {
     required this.artist,
     required this.lyricText,
     this.duration,
+    this.translationLyricText,
+    this.romanizationLyricText,
+    this.ttmlLyricText,
   });
+
+  bool get hasTranslation =>
+      translationLyricText != null && translationLyricText!.trim().isNotEmpty;
+
+  bool get hasRomanization =>
+      romanizationLyricText != null && romanizationLyricText!.trim().isNotEmpty;
+
+  bool get hasWordSyncTtml =>
+      ttmlLyricText != null && ttmlLyricText!.trim().isNotEmpty;
 
   /// "歌名 - 歌手 · 来源", as shown in the result dialog.
   String get displayName {

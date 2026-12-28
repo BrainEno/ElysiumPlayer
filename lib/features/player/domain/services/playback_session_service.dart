@@ -128,6 +128,23 @@ abstract interface class ActiveProjectPlaybackSourceUpdater {
   });
 }
 
+/// Optional capability for ergonomic queue operations:
+/// - "Insert After Latest Inserted" (`playNext`) preserving natural FIFO order
+///   across consecutive "play next" insertions (inspired by Namida).
+/// - Single-slot undo for destructive queue edits (`clearQueue` / `removeAt`).
+abstract interface class QueueErgonomicsController {
+  /// Inserts [item] immediately after the latest consecutive `playNext`
+  /// insertion (or right after the current item on the first call).
+  Future<void> playNext(PlaybackItem item);
+
+  /// Whether a destructive queue edit can currently be undone.
+  bool get canUndoQueueChange;
+
+  /// Restores the queue state captured before the last `clearQueue` or
+  /// `removeAt` call. Returns `true` when restored.
+  Future<bool> undoLastQueueChange();
+}
+
 abstract class PlaybackSessionService {
   Stream<PlaybackSessionState> get stateStream;
   PlaybackSessionState get currentState;
