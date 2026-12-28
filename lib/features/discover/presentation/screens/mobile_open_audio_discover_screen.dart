@@ -7,10 +7,13 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_artwork.dart';
 import '../../../transfer/domain/models/unified_download_task.dart';
+import '../../data/services/composite_music_discovery_service.dart';
 import '../../domain/models/open_audio_models.dart';
+import '../../domain/services/music_resource_provider.dart';
 import '../discover_dependencies.dart';
 import '../widgets/collector_wishlist_sheet.dart';
 import '../widgets/open_audio_release_sheet.dart';
+import '../widgets/playlist_auto_download_sheet.dart';
 import '../widgets/resource_import_sheet.dart';
 import '../widgets/unified_downloads_sheet.dart';
 
@@ -295,6 +298,32 @@ class _MobileOpenAudioDiscoverScreenState
     );
   }
 
+  List<MusicResourceProvider> get _downloadableProviders {
+    final service = widget.dependencies.discoveryService;
+    if (service is CompositeMusicDiscoveryService) {
+      return service.providers
+          .where((p) => p.providerId != 'radio_browser')
+          .toList(growable: false);
+    }
+    return const <MusicResourceProvider>[];
+  }
+
+  Future<void> _openPlaylistAutoDownload() async {
+    final downloadableProviders = _downloadableProviders;
+    if (downloadableProviders.isEmpty) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.bgSurface,
+      builder: (_) => PlaylistAutoDownloadSheet(
+        providers: downloadableProviders,
+        localLibrary: widget.dependencies.localLibrary,
+        wishlistStore: widget.dependencies.collectorWishlistStore,
+      ),
+    );
+  }
+
   Future<void> _openDownloads() async {
     final manager = widget.dependencies.downloadManager;
     if (manager == null) return;
@@ -319,6 +348,12 @@ class _MobileOpenAudioDiscoverScreenState
         backgroundColor: AppColors.bgBase,
         title: const Text('音频资源发现'),
         actions: [
+          if (_downloadableProviders.isNotEmpty)
+            IconButton(
+              tooltip: '导入歌单自动下载',
+              onPressed: _openPlaylistAutoDownload,
+              icon: const Icon(Icons.download_for_offline_rounded),
+            ),
           if (widget.dependencies.collectorWishlistStore != null)
             IconButton(
               tooltip: '收藏清单 / CSV 匹配',
