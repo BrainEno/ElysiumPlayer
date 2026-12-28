@@ -154,6 +154,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
       throw const TranscriptionException('识别环境正在安装，请稍候');
     }
 
+    _installingModels = true;
     _transfer.reset();
     _delegateProgressBase = 0;
     // The manifest cache is intentionally scoped to one installation attempt:
@@ -175,7 +176,6 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         await _preflightRuntimeBundle(prepared, resolved.profile);
         _throwIfCancelled();
 
-        _installingModels = true;
         _delegateProgressBase = 0.62;
         final root = await _managedRoot();
 
@@ -212,7 +212,6 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
           qwenModelPath: qwenPath,
           qwenAlignerModelPath: alignerPath,
         );
-        _installingModels = false;
       }
 
       final installed = await delegate.installRecommended(prepared);
@@ -323,9 +322,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         _emit(
           component,
           endProgress,
-          verification.hasIntegrityMarker
-              ? '${_modelLabel(modelId)} 已通过本地 SHA-256 校验，将直接复用，不会下载'
-              : '${_modelLabel(modelId)} 已在本机找到，无需重复下载',
+          _describeVerifiedReuse(modelId, verification),
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
         return configuredPath;
@@ -361,7 +358,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         _emit(
           component,
           endProgress,
-          '${_modelLabel(modelId)} 已通过本地 SHA-256 校验，将直接复用，不会下载',
+          _describeVerifiedReuse(modelId, verification),
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
         return managed.path;
@@ -430,6 +427,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     final directory = _modelDirectory(root, modelId);
     await directory.create(recursive: true);
     final verifiedFiles = <Map<String, Object?>>[];
+    final missingSha256Files = <String>[];
     var downloadedAnyFile = false;
 
     for (var index = 0; index < files.length; index++) {
@@ -519,7 +517,9 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         _emit(
           component,
           progress,
-          '已校验并复用 ${_modelLabel(modelId)} · ${index + 1}/${files.length}（未下载）',
+          metadata.sha256 != null
+              ? '已校验并复用 ${_modelLabel(modelId)} · ${index + 1}/${files.length}（未下载）'
+              : '已按文件大小复用 ${_modelLabel(modelId)} · ${index + 1}/${files.length}（远端缺少可信 SHA-256，未下载）',
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
       } else {
@@ -641,6 +641,9 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         }
       }
 
+      if (metadata.sha256 == null) {
+        missingSha256Files.add(fileName);
+      }
       verifiedFiles.add({'name': fileName, ...metadata.toJson()});
     }
 
@@ -663,12 +666,15 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
       throw TranscriptionException('${_modelLabel(modelId)} 完整性记录写入后检查失败');
     }
 
+    final sha256Note = missingSha256Files.isEmpty
+        ? ''
+        : '（${missingSha256Files.join('、')} 缺少可信 SHA-256，仅完成文件大小校验）';
     _emit(
       component,
       endProgress,
       downloadedAnyFile
-          ? '${_modelLabel(modelId)} 已补齐缺失/不匹配文件并通过完整性校验'
-          : '${_modelLabel(modelId)} 已校验并复用本地文件，未下载模型文件',
+          ? '${_modelLabel(modelId)} 已补齐缺失/不匹配文件并通过完整性校验$sha256Note'
+          : '${_modelLabel(modelId)} 已校验并复用本地文件，未下载模型文件$sha256Note',
       phase: downloadedAnyFile
           ? AsrRuntimeInstallPhase.verifying
           : AsrRuntimeInstallPhase.checkingExisting,
@@ -822,8 +828,22 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     }
   }
 
-  Future<({bool hasIntegrityMarker, String? failedFile})>
-  _verifyModelMarkerHashes({
+  String _describeVerifiedReuse(
+    String modelId,
+    ModelMarkerVerificationResult verification,
+  ) {
+    final label = _modelLabel(modelId);
+    if (verification.allFilesSha256Verified) {
+      return '$label 已通过本地 SHA-256 校验，将直接复用，不会下载';
+    }
+    if (verification.hasIntegrityMarker) {
+      final missing = verification.missingSha256Files.join('、');
+      return '$label 已通过文件大小校验（$missing 缺少可信 SHA-256，未宣称 SHA-256 通过），将复用本地文件';
+    }
+    return '$label 已在本机找到（无完整性标记，未执行 SHA-256 校验），无需重复下载';
+  }
+
+  Future<ModelMarkerVerificationResult> _verifyModelMarkerHashes({
     required String path,
     required String modelId,
     required AsrRuntimeComponent component,

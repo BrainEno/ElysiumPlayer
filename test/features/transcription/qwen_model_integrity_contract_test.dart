@@ -119,8 +119,8 @@ void main() {
       contains('final expectedSha256 = metadata.sha256'),
     );
     expect(
-      integrityVerifierSource,
-      contains('verifyFileSha256(file, expectedSha256)'),
+      integrityVerifierSource.replaceAll(RegExp(r'\s+'), ''),
+      contains('verifyFileSha256(file,expectedSha256,'),
     );
     expect(source, contains('未通过 SHA-256 校验；将只重新下载不匹配的文件'));
     expect(source, contains('已校验并复用'));

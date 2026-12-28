@@ -52,6 +52,7 @@ class ManagedAsrArchiveVerifier {
     TranscriptionProfilePreference profile, {
     required String proxyOverride,
   }) async {
+    transfer.throwIfRequested();
     final assetName = runtimeAssetName(profile);
     final uri = releaseMetadataUriBuilder(runtimeReleaseTag);
     final client = await httpClientFactory.create(manualProxy: proxyOverride);
@@ -59,6 +60,7 @@ class ManagedAsrArchiveVerifier {
     transfer.track(client);
 
     try {
+      transfer.throwIfRequested();
       final request = await client.getUrl(uri);
       transfer.track(client, request);
       request.headers.set(
@@ -111,6 +113,7 @@ class ManagedAsrArchiveVerifier {
     required String sha256,
     void Function()? onCheckingExisting,
   }) async {
+    transfer.throwIfRequested();
     try {
       if (!await archive.exists()) return false;
       if (await archive.length() != sizeBytes) {
@@ -192,7 +195,11 @@ class ManagedAsrArchiveVerifier {
   }
 
   Future<bool> verifySha256(String path, String expected) async {
-    return verifyFileSha256(File(path), expected);
+    return verifyFileSha256(
+      File(path),
+      expected,
+      checkCancelled: transfer.throwIfRequested,
+    );
   }
 
   Future<bool> validWhisperModel(String path, {bool verifyHash = false}) async {

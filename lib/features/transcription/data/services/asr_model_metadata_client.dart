@@ -64,7 +64,14 @@ class AsrModelMetadataClient {
   }) async {
     Object? huggingFaceError;
     try {
-      return await fetchHuggingFaceModelFileMetadata(
+      final hfMetadata = await fetchHuggingFaceModelFileMetadata(
+        modelId: modelId,
+        fileName: fileName,
+        proxyOverride: proxyOverride,
+      );
+      if (hfMetadata.sha256 != null) return hfMetadata;
+      return await _tryEnrichTrustedSha256FromModelScope(
+        hfMetadata: hfMetadata,
         modelId: modelId,
         fileName: fileName,
         proxyOverride: proxyOverride,
@@ -91,17 +98,46 @@ class AsrModelMetadataClient {
     }
   }
 
+  Future<HuggingFaceFileMetadata> _tryEnrichTrustedSha256FromModelScope({
+    required HuggingFaceFileMetadata hfMetadata,
+    required String modelId,
+    required String fileName,
+    required String proxyOverride,
+  }) async {
+    try {
+      final mirror = await fetchModelScopeFileMetadata(
+        modelId: modelId,
+        fileName: fileName,
+        proxyOverride: proxyOverride,
+      );
+      if (mirror.sizeBytes == hfMetadata.sizeBytes && mirror.sha256 != null) {
+        return HuggingFaceFileMetadata(
+          etag: hfMetadata.etag,
+          sizeBytes: hfMetadata.sizeBytes,
+          sha256: mirror.sha256,
+          source: hfMetadata.source,
+        );
+      }
+      return hfMetadata;
+    } catch (_) {
+      transfer.throwIfRequested();
+      return hfMetadata;
+    }
+  }
+
   Future<HuggingFaceFileMetadata> fetchHuggingFaceModelFileMetadata({
     required String modelId,
     required String fileName,
     required String proxyOverride,
   }) async {
+    transfer.throwIfRequested();
     final uri = downloadEndpoints.huggingFaceFileUri(modelId, fileName);
     final client = await httpClientFactory.create(manualProxy: proxyOverride);
     client.userAgent = 'LyricForge/1.0';
     transfer.track(client);
 
     try {
+      transfer.throwIfRequested();
       final request = await client.headUrl(uri);
       transfer.track(client, request);
       request.followRedirects = false;
@@ -182,12 +218,14 @@ class AsrModelMetadataClient {
     required String modelId,
     required String proxyOverride,
   }) async {
+    transfer.throwIfRequested();
     final uri = downloadEndpoints.modelScopeManifestUri(modelId);
     final client = await httpClientFactory.create(manualProxy: proxyOverride);
     client.userAgent = 'LyricForge/1.0';
     transfer.track(client);
 
     try {
+      transfer.throwIfRequested();
       final request = await client.getUrl(uri);
       transfer.track(client, request);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');

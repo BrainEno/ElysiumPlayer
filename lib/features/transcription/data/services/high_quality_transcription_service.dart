@@ -2079,14 +2079,14 @@ class HighQualityTranscriptionService implements TranscriptionService {
     var start = secondary.startTime;
     var end = secondary.endTime;
     for (final primary in primaryLines) {
-      if (primary.startTime < start &&
+      if (primary.startTime <= start &&
           primary.endTime > start &&
           primary.endTime < end) {
         start = primary.endTime;
       }
       if (primary.startTime > start &&
           primary.startTime < end &&
-          primary.endTime > end) {
+          primary.endTime >= end) {
         end = primary.startTime;
       }
     }
