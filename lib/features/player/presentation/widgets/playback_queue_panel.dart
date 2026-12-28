@@ -15,7 +15,7 @@ import 'playback_mode_controls.dart';
 import 'playback_queue_semantics.dart';
 import 'playback_queue_playlist_action.dart';
 
-class PlaybackQueuePanel extends StatelessWidget {
+class PlaybackQueuePanel extends StatefulWidget {
   final PlaybackSessionService session;
   final PlaybackSessionState? sessionState;
 
@@ -36,6 +36,19 @@ class PlaybackQueuePanel extends StatelessWidget {
     this.showBorder = true,
   });
 
+  @override
+  State<PlaybackQueuePanel> createState() => _PlaybackQueuePanelState();
+}
+
+class _PlaybackQueuePanelState extends State<PlaybackQueuePanel> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   Future<void> _saveQueue(
     BuildContext context,
     PlaybackSessionState state,
@@ -46,7 +59,7 @@ class PlaybackQueuePanel extends StatelessWidget {
     final result = await savePlaybackQueueToPlaylist(
       host,
       state,
-      repository: collectionRepository,
+      repository: widget.collectionRepository,
     );
     if (!host.mounted || result == null) return;
 
@@ -62,15 +75,30 @@ class PlaybackQueuePanel extends StatelessWidget {
     );
   }
 
+  void _locateCurrent(PlaybackSessionState state) {
+    if (state.currentIndex < 0 || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    const estimatedRowExtent = 56.0;
+    final rawOffset =
+        state.currentIndex * estimatedRowExtent -
+        (position.viewportDimension * 0.35);
+    final target = rawOffset.clamp(0.0, position.maxScrollExtent).toDouble();
+    _scrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final providedState = sessionState;
+    final providedState = widget.sessionState;
     if (providedState != null) {
       return _buildForState(context, providedState);
     }
     return StreamBuilder<PlaybackSessionState>(
-      stream: session.stateStream,
-      initialData: session.currentState,
+      stream: widget.session.stateStream,
+      initialData: widget.session.currentState,
       builder: (context, snapshot) => _buildForState(
         context,
         snapshot.data ?? const PlaybackSessionState(),
@@ -82,34 +110,53 @@ class PlaybackQueuePanel extends StatelessWidget {
     BuildContext context,
     PlaybackSessionState state,
     int index,
-  ) => _removeQueueItemWithUndo(context, session, state, index);
+  ) => _removeQueueItemWithUndo(context, widget.session, state, index);
 
   void _clearWithUndo(
     BuildContext context,
     PlaybackSessionState state, {
     required bool keepCurrent,
-  }) => _clearQueueWithUndo(context, session, state, keepCurrent: keepCurrent);
+  }) => _clearQueueWithUndo(
+    context,
+    widget.session,
+    state,
+    keepCurrent: keepCurrent,
+  );
+
+  void _deduplicateWithUndo(BuildContext context, PlaybackSessionState state) =>
+      _deduplicateQueueWithUndo(context, widget.session, state);
 
   Widget _buildForState(BuildContext context, PlaybackSessionState state) {
     final savableQueueCount = localQueuePlaylistPaths(state).length;
-    final ergonomics = session is QueueErgonomicsController
-        ? session as QueueErgonomicsController
+    final duplicateCount = findDuplicateQueueIndices(state).length;
+    final ergonomics = widget.session is QueueErgonomicsController
+        ? widget.session as QueueErgonomicsController
         : null;
     final canUndo = ergonomics?.canUndoQueueChange ?? false;
+    final canLocateCurrent = state.currentIndex >= 0 && state.queue.length > 1;
     return Container(
-      height: height,
+      height: widget.height,
       decoration: BoxDecoration(
         color: AppColors.bgElevated,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
-        border: showBorder ? Border.all(color: AppColors.borderMuted) : null,
+        border: widget.showBorder
+            ? Border.all(color: AppColors.borderMuted)
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
           _QueueHeader(
-            session: session,
+            session: widget.session,
             state: state,
-            allowClearAll: allowClearAll,
+            allowClearAll: widget.allowClearAll,
+            duplicateCount: duplicateCount,
+            onLocateCurrent: canLocateCurrent
+                ? () => _locateCurrent(state)
+                : null,
+            onDeduplicate: duplicateCount > 0
+                ? () => _deduplicateWithUndo(context, state)
+                : null,
             onUndoQueueChange: canUndo
                 ? () => ergonomics!.undoLastQueueChange()
                 : null,
@@ -119,7 +166,7 @@ class PlaybackQueuePanel extends StatelessWidget {
             onClearUpcoming: state.upcomingCount > 0
                 ? () => _clearWithUndo(context, state, keepCurrent: true)
                 : null,
-            onClearAll: state.queue.isNotEmpty && allowClearAll
+            onClearAll: state.queue.isNotEmpty && widget.allowClearAll
                 ? () => _clearWithUndo(context, state, keepCurrent: false)
                 : null,
           ),
@@ -128,6 +175,7 @@ class PlaybackQueuePanel extends StatelessWidget {
             child: state.queue.isEmpty
                 ? const _EmptyQueue()
                 : ReorderableListView.builder(
+                    scrollController: _scrollController,
                     padding: const EdgeInsets.symmetric(
                       vertical: AppSpacing.xs,
                     ),
@@ -138,7 +186,7 @@ class PlaybackQueuePanel extends StatelessWidget {
                       if (newIndex < 0 || newIndex >= state.queue.length) {
                         return;
                       }
-                      session.moveItem(oldIndex, newIndex);
+                      widget.session.moveItem(oldIndex, newIndex);
                     },
                     itemBuilder: (context, index) {
                       final item = state.queue[index];
@@ -149,7 +197,7 @@ class PlaybackQueuePanel extends StatelessWidget {
                         isCurrent: index == state.currentIndex,
                         onPlay: () => runPlaybackActionWithFeedback(
                           context,
-                          () => session.playAt(index),
+                          () => widget.session.playAt(index),
                         ),
                         onRemove: () => _removeWithUndo(context, state, index),
                       );
@@ -160,6 +208,46 @@ class PlaybackQueuePanel extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Removes duplicate tracks from the queue and offers 撤销.
+Future<void> _deduplicateQueueWithUndo(
+  BuildContext context,
+  PlaybackSessionService session,
+  PlaybackSessionState state,
+) async {
+  final duplicateIndices = findDuplicateQueueIndices(state);
+  if (duplicateIndices.isEmpty) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final removed = [
+    for (final index in duplicateIndices)
+      (index: index, item: state.queue[index]),
+  ];
+  final int removedCount;
+  if (session is QueueErgonomicsController) {
+    removedCount = await (session as QueueErgonomicsController)
+        .deduplicateQueue();
+  } else {
+    for (final index in duplicateIndices.reversed) {
+      await session.removeAt(index);
+    }
+    removedCount = removed.length;
+  }
+  if (removedCount <= 0) return;
+  showUndoSnackBar(
+    messenger,
+    message: '已清理 $removedCount 首重复歌曲',
+    onUndo: () async {
+      if (session is QueueErgonomicsController &&
+          (session as QueueErgonomicsController).canUndoQueueChange) {
+        final restored = await (session as QueueErgonomicsController)
+            .undoLastQueueChange();
+        if (restored) return null;
+      }
+      await restoreQueueItems(session, removed);
+      return null;
+    },
+  );
 }
 
 /// Takes one song off the queue and offers 撤销 (D-064).
@@ -250,6 +338,9 @@ class _QueueHeader extends StatelessWidget {
   final PlaybackSessionService session;
   final PlaybackSessionState state;
   final bool allowClearAll;
+  final int duplicateCount;
+  final VoidCallback? onLocateCurrent;
+  final VoidCallback? onDeduplicate;
   final VoidCallback? onUndoQueueChange;
   final VoidCallback? onSaveQueue;
   final VoidCallback? onClearUpcoming;
@@ -259,6 +350,9 @@ class _QueueHeader extends StatelessWidget {
     required this.session,
     required this.state,
     required this.allowClearAll,
+    required this.duplicateCount,
+    required this.onLocateCurrent,
+    required this.onDeduplicate,
     required this.onUndoQueueChange,
     required this.onSaveQueue,
     required this.onClearUpcoming,
@@ -300,6 +394,7 @@ class _QueueHeader extends StatelessWidget {
                   onPressed: onUndoQueueChange,
                   icon: const Icon(Icons.undo_rounded),
                   iconSize: 20,
+                  visualDensity: VisualDensity.compact,
                 ),
               IconButton(
                 tooltip: onSaveQueue == null ? '当前队列没有可保存的本地歌曲' : '保存队列到播放列表',
@@ -321,17 +416,38 @@ class _QueueHeader extends StatelessWidget {
                   state.currentItem == null
                       ? '暂无歌曲'
                       : '${state.queue.length} 首 · 待播 ${state.upcomingCount} 首',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: AppColors.textTertiary,
                   ),
                 ),
               ),
+              if (onLocateCurrent != null)
+                IconButton(
+                  key: const ValueKey('queue-panel:locate-current'),
+                  tooltip: '定位当前播放',
+                  onPressed: onLocateCurrent,
+                  icon: const Icon(Icons.my_location_rounded),
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                ),
+              if (onDeduplicate != null)
+                IconButton(
+                  key: const ValueKey('queue-panel:deduplicate'),
+                  tooltip: '一键去重（清理 $duplicateCount 首重复）',
+                  onPressed: onDeduplicate,
+                  icon: const Icon(Icons.layers_clear_outlined),
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                ),
               TextButton(onPressed: onClearUpcoming, child: const Text('清空待播')),
               if (allowClearAll)
                 IconButton(
                   tooltip: '停止并清空全部',
                   onPressed: onClearAll,
                   icon: const Icon(Icons.delete_sweep_outlined),
+                  visualDensity: VisualDensity.compact,
                 ),
             ],
           ),

@@ -7,6 +7,7 @@ import '../../../../core/navigation/app_chrome_controller.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_error_state.dart';
+import '../../../project/domain/models/lyric_timing.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/ktv_recording_session.dart';
@@ -21,6 +22,7 @@ import '../../domain/services/ktv_take_history_store.dart';
 import '../../domain/services/playback_lyrics_project_resolver.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../playback_screen_dependencies.dart';
+import '../widgets/bilingual_lyric_display.dart';
 import '../widgets/fullscreen_ktv_interaction_surface.dart';
 import '../widgets/fullscreen_ktv_lyric_stage.dart';
 import '../widgets/global_playback_shortcuts.dart';
@@ -59,6 +61,9 @@ class ImmersiveKtvScreen extends StatefulWidget {
   static const Key topScrimKey = ValueKey('immersive-ktv-top-scrim');
   static const Key bottomScrimKey = ValueKey('immersive-ktv-bottom-scrim');
   static const Key keyHintKey = ValueKey('immersive-ktv-key-hint');
+  static const Key bilingualToggleKey = ValueKey(
+    'immersive-ktv-bilingual-toggle',
+  );
 
   static const String exitTooltip = '退出全屏 KTV（Esc）';
 
@@ -84,6 +89,7 @@ class _ImmersiveKtvScreenState extends State<ImmersiveKtvScreen> {
   ProjectManifest? _project;
   Object? _error;
   int _loadGeneration = 0;
+  bool _showSecondary = true;
 
   @override
   void initState() {
@@ -289,14 +295,21 @@ class _ImmersiveKtvScreenState extends State<ImmersiveKtvScreen> {
             builder: (context, playbackSnapshot) {
               final session = sessionSnapshot.data ?? _session.currentState;
               final playback = playbackSnapshot.data ?? _audio.currentState;
+              final lyricDocument = _project?.lyricDocument;
+              final hasBilingual =
+                  _error == null &&
+                  lyricDocument != null &&
+                  !lyricDocument.isUntimed &&
+                  hasBilingualLyricLines(lyricDocument.lines);
               return Stack(
                 children: [
                   Positioned.fill(
                     child: _error == null
                         ? FullscreenKtvLyricStage(
-                            document: _project?.lyricDocument,
+                            document: lyricDocument,
                             position: playback.position,
                             isPlaying: playback.isPlaying,
+                            showSecondary: _showSecondary,
                           )
                         : AppErrorState(
                             key: ImmersiveKtvScreen.errorKey,
@@ -330,6 +343,10 @@ class _ImmersiveKtvScreenState extends State<ImmersiveKtvScreen> {
                     onPlayPause: _session.togglePlayPause,
                     onPrevious: _session.skipPrevious,
                     onNext: _session.skipNext,
+                    showBilingualToggle: hasBilingual,
+                    showSecondary: _showSecondary,
+                    onToggleSecondary: () =>
+                        setState(() => _showSecondary = !_showSecondary),
                     toolbar: KtvRecordingToolbar(
                       enabled: _project != null,
                       recordingService: _recording,
@@ -362,6 +379,9 @@ class _ControlLayer extends StatelessWidget {
   final VoidCallback onPlayPause;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
+  final bool showBilingualToggle;
+  final bool showSecondary;
+  final VoidCallback onToggleSecondary;
 
   /// Recording/history/microphone entry points, supplied by the screen.
   final Widget toolbar;
@@ -377,6 +397,9 @@ class _ControlLayer extends StatelessWidget {
     required this.onPlayPause,
     required this.onPrevious,
     required this.onNext,
+    required this.showBilingualToggle,
+    required this.showSecondary,
+    required this.onToggleSecondary,
     required this.toolbar,
     this.subtitle,
   });
@@ -452,6 +475,28 @@ class _ControlLayer extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (showBilingualToggle) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      Tooltip(
+                        message: showSecondary ? '隐藏双语副行' : '显示双语副行',
+                        child: TextButton.icon(
+                          key: ImmersiveKtvScreen.bilingualToggleKey,
+                          onPressed: onToggleSecondary,
+                          icon: Icon(
+                            showSecondary
+                                ? Icons.translate_rounded
+                                : Icons.subtitles_off_outlined,
+                            size: 18,
+                          ),
+                          label: Text(showSecondary ? '双语' : '仅原文'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: showSecondary
+                                ? AppColors.accent
+                                : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: AppSpacing.sm),
                     IconButton(
                       tooltip: ImmersiveKtvScreen.exitTooltip,

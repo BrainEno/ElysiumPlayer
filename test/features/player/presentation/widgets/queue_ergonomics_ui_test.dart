@@ -102,6 +102,143 @@ void main() {
     await tester.pump();
     expect(playNextCount, 1);
   });
+
+  testWidgets(
+    'PlaybackQueuePanel shows dedup button for duplicates, removes them, and supports undo',
+    (tester) async {
+      final dupA = PlaybackItem(
+        id: 'a-dup',
+        title: 'Song A (Copy)',
+        audioAsset: const AudioAsset(
+          originalPath: '/music/a.mp3',
+          format: 'mp3',
+        ),
+      );
+      final session = _FakeErgonomicsSession(
+        PlaybackSessionState(
+          queue: [_item('a', 'Song A'), _item('b', 'Song B'), dupA],
+          currentIndex: 2,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlaybackQueuePanel(
+              session: session,
+              collectionRepository: _UnusedCollectionRepository(),
+            ),
+          ),
+        ),
+      );
+
+      final dedupButton = find.byKey(const ValueKey('queue-panel:deduplicate'));
+      expect(dedupButton, findsOneWidget);
+
+      await tester.tap(dedupButton);
+      await tester.pumpAndSettle();
+
+      expect(session.deduplicateCalls, 1);
+      expect(session.currentState.queue.map((e) => e.id).toList(), [
+        'b',
+        'a-dup',
+      ]);
+      expect(session.currentState.currentIndex, 1);
+      expect(find.text('已清理 1 首重复歌曲'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('queue-panel:deduplicate')),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+
+      expect(session.undoCalls, 1);
+      expect(session.currentState.queue.length, 3);
+      expect(session.currentState.currentIndex, 2);
+    },
+  );
+
+  testWidgets(
+    'PlaybackQueuePanel locates current playing track in a scrollable queue',
+    (tester) async {
+      final items = [for (var i = 0; i < 25; i++) _item('t$i', 'Track $i')];
+      final session = _FakeErgonomicsSession(
+        PlaybackSessionState(queue: items, currentIndex: 20),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlaybackQueuePanel(
+              session: session,
+              height: 280,
+              collectionRepository: _UnusedCollectionRepository(),
+            ),
+          ),
+        ),
+      );
+
+      final locateButton = find.byKey(
+        const ValueKey('queue-panel:locate-current'),
+      );
+      expect(locateButton, findsOneWidget);
+      expect(find.text('Track 20'), findsNothing);
+
+      await tester.tap(locateButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Track 20'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PlaybackQueuePanel fits all header actions without overflow at 320px width',
+    (tester) async {
+      final dupA = PlaybackItem(
+        id: 'a-dup',
+        title: 'Song A Copy',
+        audioAsset: const AudioAsset(
+          originalPath: '/music/a.mp3',
+          format: 'mp3',
+        ),
+      );
+      final session = _FakeErgonomicsSession(
+        PlaybackSessionState(
+          queue: [_item('a', 'Song A'), _item('b', 'Song B'), dupA],
+          currentIndex: 0,
+        ),
+        canUndo: true,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 320,
+              child: PlaybackQueuePanel(
+                session: session,
+                allowClearAll: true,
+                collectionRepository: _UnusedCollectionRepository(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('queue-panel:locate-current')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('queue-panel:deduplicate')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('queue-panel:undo')), findsOneWidget);
+    },
+  );
 }
 
 class _FakeErgonomicsSession
@@ -109,6 +246,8 @@ class _FakeErgonomicsSession
   PlaybackSessionState _state;
   bool _canUndo;
   int undoCalls = 0;
+  int deduplicateCalls = 0;
+  PlaybackSessionState? _snapshot;
   final List<PlaybackItem> playNextItems = [];
   final StreamController<PlaybackSessionState> _controller =
       StreamController<PlaybackSessionState>.broadcast();
@@ -129,8 +268,36 @@ class _FakeErgonomicsSession
   Future<bool> undoLastQueueChange() async {
     undoCalls++;
     _canUndo = false;
+    if (_snapshot != null) {
+      _state = _snapshot!;
+      _snapshot = null;
+    }
     _controller.add(_state);
     return true;
+  }
+
+  @override
+  Future<int> deduplicateQueue() async {
+    deduplicateCalls++;
+    final duplicateIndices = findDuplicateQueueIndices(_state).toSet();
+    if (duplicateIndices.isEmpty) return 0;
+    _snapshot = _state;
+    final nextQueue = [
+      for (var i = 0; i < _state.queue.length; i++)
+        if (!duplicateIndices.contains(i)) _state.queue[i],
+    ];
+    final removedBefore = _state.currentIndex < 0
+        ? 0
+        : duplicateIndices.where((i) => i < _state.currentIndex).length;
+    _state = _state.copyWith(
+      queue: nextQueue,
+      currentIndex: _state.currentIndex < 0
+          ? -1
+          : _state.currentIndex - removedBefore,
+    );
+    _canUndo = true;
+    _controller.add(_state);
+    return duplicateIndices.length;
   }
 
   @override

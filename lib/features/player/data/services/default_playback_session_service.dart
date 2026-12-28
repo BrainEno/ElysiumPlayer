@@ -672,6 +672,58 @@ class DefaultPlaybackSessionService
   }
 
   @override
+  Future<int> deduplicateQueue() async {
+    await _awaitRestore();
+    final duplicateIndices = findDuplicateQueueIndices(_state);
+    if (duplicateIndices.isEmpty) return 0;
+
+    _captureUndoSnapshot();
+    _resetPlayNextCursor();
+
+    final duplicateSet = duplicateIndices.toSet();
+    final nextQueue = <PlaybackItem>[];
+    for (var index = 0; index < _state.queue.length; index++) {
+      if (!duplicateSet.contains(index)) {
+        nextQueue.add(_state.queue[index]);
+      }
+    }
+
+    final removedBeforeCurrent = _state.currentIndex < 0
+        ? 0
+        : duplicateIndices.where((index) => index < _state.currentIndex).length;
+    final nextCurrentIndex = _state.currentIndex < 0
+        ? -1
+        : (_state.currentIndex - removedBeforeCurrent)
+              .clamp(0, nextQueue.length - 1)
+              .toInt();
+
+    if (_unshuffledOrder != null) {
+      final remainingCounts = <String, int>{};
+      for (final item in nextQueue) {
+        remainingCounts[item.id] = (remainingCounts[item.id] ?? 0) + 1;
+      }
+      final filteredOrder = <String>[];
+      for (final id in _unshuffledOrder!) {
+        final count = remainingCounts[id] ?? 0;
+        if (count > 0) {
+          filteredOrder.add(id);
+          remainingCounts[id] = count - 1;
+        }
+      }
+      _unshuffledOrder = filteredOrder;
+    }
+
+    _emit(
+      _state.copyWith(
+        queue: List<PlaybackItem>.unmodifiable(nextQueue),
+        currentIndex: nextCurrentIndex,
+      ),
+    );
+    _scheduleSessionPersist();
+    return duplicateIndices.length;
+  }
+
+  @override
   Future<void> playNext(PlaybackItem item) async {
     await _awaitRestore();
     final resolved = await _withLocalMediaMetadata(item);
