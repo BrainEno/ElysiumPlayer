@@ -14,6 +14,10 @@
 </p>
 
 <p>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p>
   <a href="#why-elysium-player">Why Elysium</a> ·
   <a href="#built-in-mcp-ai-proofreading-workbench">MCP Workbench</a> ·
   <a href="#keyboard-first-lyric-studio">Lyric Studio</a> ·
