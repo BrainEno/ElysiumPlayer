@@ -5,6 +5,7 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../lyrics/domain/services/lyric_karaoke_timing_service.dart';
 import '../../../lyrics/domain/services/lyric_word_timing_service.dart';
 import '../../../project/domain/models/lyric_document.dart';
+import 'bilingual_lyric_display.dart';
 
 /// One display unit of a karaoke row and how much of it has been sung, from
 /// 0 (not yet) to 1 (done).
@@ -12,6 +13,10 @@ typedef KtvSungUnit = ({String text, double sung});
 
 /// Splits [line] into karaoke units (a Han character, a kana, a Latin word
 /// with its punctuation) and reports how far each one is sung at [position].
+///
+/// When [line.text] contains a newline-separated secondary track (translation
+/// or romanization), only the primary sung line is split and timed so karaoke
+/// sweep stays aligned with vocals.
 ///
 /// Real word timing (forced aligner, word-by-word tap-to-sync) places every
 /// unit where it was sung; without it the row's span is spread over the units
@@ -27,13 +32,17 @@ List<KtvSungUnit> ktvSungUnits(
   LyricKaraokeTimingService timing = const LyricKaraokeTimingService(),
   LyricWordTimingService wordTiming = const LyricWordTimingService(),
 }) {
-  final start = line.startTime;
-  var end = line.endTime;
+  final parts = splitBilingualLyricText(line.text);
+  final primaryLine = parts.hasSecondary
+      ? line.copyWith(text: parts.primary)
+      : line;
+  final start = primaryLine.startTime;
+  var end = primaryLine.endTime;
   if (end <= start && fallbackEnd != null) end = fallbackEnd;
   // Null when the row has no usable word timing (or no usable end).
-  final times = wordTiming.characterTimes(line);
+  final times = wordTiming.characterTimes(primaryLine);
   final syllables = timing.syllables(
-    line.text,
+    primaryLine.text,
     start,
     end,
     characterStarts: times == null
@@ -74,6 +83,8 @@ class KtvKaraokeLine extends StatefulWidget {
     this.fallbackEnd,
     this.isPlaying = false,
     this.sungColor,
+    this.showSecondary = true,
+    this.secondaryStyle,
   });
 
   final LyricLine line;
@@ -89,6 +100,13 @@ class KtvKaraokeLine extends StatefulWidget {
 
   /// Defaults to [AppColors.accent] of the theme in use.
   final Color? sungColor;
+
+  /// Whether to render the optional newline-separated secondary translation or
+  /// romanization track beneath the primary karaoke line.
+  final bool showSecondary;
+
+  /// Optional style override for the secondary track.
+  final TextStyle? secondaryStyle;
 
   /// How far past the last reported position the estimate may run.
   static const Duration maxExtrapolation = Duration(milliseconds: 400);
@@ -148,6 +166,7 @@ class _KtvKaraokeLineState extends State<KtvKaraokeLine>
 
   @override
   Widget build(BuildContext context) {
+    final parts = splitBilingualLyricText(widget.line.text);
     final units = ktvSungUnits(
       widget.line,
       _estimatedPosition,
@@ -156,7 +175,7 @@ class _KtvKaraokeLineState extends State<KtvKaraokeLine>
     );
     final unsungColor = widget.style?.color ?? AppColors.textPrimary;
     final sungColor = widget.sungColor ?? AppColors.accent;
-    return Text.rich(
+    final primaryText = Text.rich(
       TextSpan(
         children: [
           for (final unit in units)
@@ -173,6 +192,41 @@ class _KtvKaraokeLineState extends State<KtvKaraokeLine>
       maxLines: widget.maxLines,
       overflow: TextOverflow.ellipsis,
       style: widget.style,
+    );
+
+    if (!widget.showSecondary || !parts.hasSecondary) {
+      return primaryText;
+    }
+
+    final baseFontSize = widget.style?.fontSize ?? 28.0;
+    final effectiveSecondaryStyle =
+        widget.secondaryStyle ??
+        (widget.style?.copyWith(
+              fontSize: (baseFontSize * 0.56).clamp(13.0, 22.0).toDouble(),
+              fontWeight: FontWeight.w500,
+              color: AppColors.textSecondary,
+              height: 1.35,
+            ) ??
+            DefaultTextStyle.of(context).style.copyWith(
+              fontWeight: FontWeight.w500,
+              color: AppColors.textSecondary,
+              height: 1.35,
+            ));
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        primaryText,
+        const SizedBox(height: 6),
+        Text(
+          parts.secondary!,
+          key: const ValueKey('ktv-karaoke-secondary-line'),
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: effectiveSecondaryStyle,
+        ),
+      ],
     );
   }
 }

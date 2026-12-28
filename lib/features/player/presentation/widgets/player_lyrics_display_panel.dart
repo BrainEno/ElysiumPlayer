@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../project/domain/models/lyric_document.dart';
+import 'bilingual_lyric_display.dart';
 
 /// How the main player screen shows the lyrics of the playing song
 /// (round 68, 图1): one icon button on the player card cycles through these.
@@ -125,6 +126,7 @@ class PlayerLyricsDisplayPanel extends StatefulWidget {
 
 class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
   final ScrollController _scroll = ScrollController();
+  bool _showSecondary = true;
 
   @override
   void dispose() {
@@ -153,7 +155,10 @@ class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
       final index = currentLyricLineIndex(widget.lines, widget.position);
       if (index == null) return;
       final viewport = _scroll.position.viewportDimension;
-      final target = (index * _lineExtent - viewport * 0.38)
+      final extent = _showSecondary && hasBilingualLyricLines(widget.lines)
+          ? _bilingualLineExtent
+          : _lineExtent;
+      final target = (index * extent - viewport * 0.38)
           .clamp(0.0, _scroll.position.maxScrollExtent)
           .toDouble();
       if ((_scroll.offset - target).abs() < 12) return;
@@ -165,9 +170,9 @@ class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
     });
   }
 
-  /// One row's pitch: a line plus its padding. The panel rows are fixed
-  /// height, so this is exact.
+  /// Estimated pitch of a single-language row vs. bilingual row.
   static const double _lineExtent = 52;
+  static const double _bilingualLineExtent = 68;
 
   @override
   Widget build(BuildContext context) {
@@ -190,6 +195,7 @@ class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
       );
     }
     final current = currentLyricLineIndex(lines, widget.position);
+    final hasBilingual = hasBilingualLyricLines(lines);
     return _PanelFrame(
       height: widget.height,
       child: Column(
@@ -225,6 +231,15 @@ class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
                   ),
                 ],
                 const Spacer(),
+                if (hasBilingual) ...[
+                  _BilingualTogglePill(
+                    key: const ValueKey('player-lyrics-bilingual-toggle'),
+                    showSecondary: _showSecondary,
+                    onTap: () =>
+                        setState(() => _showSecondary = !_showSecondary),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                ],
                 if (widget.mode == PlayerLyricsDisplayMode.follow)
                   Text(
                     '跟随播放',
@@ -259,12 +274,57 @@ class _PlayerLyricsDisplayPanelState extends State<PlayerLyricsDisplayPanel> {
                 return _LyricPanelLine(
                   line: line,
                   isCurrent: isCurrent,
+                  showSecondary: _showSecondary,
                   onTap: () => widget.onSeek(line.startTime),
                 );
               },
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BilingualTogglePill extends StatelessWidget {
+  const _BilingualTogglePill({
+    super.key,
+    required this.showSecondary,
+    required this.onTap,
+  });
+
+  final bool showSecondary;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs + 2,
+          vertical: 2,
+        ),
+        decoration: BoxDecoration(
+          color: showSecondary
+              ? AppColors.accent.withAlpha(24)
+              : AppColors.bgElevated,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
+          border: Border.all(
+            color: showSecondary
+                ? AppColors.accent.withAlpha(110)
+                : AppColors.borderMuted,
+          ),
+        ),
+        child: Text(
+          showSecondary ? '双语' : '仅原文',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: showSecondary ? AppColors.accent : AppColors.textSecondary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
     );
   }
@@ -301,17 +361,21 @@ class _LyricPanelLine extends StatelessWidget {
   const _LyricPanelLine({
     required this.line,
     required this.isCurrent,
+    required this.showSecondary,
     required this.onTap,
   });
 
   final LyricLine line;
   final bool isCurrent;
+  final bool showSecondary;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final empty = line.text.trim().isEmpty;
+    final parts = splitBilingualLyricText(line.text);
+    final showTranslation = !empty && showSecondary && parts.hasSecondary;
     return Semantics(
       button: true,
       selected: isCurrent,
@@ -320,7 +384,7 @@ class _LyricPanelLine extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
         child: Container(
-          height: 48,
+          constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.sm,
             vertical: AppSpacing.xs,
@@ -345,18 +409,40 @@ class _LyricPanelLine extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
-                child: Text(
-                  empty ? '……' : line.text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: empty
-                        ? AppColors.textTertiary
-                        : isCurrent
-                        ? AppColors.textPrimary
-                        : AppColors.textSecondary,
-                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w400,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      empty ? '……' : parts.primary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: empty
+                            ? AppColors.textTertiary
+                            : isCurrent
+                            ? AppColors.textPrimary
+                            : AppColors.textSecondary,
+                        fontWeight: isCurrent
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                      ),
+                    ),
+                    if (showTranslation) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        parts.secondary!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: isCurrent
+                              ? AppColors.textSecondary
+                              : AppColors.textTertiary,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),

@@ -304,6 +304,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         playback: playback,
                         session: _session,
                         audio: _audio,
+                        abLoop: abLoop,
                         onSeekBack: () =>
                             _seekRelative(const Duration(seconds: -10)),
                         onSeekForward: () =>
@@ -354,6 +355,7 @@ class _NowPlayingBody extends StatelessWidget {
   final PlaybackState playback;
   final PlaybackSessionService session;
   final AudioPlayerService audio;
+  final AbLoopService? abLoop;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
 
@@ -366,6 +368,7 @@ class _NowPlayingBody extends StatelessWidget {
     required this.playback,
     required this.session,
     required this.audio,
+    this.abLoop,
     required this.onSeekBack,
     required this.onSeekForward,
   });
@@ -383,6 +386,7 @@ class _NowPlayingBody extends StatelessWidget {
           playback: playback,
           session: session,
           audio: audio,
+          abLoop: abLoop,
           onSeekBack: onSeekBack,
           onSeekForward: onSeekForward,
         );
@@ -437,6 +441,7 @@ class _NowPlayingCard extends StatelessWidget {
   final PlaybackState playback;
   final PlaybackSessionService session;
   final AudioPlayerService audio;
+  final AbLoopService? abLoop;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
 
@@ -448,6 +453,7 @@ class _NowPlayingCard extends StatelessWidget {
     required this.playback,
     required this.session,
     required this.audio,
+    this.abLoop,
     required this.onSeekBack,
     required this.onSeekForward,
   });
@@ -489,6 +495,7 @@ class _NowPlayingCard extends StatelessWidget {
               playback: playback,
               session: session,
               audio: audio,
+              abLoop: abLoop,
               onSeekBack: onSeekBack,
               onSeekForward: onSeekForward,
             );
@@ -547,6 +554,7 @@ class _NowPlayingDetails extends StatelessWidget {
   final PlaybackState playback;
   final PlaybackSessionService session;
   final AudioPlayerService audio;
+  final AbLoopService? abLoop;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
 
@@ -560,6 +568,7 @@ class _NowPlayingDetails extends StatelessWidget {
     required this.playback,
     required this.session,
     required this.audio,
+    this.abLoop,
     required this.onSeekBack,
     required this.onSeekForward,
   });
@@ -612,7 +621,22 @@ class _NowPlayingDetails extends StatelessWidget {
         const SizedBox(height: AppSpacing.sm),
         PlaybackFactBadges(item: item, showMissingLyrics: false),
         const SizedBox(height: AppSpacing.md),
-        SeekableProgressBar(state: playback, onSeek: session.seek),
+        if (abLoop != null)
+          StreamBuilder<AbLoopState>(
+            stream: abLoop!.stateStream,
+            initialData: abLoop!.currentState,
+            builder: (context, abSnap) {
+              final abState = abSnap.data ?? abLoop!.currentState;
+              return SeekableProgressBar(
+                state: playback,
+                onSeek: session.seek,
+                loopStart: abState.pointA,
+                loopEnd: abState.pointB,
+              );
+            },
+          )
+        else
+          SeekableProgressBar(state: playback, onSeek: session.seek),
         const SizedBox(height: AppSpacing.sm),
         SessionTransportBar(
           session: session,

@@ -12,10 +12,12 @@ import '../../domain/models/playback_state.dart';
 /// - 鼠标悬停：在轨道上方显示光标处的 `mm:ss` 气泡；
 /// - 点击或拖动：均只在松手时落一次最终位置，点击触发一次 seek、
 ///   拖动触发一次最终 seek，短距离拖动同样按落点跳转；
-/// - 时长未知或 [enabled] 为 false 时只显示进度，不响应交互。
+/// - 时长未知或 [enabled] 为 false 时只显示进度，不响应交互；
+/// - 若传入 [loopStart]（及可选 [loopEnd]），会在轨道上直观标出 A-B 复读起点、
+///   终点与区间高亮带。
 ///
 /// [SeekableProgressBar.mini] 用于主界面底部固定播放条：细轨道、无滑块、
-/// 无时间文本行，但保留悬停气泡与点击/拖动跳转。
+/// 无时间文本行，但保留悬停气泡、A-B 区间标记与点击/拖动跳转。
 class SeekableProgressBar extends StatefulWidget {
   final PlaybackState state;
   final ValueChanged<Duration> onSeek;
@@ -27,6 +29,9 @@ class SeekableProgressBar extends StatefulWidget {
   final Color? activeColor;
   final Color? inactiveColor;
   final Color? thumbColor;
+  final Duration? loopStart;
+  final Duration? loopEnd;
+  final Color? loopColor;
 
   const SeekableProgressBar({
     super.key,
@@ -39,6 +44,9 @@ class SeekableProgressBar extends StatefulWidget {
     this.activeColor,
     this.inactiveColor,
     this.thumbColor,
+    this.loopStart,
+    this.loopEnd,
+    this.loopColor,
   }) : mini = false;
 
   const SeekableProgressBar.mini({
@@ -49,6 +57,9 @@ class SeekableProgressBar extends StatefulWidget {
     this.hitHeight,
     this.activeColor,
     this.inactiveColor,
+    this.loopStart,
+    this.loopEnd,
+    this.loopColor,
   }) : mini = true,
        compact = true,
        showPreciseTime = false,
@@ -100,6 +111,19 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
         : (widget.compact ? 5.0 : 7.0);
     final thumbColor = widget.thumbColor ?? activeColor;
     final hintWidth = widget.showPreciseTime ? 68.0 : 52.0;
+
+    final loopStart = widget.loopStart;
+    final loopEnd = widget.loopEnd;
+    final double? loopStartFraction = durationMs > 0 && loopStart != null
+        ? (loopStart.inMilliseconds / durationMs).clamp(0.0, 1.0).toDouble()
+        : null;
+    final bool hasLoopRange =
+        loopStartFraction != null && loopEnd != null && loopEnd > loopStart!;
+    final double? loopEndFraction = hasLoopRange
+        ? (loopEnd.inMilliseconds / durationMs).clamp(0.0, 1.0).toDouble()
+        : null;
+    final loopColor = widget.loopColor ?? AppColors.accent;
+    final markerHeight = widget.mini ? 8.0 : 14.0;
 
     final bar = LayoutBuilder(
       builder: (context, constraints) {
@@ -165,6 +189,73 @@ class _SeekableProgressBarState extends State<SeekableProgressBar> {
                       ),
                     ),
                   ),
+                  if (hasLoopRange &&
+                      loopEndFraction != null &&
+                      loopEndFraction > loopStartFraction)
+                    Positioned(
+                      left: loopStartFraction * width,
+                      width: math.max(
+                        2.0,
+                        (loopEndFraction - loopStartFraction) * width,
+                      ),
+                      top: (hitHeight - trackHeight - 4) / 2,
+                      height: trackHeight + 4,
+                      child: IgnorePointer(
+                        child: Container(
+                          key: const ValueKey('seekable-progress:ab-range'),
+                          decoration: BoxDecoration(
+                            color: loopColor.withAlpha(72),
+                            borderRadius: BorderRadius.circular(trackHeight),
+                            border: Border.all(
+                              color: loopColor.withAlpha(180),
+                              width: 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (loopStartFraction != null)
+                    Positioned(
+                      left: (loopStartFraction * width - 1.5).clamp(
+                        0.0,
+                        math.max(0.0, width - 3.0),
+                      ),
+                      top: (hitHeight - markerHeight) / 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          key: const ValueKey('seekable-progress:ab-marker-a'),
+                          width: 3,
+                          height: markerHeight,
+                          decoration: BoxDecoration(
+                            color: loopColor,
+                            borderRadius: BorderRadius.circular(
+                              AppSpacing.radiusSmall,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (hasLoopRange && loopEndFraction != null)
+                    Positioned(
+                      left: (loopEndFraction * width - 1.5).clamp(
+                        0.0,
+                        math.max(0.0, width - 3.0),
+                      ),
+                      top: (hitHeight - markerHeight) / 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          key: const ValueKey('seekable-progress:ab-marker-b'),
+                          width: 3,
+                          height: markerHeight,
+                          decoration: BoxDecoration(
+                            color: loopColor,
+                            borderRadius: BorderRadius.circular(
+                              AppSpacing.radiusSmall,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (thumbRadius > 0)
                     Positioned(
                       left: _thumbLeft(width, displayFraction, thumbRadius),
