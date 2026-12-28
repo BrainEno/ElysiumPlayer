@@ -43,6 +43,7 @@ import '../features/player/data/repositories/file_local_media_metadata_repositor
 import '../features/player/data/repositories/file_play_history_repository.dart';
 import '../features/player/data/repositories/file_playback_session_store.dart';
 import '../features/player/data/services/default_playback_session_service.dart';
+import '../features/player/data/services/default_ab_loop_service.dart';
 import '../features/player/data/services/default_sleep_timer_service.dart';
 import '../features/player/data/services/local_media_import_service.dart';
 import '../features/player/data/services/method_channel_media_audio_extractor.dart';
@@ -77,6 +78,7 @@ import '../features/player/domain/services/library_folder_settings.dart';
 import '../features/player/domain/services/library_lyrics_auto_linker.dart';
 import '../features/player/domain/services/local_media_relink_service.dart';
 import '../features/player/domain/services/playback_session_service.dart';
+import '../features/player/domain/services/ab_loop_service.dart';
 import '../features/player/domain/services/sleep_timer_service.dart';
 import '../features/project/data/repositories/file_project_repository.dart';
 import '../features/project/data/services/local_project_deletion_service.dart';
@@ -225,6 +227,7 @@ class AppServices {
   late final PlaybackSessionStore playbackSessionStore;
   late final PlaybackSessionService playbackSessionService;
   late final SleepTimerService sleepTimerService;
+  late final AbLoopService abLoopService;
   late final AudioPathCanonicalizer audioPathCanonicalizer;
   late final MediaHubService mediaHubService;
   late final MediaShareCatalog mediaShareCatalog;
@@ -425,6 +428,10 @@ class AppServices {
       resolver: remoteResolver,
     );
     sleepTimerService = DefaultSleepTimerService(
+      playbackSession: playbackSessionService,
+      audioPlayer: audioPlayerService,
+    );
+    abLoopService = DefaultAbLoopService(
       playbackSession: playbackSessionService,
       audioPlayer: audioPlayerService,
     );

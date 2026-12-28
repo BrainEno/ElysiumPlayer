@@ -1,3 +1,4 @@
+import '../text/chinese_script_converter.dart';
 import 'song_tags.dart';
 
 /// What is sent to the lyric sites: a cleaned song title, the artist when
@@ -99,10 +100,40 @@ class OnlineLyricQuery {
       if (placeholder) named,
     ];
     final seen = <String>{};
-    return [
-      for (final query in ordered)
-        if (query.isSearchable && seen.add(query._identity)) query,
-    ];
+    final result = <OnlineLyricQuery>[];
+    const converter = ChineseScriptConverter();
+    for (final query in ordered) {
+      if (query.isSearchable && seen.add(query._identity)) {
+        result.add(query);
+      }
+      final simplified = _simplifiedFallback(query, converter);
+      if (simplified != null &&
+          simplified.isSearchable &&
+          seen.add(simplified._identity)) {
+        result.add(simplified);
+      }
+    }
+    return result;
+  }
+
+  /// Returns a Simplified Chinese fallback query when [query] contains
+  /// Traditional Chinese characters (without Japanese Kana or Korean Hangul),
+  /// preventing CJK search misses against Mainland lyric databases.
+  static OnlineLyricQuery? _simplifiedFallback(
+    OnlineLyricQuery query,
+    ChineseScriptConverter converter,
+  ) {
+    final combined = '${query.title} ${query.artist}';
+    final profile = converter.profile(combined);
+    if (profile.hasKanaOrHangul || profile.traditionalOnlyCount == 0) {
+      return null;
+    }
+    final simplifiedTitle = converter.toSimplified(query.title);
+    final simplifiedArtist = converter.toSimplified(query.artist);
+    if (simplifiedTitle == query.title && simplifiedArtist == query.artist) {
+      return null;
+    }
+    return query.copyWith(title: simplifiedTitle, artist: simplifiedArtist);
   }
 
   /// Whether [raw] names a recording rather than a song: only digits and

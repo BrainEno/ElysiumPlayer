@@ -44,6 +44,7 @@ NowPlayingDependencies assembleNowPlayingDependencies(AppServices services) {
     localCollectionRepository: services.localMediaCollectionRepository,
     immersiveKtv: assembleImmersiveKtvDependencies(services),
     sleepTimer: services.sleepTimerService,
+    abLoop: services.abLoopService,
   );
 }
 

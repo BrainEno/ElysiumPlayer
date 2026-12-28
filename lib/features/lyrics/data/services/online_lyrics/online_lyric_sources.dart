@@ -17,6 +17,22 @@ class LrclibLyricSource implements OnlineLyricSource {
 
   @override
   Future<List<OnlineLyricCandidate>> search(OnlineLyricQuery query) async {
+    final exactCandidates = <OnlineLyricCandidate>[];
+    if (query.artist.isNotEmpty &&
+        query.duration != null &&
+        query.duration!.inSeconds > 0) {
+      try {
+        final exactBody = await get(OnlineLyricEndpoints.lrclibGet(query));
+        final exact = _parseSingle(exactBody);
+        if (exact != null) {
+          exactCandidates.add(exact);
+        }
+      } on Object {
+        // `/api/get` returns 404 when outside the ±2 s duration window; fall
+        // through cleanly to `/api/search`.
+      }
+    }
+
     var found = _parse(await get(OnlineLyricEndpoints.lrclibSearch(query)));
     if (found.isEmpty && query.artist.isNotEmpty) {
       // The artist on the project may be spelt differently; try free text.
@@ -24,7 +40,23 @@ class LrclibLyricSource implements OnlineLyricSource {
         await get(OnlineLyricEndpoints.lrclibSearch(query, freeText: true)),
       );
     }
-    return found.take(maxCandidates).toList(growable: false);
+
+    if (exactCandidates.isEmpty) {
+      return found.take(maxCandidates).toList(growable: false);
+    }
+    final seen = <String>{for (final item in exactCandidates) item.sourceId};
+    final merged = <OnlineLyricCandidate>[
+      ...exactCandidates,
+      for (final item in found)
+        if (seen.add(item.sourceId)) item,
+    ];
+    return merged.take(maxCandidates).toList(growable: false);
+  }
+
+  OnlineLyricCandidate? _parseSingle(String body) {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) return null;
+    return _parseItem(decoded, fallbackId: 'exact');
   }
 
   List<OnlineLyricCandidate> _parse(String body) {
@@ -33,26 +65,29 @@ class LrclibLyricSource implements OnlineLyricSource {
     final candidates = <OnlineLyricCandidate>[];
     for (final item in decoded) {
       if (item is! Map) continue;
-      if (item['instrumental'] == true) continue;
-      final synced = _string(item['syncedLyrics']);
-      final plain = _string(item['plainLyrics']);
-      final text = synced.trim().isNotEmpty ? synced : plain;
-      if (text.trim().isEmpty) continue;
-      final seconds = item['duration'];
-      candidates.add(
-        OnlineLyricCandidate(
-          source: kind,
-          sourceId: '${item['id'] ?? candidates.length}',
-          title: _string(item['trackName'] ?? item['name']),
-          artist: _string(item['artistName']),
-          duration: seconds is num
-              ? Duration(milliseconds: (seconds * 1000).round())
-              : null,
-          lyricText: text,
-        ),
-      );
+      final candidate = _parseItem(item, fallbackId: '${candidates.length}');
+      if (candidate != null) candidates.add(candidate);
     }
     return candidates;
+  }
+
+  OnlineLyricCandidate? _parseItem(Map item, {required String fallbackId}) {
+    if (item['instrumental'] == true) return null;
+    final synced = _string(item['syncedLyrics']);
+    final plain = _string(item['plainLyrics']);
+    final text = synced.trim().isNotEmpty ? synced : plain;
+    if (text.trim().isEmpty) return null;
+    final seconds = item['duration'];
+    return OnlineLyricCandidate(
+      source: kind,
+      sourceId: '${item['id'] ?? fallbackId}',
+      title: _string(item['trackName'] ?? item['name']),
+      artist: _string(item['artistName']),
+      duration: seconds is num
+          ? Duration(milliseconds: (seconds * 1000).round())
+          : null,
+      lyricText: text,
+    );
   }
 }
 
@@ -61,7 +96,15 @@ class NeteaseLyricSource implements OnlineLyricSource {
   final OnlineLyricHttpGet get;
   final int maxCandidates;
 
-  const NeteaseLyricSource({required this.get, this.maxCandidates = 3});
+  /// When true, also attempts a direct ID lookup against `amll-ttml-db` for
+  /// curated word-level TTML (silently ignored on 404/network error).
+  final bool fetchAmllTtml;
+
+  const NeteaseLyricSource({
+    required this.get,
+    this.maxCandidates = 3,
+    this.fetchAmllTtml = false,
+  });
 
   @override
   OnlineLyricSourceKind get kind => OnlineLyricSourceKind.netease;
@@ -78,23 +121,36 @@ class NeteaseLyricSource implements OnlineLyricSource {
       headers: _headers,
     );
     final songs = parseSongs(body).take(maxCandidates).toList();
-    final lyrics = await Future.wait([
+    final bundles = await Future.wait([
       for (final song in songs)
-        get(
-          OnlineLyricEndpoints.neteaseLyric(song.id),
-          headers: _headers,
-        ).then(parseLyric, onError: (Object _) => ''),
+        get(OnlineLyricEndpoints.neteaseLyric(song.id), headers: _headers).then(
+          parseLyricBundle,
+          onError: (Object _) =>
+              (lyric: '', translation: null, romanization: null),
+        ),
     ]);
+    final ttmls = fetchAmllTtml
+        ? await Future.wait<String?>([
+            for (final song in songs)
+              get(OnlineLyricEndpoints.amllTtmlByNeteaseId(song.id)).then(
+                (text) => text.contains('<tt') ? text : null,
+                onError: (Object _) => null,
+              ),
+          ])
+        : List<String?>.filled(songs.length, null);
     return [
       for (var index = 0; index < songs.length; index++)
-        if (lyrics[index].trim().isNotEmpty)
+        if (bundles[index].lyric.trim().isNotEmpty)
           OnlineLyricCandidate(
             source: kind,
             sourceId: songs[index].id,
             title: songs[index].title,
             artist: songs[index].artist,
             duration: songs[index].duration,
-            lyricText: lyrics[index],
+            lyricText: bundles[index].lyric,
+            translationLyricText: bundles[index].translation,
+            romanizationLyricText: bundles[index].romanization,
+            ttmlLyricText: ttmls[index],
           ),
     ];
   }
@@ -133,15 +189,32 @@ class NeteaseLyricSource implements OnlineLyricSource {
   }
 
   /// The LRC of a `song/lyric` response; empty when the song has none.
-  static String parseLyric(String body) {
+  static String parseLyric(String body) => parseLyricBundle(body).lyric;
+
+  /// Extracts original (`lrc`), translated (`tlyric`) and romanized (`romalrc`)
+  /// tracks from a NetEase `song/lyric` response.
+  static ({String lyric, String? translation, String? romanization})
+  parseLyricBundle(String body) {
     final decoded = jsonDecode(body);
-    if (decoded is! Map) return '';
+    if (decoded is! Map) {
+      return (lyric: '', translation: null, romanization: null);
+    }
     if (decoded['nolyric'] == true || decoded['uncollected'] == true) {
-      return '';
+      return (lyric: '', translation: null, romanization: null);
     }
     final lrc = decoded['lrc'];
-    if (lrc is! Map) return '';
-    return _string(lrc['lyric']);
+    final lyric = lrc is Map ? _string(lrc['lyric']) : '';
+    final tlyric = decoded['tlyric'];
+    final rawTranslation = tlyric is Map ? _string(tlyric['lyric']).trim() : '';
+    final romalrc = decoded['romalrc'];
+    final rawRomanization = romalrc is Map
+        ? _string(romalrc['lyric']).trim()
+        : '';
+    return (
+      lyric: lyric,
+      translation: rawTranslation.isEmpty ? null : rawTranslation,
+      romanization: rawRomanization.isEmpty ? null : rawRomanization,
+    );
   }
 
   static String _artistNames(Object? artists) {

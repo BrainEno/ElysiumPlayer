@@ -10,13 +10,24 @@ class OnlineLyricEndpoints {
   const OnlineLyricEndpoints._();
 
   static const String userAgent =
-      'LyricForgeKTV (https://github.com/BrainEno/lyric-forge-ktv)';
+      'ElysiumPlayer/1.0 (https://github.com/BrainEno/ElysiumPlayer)';
 
   static const String browserUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
   static const String neteaseReferer = 'https://music.163.com/';
+
+  /// LRCLIB exact match by track, artist and duration (±2 s window on server).
+  static Uri lrclibGet(OnlineLyricQuery query) {
+    final parameters = <String, String>{
+      'track_name': query.title,
+      'artist_name': query.artist,
+      if (query.duration != null && query.duration!.inSeconds > 0)
+        'duration': '${query.duration!.inSeconds}',
+    };
+    return Uri.https('lrclib.net', '/api/get', parameters);
+  }
 
   /// LRCLIB search by fields when the artist is known, otherwise free text.
   static Uri lrclibSearch(OnlineLyricQuery query, {bool freeText = false}) {
@@ -32,8 +43,18 @@ class OnlineLyricEndpoints {
     {'s': keywords, 'type': '1', 'limit': '$limit', 'offset': '0'},
   );
 
-  static Uri neteaseLyric(String songId) =>
-      Uri.https('music.163.com', '/api/song/lyric', {'id': songId, 'lv': '1'});
+  /// Requests original LRC (`lv=1`), translation (`tv=1`) and romanization (`rv=1`).
+  static Uri neteaseLyric(String songId) => Uri.https(
+    'music.163.com',
+    '/api/song/lyric',
+    {'id': songId, 'lv': '1', 'tv': '1', 'rv': '1'},
+  );
+
+  /// Curated word-level TTML from `amll-ttml-db` indexed directly by NetEase song ID.
+  static Uri amllTtmlByNeteaseId(String songId) => Uri.https(
+    'raw.githubusercontent.com',
+    '/Steve-xmh/amll-ttml-db/main/ncm-lyrics/$songId.ttml',
+  );
 
   static Uri kugouSearch(String keyword, Duration? duration) =>
       Uri.https('krcs.kugou.com', '/search', {
