@@ -19,10 +19,12 @@ void main() {
     expect(end, greaterThan(start));
     final installer = source.substring(start, end);
 
-    final reuse = installer.indexOf('_verifiedArchiveOnDisk(');
+    final reuse = installer.indexOf('_archiveVerifier.verifiedArchiveOnDisk(');
     final download = installer.indexOf('await _download(');
     final extraction = installer.indexOf(
-      'await _extractZip(archive.path, staging.path)',
+      RegExp(
+        r'await _archiveVerifier\s*\.extractZip\(\s*archive\.path,\s*staging\.path,?\s*\)',
+      ),
     );
     expect(reuse, greaterThanOrEqualTo(0));
     expect(download, greaterThan(reuse));
@@ -40,11 +42,15 @@ void main() {
 
   test('a missing manifest is diagnosed from the archive listing', () {
     final source = read('managed_asr_runtime_manager.dart');
+    final verifier = read('managed_asr_archive_verifier.dart');
 
-    expect(source, contains('_missingManifestError(extraction, staging)'));
-    expect(source, contains("archiveContains(_runtimeManifestName) == false"));
-    expect(source, contains('ZipBundleExtractor.describeTree(staging)'));
-    expect(source, contains('重试时不会重新下载'));
+    expect(
+      source,
+      contains('_archiveVerifier.missingManifestError(extraction, staging)'),
+    );
+    expect(verifier, contains('archiveContains(runtimeManifestName) == false'));
+    expect(verifier, contains('ZipBundleExtractor.describeTree(staging)'));
+    expect(verifier, contains('重试时不会重新下载'));
   });
 
   test('only the checked extractor runs archive tools', () {
@@ -82,7 +88,10 @@ void main() {
     final models = read('managed_model_asr_runtime_manager.dart');
     expect(managed, contains('describeDownloadRetry(label, retry)'));
     expect(models, contains('describeDownloadRetry('));
-    expect(models, contains('_carryPartialAcrossSources('));
+    expect(
+      models,
+      matches(RegExp(r'_integrityVerifier\s*\.carryPartialAcrossSources\(')),
+    );
     expect(models, contains('_preferSourceWithLongerPartial('));
   });
 }

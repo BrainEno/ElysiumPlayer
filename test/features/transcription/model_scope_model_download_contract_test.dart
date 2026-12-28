@@ -7,6 +7,9 @@ void main() {
     final manager = File(
       'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
     ).readAsStringSync();
+    final metadataClient = File(
+      'lib/features/transcription/data/services/asr_model_metadata_client.dart',
+    ).readAsStringSync();
     final endpoints = File(
       'lib/features/transcription/data/services/asr_endpoints.dart',
     ).readAsStringSync();
@@ -15,15 +18,22 @@ void main() {
     expect(endpoints, contains("'Revision': 'master'"));
     expect(endpoints, contains("'Recursive': 'true'"));
     expect(endpoints, contains(r"'/models/$modelId/resolve/master/$fileName'"));
-    expect(manager, contains('AsrEndpoints.modelScopeManifest'));
-    expect(manager, contains('AsrEndpoints.modelScopeFile'));
-    expect(manager, contains('fromModelScopeManifest(jsonDecode(body))'));
-    expect(manager, contains('_modelScopeManifestCache.clear()'));
+    expect(metadataClient, contains('AsrEndpoints.modelScopeManifest'));
+    expect(metadataClient, contains('AsrEndpoints.modelScopeFile'));
+    expect(
+      metadataClient,
+      contains('fromModelScopeManifest(jsonDecode(body))'),
+    );
+    expect(metadataClient, contains('_modelScopeManifestCache.clear()'));
+    expect(manager, contains('_metadataClient.clearManifestCache()'));
   });
 
   test('keeps source fallback guarded by size and known SHA-256', () {
     final manager = File(
       'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+    ).readAsStringSync();
+    final integrityVerifier = File(
+      'lib/features/transcription/data/services/asr_model_integrity_verifier.dart',
     ).readAsStringSync();
     final metadata = File(
       'lib/features/transcription/data/services/hugging_face_file_metadata.dart',
@@ -34,7 +44,7 @@ void main() {
       compactManager,
       contains('metadata.isContentCompatibleWith(fallbackMetadata,)'),
     );
-    expect(manager, contains(r"'${target.path}.modelscope.part'"));
+    expect(integrityVerifier, contains(r"'${target.path}.modelscope.part'"));
     expect(manager, contains('await huggingFacePartial.delete()'));
     expect(manager, contains('contentCompatible'));
     expect(metadata, contains('rawSha256.toLowerCase()'));

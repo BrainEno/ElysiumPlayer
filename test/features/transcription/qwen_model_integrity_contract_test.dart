@@ -6,17 +6,23 @@ void main() {
   final source = File(
     'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
   ).readAsStringSync();
+  final metadataClientSource = File(
+    'lib/features/transcription/data/services/asr_model_metadata_client.dart',
+  ).readAsStringSync();
+  final integrityVerifierSource = File(
+    'lib/features/transcription/data/services/asr_model_integrity_verifier.dart',
+  ).readAsStringSync();
 
   test(
     'fetches Hugging Face metadata before trusting an existing model file',
     () {
       final installStart = source.indexOf('Future<String> _installModel');
       final metadataIndex = source.indexOf(
-        'var metadata = await _fetchModelFileMetadata',
+        'var metadata = await _metadataClient.fetchModelFileMetadata',
         installStart,
       );
       final localCheckIndex = source.indexOf(
-        'reusable = await _verifyLocalModelFile(target, metadata)',
+        'reusable = await _integrityVerifier.verifyLocalModelFile(',
         installStart,
       );
 
@@ -29,9 +35,18 @@ void main() {
   test(
     'uses HEAD without redirects so linked ETag and size remain available',
     () {
-      expect(source, contains('final request = await client.headUrl(uri);'));
-      expect(source, contains('request.followRedirects = false;'));
-      expect(source, contains("HttpHeaders.acceptEncodingHeader, 'identity'"));
+      expect(
+        metadataClientSource,
+        contains('final request = await client.headUrl(uri);'),
+      );
+      expect(
+        metadataClientSource,
+        contains('request.followRedirects = false;'),
+      );
+      expect(
+        metadataClientSource,
+        contains("HttpHeaders.acceptEncodingHeader, 'identity'"),
+      );
     },
   );
 
@@ -39,13 +54,21 @@ void main() {
     'redacts signed redirect queries but reports host and HTTP response details',
     () {
       expect(
-        source,
-        contains('_downloadResponseDiagnostics(uri, error.response)'),
+        source.replaceAll(RegExp(r'\s+'), ''),
+        contains(
+          '_metadataClient.downloadResponseDiagnostics(uri,error.response,)',
+        ),
       );
-      expect(source, contains('_redactDownloadUri(redirect.location)'));
-      expect(source, contains("response.headers.value('content-range')"));
-      expect(source, contains('redirects='));
-      expect(source, contains('response.reasonPhrase'));
+      expect(
+        metadataClientSource,
+        contains('redactDownloadUri(redirect.location)'),
+      );
+      expect(
+        metadataClientSource,
+        contains("response.headers.value('content-range')"),
+      );
+      expect(metadataClientSource, contains('redirects='));
+      expect(metadataClientSource, contains('response.reasonPhrase'));
     },
   );
 
@@ -58,7 +81,7 @@ void main() {
       final rangeCheck = source.indexOf('_downloader.fetch(', downloadStart);
       final sizeCheck = source.indexOf('expectedBytes: size', downloadStart);
       final integrityCheck = source.indexOf(
-        '_verifyLocalModelFile(part, metadata)',
+        '_integrityVerifier.verifyLocalModelFile(part, metadata)',
         sizeCheck,
       );
       final rename = source.indexOf(
@@ -85,14 +108,20 @@ void main() {
   test('managed model reuse requires the v2 integrity marker', () {
     expect(source, contains("'schemaVersion': 2"));
     expect(source, contains('requireIntegrityMarker: true'));
-    expect(source, contains("decoded['schemaVersion'] != 2"));
+    expect(integrityVerifierSource, contains("decoded['schemaVersion'] != 2"));
     expect(source, contains('metadata.sizeBytes'));
   });
 
   test('managed model reuse verifies every SHA-256 stored in the marker', () {
     expect(source, contains('_verifyModelMarkerHashes'));
-    expect(source, contains('final expectedSha256 = metadata.sha256'));
-    expect(source, contains('await _verifySha256(file.path, expectedSha256)'));
+    expect(
+      integrityVerifierSource,
+      contains('final expectedSha256 = metadata.sha256'),
+    );
+    expect(
+      integrityVerifierSource.replaceAll(RegExp(r'\s+'), ''),
+      contains('verifyFileSha256(file,expectedSha256,'),
+    );
     expect(source, contains('未通过 SHA-256 校验；将只重新下载不匹配的文件'));
     expect(source, contains('已校验并复用'));
   });
@@ -101,11 +130,14 @@ void main() {
     final whisperSource = File(
       'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
     ).readAsStringSync();
+    final archiveVerifierSource = File(
+      'lib/features/transcription/data/services/managed_asr_archive_verifier.dart',
+    ).readAsStringSync();
 
     expect(whisperSource, contains('verifyHash: true'));
     expect(
-      whisperSource,
-      contains('await _verifySha256(path, _whisperModelSha256)'),
+      archiveVerifierSource,
+      contains('await verifySha256(path, whisperModelSha256)'),
     );
     expect(whisperSource, contains('正在校验已有 Whisper large-v3 的 SHA-256（不会下载）'));
     expect(whisperSource, contains('未通过大小或 SHA-256 校验，将重新下载该模型'));

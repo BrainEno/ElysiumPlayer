@@ -142,6 +142,7 @@ class VocalGapFiller {
     for (final (position, slot) in selection.sent.indexed) {
       final window = plan.items[slot].window!;
       final attempt = await _recognize(
+        draft,
         window,
         engines: order,
         offset: offset,
@@ -214,6 +215,7 @@ class VocalGapFiller {
   }
 
   Future<_Attempt> _recognize(
+    LyricDocument draft,
     LyricVocalGapWindow window, {
     required List<LyricSpanEngine> engines,
     required Duration offset,
@@ -232,13 +234,16 @@ class VocalGapFiller {
           engine: engine,
         );
         final filtered = filterRecognizedLines(lines);
-        final insertion = batch.actions.insertion(
-          window,
-          recognized: LyricVocalCheckActions.toDocumentTimeline(
-            filtered,
-            offset,
-          ),
+        final onDocument = LyricVocalCheckActions.toDocumentTimeline(
+          filtered,
+          offset,
         );
+        final deduped = dropAdjacentBleedDuplicates(
+          onDocument,
+          draft: draft,
+          window: window,
+        );
+        final insertion = batch.actions.insertion(window, recognized: deduped);
         if (!insertion.isEmpty) {
           return _Attempt(
             VocalGapFillOutcome.filled,
@@ -397,6 +402,8 @@ class VocalGapFiller {
       if (tokens.isEmpty) continue;
       if (tokens.every(_nonLexicalFillers.contains)) continue;
 
+      if (_isRepetitionLoop(tokens)) continue;
+
       final durationMs = (line.endTime - line.startTime).inMilliseconds;
       if (tokens.length == 1 &&
           durationMs < 600 &&
@@ -406,6 +413,134 @@ class VocalGapFiller {
       kept.add(line);
     }
     return kept;
+  }
+
+  /// Drops obvious decoder repetition loops hallucinated over instrumental or
+  /// humming gaps (e.g. `you you you you`, `come on come on come on`), while
+  /// preserving normal lyrics and natural 2x chorus phrases.
+  static bool _isRepetitionLoop(List<String> tokens) {
+    if (tokens.length >= 4) {
+      final counts = <String, int>{};
+      var maxCount = 0;
+      for (final token in tokens) {
+        final next = (counts[token] ?? 0) + 1;
+        counts[token] = next;
+        if (next > maxCount) maxCount = next;
+      }
+      if (maxCount * 4 >= tokens.length * 3) return true;
+    }
+    if (tokens.length >= 8) {
+      for (var span = 1; span <= 2; span++) {
+        var consecutive = 1;
+        var i = 0;
+        while (i + span * 2 <= tokens.length) {
+          var same = true;
+          for (var k = 0; k < span; k++) {
+            if (tokens[i + k] != tokens[i + span + k]) {
+              same = false;
+              break;
+            }
+          }
+          if (same) {
+            consecutive++;
+            if (consecutive >= 4) return true;
+            i += span;
+          } else {
+            consecutive = 1;
+            i++;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Drops gap-filled candidates that merely echo/bleed the immediately
+  /// preceding or following existing lyric line within 1.5 s of the gap
+  /// boundary (which otherwise duplicates already-transcribed lyrics and
+  /// degrades CER), while preserving genuinely missed lines and distant
+  /// chorus repeats.
+  static List<LyricLine> dropAdjacentBleedDuplicates(
+    List<LyricLine> candidates, {
+    required LyricDocument draft,
+    required LyricVocalGapWindow window,
+  }) {
+    const bleedProximity = Duration(milliseconds: 1500);
+    final neighbors = <LyricLine>[];
+    final at = window.insertAt.clamp(0, draft.lines.length);
+    if (at > 0) neighbors.add(draft.lines[at - 1]);
+    if (at < draft.lines.length) neighbors.add(draft.lines[at]);
+
+    final kept = <LyricLine>[];
+    String? previousNorm;
+    Duration? previousEnd;
+    for (final candidate in candidates) {
+      final candTokens = [
+        for (final m in _tokenPattern.allMatches(candidate.text.toLowerCase()))
+          m.group(0)!,
+      ];
+      final candNorm = candTokens.join();
+      if (candNorm.isEmpty) continue;
+
+      if (previousNorm != null &&
+          candNorm == previousNorm &&
+          previousEnd != null &&
+          candidate.startTime - previousEnd <=
+              const Duration(milliseconds: 500)) {
+        continue;
+      }
+
+      var isBleed = false;
+      if (candNorm.runes.length >= 4) {
+        for (final neighbor in neighbors) {
+          final gapAfter = candidate.startTime - neighbor.endTime;
+          final gapBefore = neighbor.startTime - candidate.endTime;
+          final nearNeighbor =
+              (gapAfter >= Duration.zero && gapAfter <= bleedProximity) ||
+              (gapBefore >= Duration.zero && gapBefore <= bleedProximity) ||
+              (candidate.startTime < neighbor.endTime &&
+                  candidate.endTime > neighbor.startTime);
+          if (!nearNeighbor) continue;
+
+          final neighborTokens = [
+            for (final m in _tokenPattern.allMatches(
+              neighbor.text.toLowerCase(),
+            ))
+              m.group(0)!,
+          ];
+          final neighborNorm = neighborTokens.join();
+          if (neighborNorm.isEmpty) continue;
+          if (neighborNorm.contains(candNorm) ||
+              _tokenOverlapRatio(candTokens, neighborTokens) >= 0.85) {
+            isBleed = true;
+            break;
+          }
+        }
+      }
+      if (isBleed) continue;
+
+      kept.add(candidate);
+      previousNorm = candNorm;
+      previousEnd = candidate.endTime;
+    }
+    return kept;
+  }
+
+  static double _tokenOverlapRatio(List<String> a, List<String> b) {
+    if (a.isEmpty || b.isEmpty) return 0;
+    final bCounts = <String, int>{};
+    for (final token in b) {
+      bCounts[token] = (bCounts[token] ?? 0) + 1;
+    }
+    var matched = 0;
+    for (final token in a) {
+      final remaining = bCounts[token] ?? 0;
+      if (remaining > 0) {
+        matched++;
+        bCounts[token] = remaining - 1;
+      }
+    }
+    return matched / a.length;
   }
 
   static VocalGapFillSpanReport _recount(

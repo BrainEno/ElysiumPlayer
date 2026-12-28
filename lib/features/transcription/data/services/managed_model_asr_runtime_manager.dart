@@ -9,32 +9,12 @@ import '../../domain/services/asr_runtime_manager.dart';
 import '../../domain/services/transcription_profile_resolver.dart';
 import 'asr_download_http_client_factory.dart';
 import 'asr_endpoints.dart';
+import 'asr_model_integrity_verifier.dart';
+import 'asr_model_metadata_client.dart';
 import 'hugging_face_file_metadata.dart';
 import 'resumable_file_download.dart';
 
-/// Injectable URI builders for managed model downloads.
-///
-/// Production uses the official Hugging Face and ModelScope endpoints. Tests
-/// can point the same HTTP implementation at a local server to exercise HEAD,
-/// GET, Range, manifest, fallback and checksum behavior without live gigabyte
-/// downloads.
-class AsrModelDownloadEndpoints {
-  final Uri Function(String modelId, String fileName) huggingFaceFileUri;
-  final Uri Function(String modelId) modelScopeManifestUri;
-  final Uri Function(String modelId, String fileName) modelScopeFileUri;
-
-  const AsrModelDownloadEndpoints({
-    required this.huggingFaceFileUri,
-    required this.modelScopeManifestUri,
-    required this.modelScopeFileUri,
-  });
-
-  static const official = AsrModelDownloadEndpoints(
-    huggingFaceFileUri: AsrEndpoints.huggingFaceFile,
-    modelScopeManifestUri: AsrEndpoints.modelScopeManifest,
-    modelScopeFileUri: AsrEndpoints.modelScopeFile,
-  );
-}
+export 'asr_model_metadata_client.dart' show AsrModelDownloadEndpoints;
 
 /// Adds Elysium Player-managed Qwen model downloads in front of the existing
 /// runtime installer so normal users never need to locate a Hugging Face cache.
@@ -88,12 +68,19 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
 
   final StreamController<AsrRuntimeInstallProgress> _progressController =
       StreamController<AsrRuntimeInstallProgress>.broadcast();
-  final Map<String, Future<Map<String, HuggingFaceFileMetadata>>>
-  _modelScopeManifestCache = {};
 
   bool _installingModels = false;
   double _delegateProgressBase = 0;
   final AsrTransferCancellation _transfer = AsrTransferCancellation();
+  late final AsrModelMetadataClient _metadataClient = AsrModelMetadataClient(
+    httpClientFactory: httpClientFactory,
+    downloadEndpoints: downloadEndpoints,
+    transfer: _transfer,
+    timeout: _downloadTimeout,
+    modelLabel: _modelLabel,
+  );
+  late final AsrModelIntegrityVerifier _integrityVerifier =
+      AsrModelIntegrityVerifier(modelFiles: _modelFiles, transfer: _transfer);
   late final ResumableFileDownload _downloader = ResumableFileDownload(
     clientFactory: httpClientFactory,
     timeout: _downloadTimeout,
@@ -167,11 +154,12 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
       throw const TranscriptionException('识别环境正在安装，请稍候');
     }
 
+    _installingModels = true;
     _transfer.reset();
     _delegateProgressBase = 0;
     // The manifest cache is intentionally scoped to one installation attempt:
     // model revisions may move, so a later retry must re-read official metadata.
-    _modelScopeManifestCache.clear();
+    _metadataClient.clearManifestCache();
 
     try {
       final resolved = await profileResolver.resolve(config);
@@ -188,7 +176,6 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         await _preflightRuntimeBundle(prepared, resolved.profile);
         _throwIfCancelled();
 
-        _installingModels = true;
         _delegateProgressBase = 0.62;
         final root = await _managedRoot();
 
@@ -225,7 +212,6 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
           qwenModelPath: qwenPath,
           qwenAlignerModelPath: alignerPath,
         );
-        _installingModels = false;
       }
 
       final installed = await delegate.installRecommended(prepared);
@@ -321,7 +307,10 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     final configuredPath = configured.trim();
     String? configuredHashFailure;
     if (configuredPath.isNotEmpty &&
-        await _modelDirectoryComplete(configuredPath, modelId)) {
+        await _integrityVerifier.modelDirectoryComplete(
+          configuredPath,
+          modelId,
+        )) {
       final verification = await _verifyModelMarkerHashes(
         path: configuredPath,
         modelId: modelId,
@@ -333,9 +322,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         _emit(
           component,
           endProgress,
-          verification.hasIntegrityMarker
-              ? '${_modelLabel(modelId)} 已通过本地 SHA-256 校验，将直接复用，不会下载'
-              : '${_modelLabel(modelId)} 已在本机找到，无需重复下载',
+          _describeVerifiedReuse(modelId, verification),
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
         return configuredPath;
@@ -355,7 +342,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         configuredPath.isNotEmpty &&
         Directory(configuredPath).absolute.path == managed.absolute.path;
     if ((!configuredIsManaged || configuredHashFailure == null) &&
-        await _modelDirectoryComplete(
+        await _integrityVerifier.modelDirectoryComplete(
           managed.path,
           modelId,
           requireIntegrityMarker: true,
@@ -371,7 +358,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         _emit(
           component,
           endProgress,
-          '${_modelLabel(modelId)} 已通过本地 SHA-256 校验，将直接复用，不会下载',
+          _describeVerifiedReuse(modelId, verification),
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
         return managed.path;
@@ -405,12 +392,15 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
   }) async {
     final configuredPath = configured.trim();
     if (configuredPath.isNotEmpty &&
-        await _modelDirectoryComplete(configuredPath, modelId)) {
+        await _integrityVerifier.modelDirectoryComplete(
+          configuredPath,
+          modelId,
+        )) {
       return configuredPath;
     }
 
     final managed = _modelDirectory(root, modelId);
-    if (await _modelDirectoryComplete(
+    if (await _integrityVerifier.modelDirectoryComplete(
       managed.path,
       modelId,
       requireIntegrityMarker: true,
@@ -437,6 +427,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     final directory = _modelDirectory(root, modelId);
     await directory.create(recursive: true);
     final verifiedFiles = <Map<String, Object?>>[];
+    final missingSha256Files = <String>[];
     var downloadedAnyFile = false;
 
     for (var index = 0; index < files.length; index++) {
@@ -454,17 +445,23 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
       }
-      var metadata = await _fetchModelFileMetadata(
+      var metadata = await _metadataClient.fetchModelFileMetadata(
         modelId: modelId,
         fileName: fileName,
         proxyOverride: proxyOverride,
-        component: component,
-        progress: _mapProgress(fileStart, startProgress, endProgress),
+        onFallbackToModelScope: () => _emit(
+          component,
+          _mapProgress(fileStart, startProgress, endProgress),
+          'Hugging Face 无法读取模型元数据，正在尝试官方 ModelScope 备用源',
+        ),
       );
 
       var reusable = false;
       if (targetExists) {
-        reusable = await _verifyLocalModelFile(target, metadata);
+        reusable = await _integrityVerifier.verifyLocalModelFile(
+          target,
+          metadata,
+        );
         if (!reusable) {
           _emit(
             component,
@@ -488,7 +485,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
             '$fileName（不会下载）',
             phase: AsrRuntimeInstallPhase.checkingExisting,
           );
-          if (await _verifyLocalModelFile(source, metadata)) {
+          if (await _integrityVerifier.verifyLocalModelFile(source, metadata)) {
             _emit(
               component,
               _mapProgress(fileStart, startProgress, endProgress),
@@ -497,7 +494,10 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
               phase: AsrRuntimeInstallPhase.checkingExisting,
             );
             await source.copy(target.path);
-            reusable = await _verifyLocalModelFile(target, metadata);
+            reusable = await _integrityVerifier.verifyLocalModelFile(
+              target,
+              metadata,
+            );
             if (!reusable) {
               _emit(
                 component,
@@ -517,7 +517,9 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         _emit(
           component,
           progress,
-          '已校验并复用 ${_modelLabel(modelId)} · ${index + 1}/${files.length}（未下载）',
+          metadata.sha256 != null
+              ? '已校验并复用 ${_modelLabel(modelId)} · ${index + 1}/${files.length}（未下载）'
+              : '已按文件大小复用 ${_modelLabel(modelId)} · ${index + 1}/${files.length}（远端缺少可信 SHA-256，未下载）',
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
       } else {
@@ -585,16 +587,20 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
               _mapProgress(fileStart, startProgress, endProgress),
               'Hugging Face 下载失败，正在查询官方 ModelScope 备用源：$downloadError',
             );
-            final fallbackMetadata = await _fetchModelScopeFileMetadata(
-              modelId: modelId,
-              fileName: fileName,
-              proxyOverride: proxyOverride,
-            );
+            final fallbackMetadata = await _metadataClient
+                .fetchModelScopeFileMetadata(
+                  modelId: modelId,
+                  fileName: fileName,
+                  proxyOverride: proxyOverride,
+                );
             final contentCompatible = metadata.isContentCompatibleWith(
               fallbackMetadata,
             );
             final huggingFacePartial = File(
-              _partialDownloadPath(target, AsrModelDownloadSource.huggingFace),
+              _integrityVerifier.partialDownloadPath(
+                target,
+                AsrModelDownloadSource.huggingFace,
+              ),
             );
             String message;
             if (!contentCompatible) {
@@ -606,11 +612,12 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
               message =
                   'Hugging Face 与 ModelScope 的 $fileName 元数据不同；已清理 Hugging Face 临时分片，将从 ModelScope 完整下载并按 SHA-256 校验';
             } else {
-              final carried = await _carryPartialAcrossSources(
-                target: target,
-                from: metadata,
-                to: fallbackMetadata,
-              );
+              final carried = await _integrityVerifier
+                  .carryPartialAcrossSources(
+                    target: target,
+                    from: metadata,
+                    to: fallbackMetadata,
+                  );
               message = carried > 0
                   ? 'Hugging Face 下载中断，已保留 ${formatDownloadBytes(carried)}，'
                         '将通过官方 ModelScope 备用源从断点继续：$downloadError'
@@ -634,6 +641,9 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         }
       }
 
+      if (metadata.sha256 == null) {
+        missingSha256Files.add(fileName);
+      }
       verifiedFiles.add({'name': fileName, ...metadata.toJson()});
     }
 
@@ -648,7 +658,7 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
       flush: true,
     );
 
-    if (!await _modelDirectoryComplete(
+    if (!await _integrityVerifier.modelDirectoryComplete(
       directory.path,
       modelId,
       requireIntegrityMarker: true,
@@ -656,12 +666,15 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
       throw TranscriptionException('${_modelLabel(modelId)} 完整性记录写入后检查失败');
     }
 
+    final sha256Note = missingSha256Files.isEmpty
+        ? ''
+        : '（${missingSha256Files.join('、')} 缺少可信 SHA-256，仅完成文件大小校验）';
     _emit(
       component,
       endProgress,
       downloadedAnyFile
-          ? '${_modelLabel(modelId)} 已补齐缺失/不匹配文件并通过完整性校验'
-          : '${_modelLabel(modelId)} 已校验并复用本地文件，未下载模型文件',
+          ? '${_modelLabel(modelId)} 已补齐缺失/不匹配文件并通过完整性校验$sha256Note'
+          : '${_modelLabel(modelId)} 已校验并复用本地文件，未下载模型文件$sha256Note',
       phase: downloadedAnyFile
           ? AsrRuntimeInstallPhase.verifying
           : AsrRuntimeInstallPhase.checkingExisting,
@@ -684,11 +697,13 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
       totalBytes: size,
       estimatedRemaining: Duration.zero,
     );
-    final part = File(_partialDownloadPath(target, metadata.source));
+    final part = File(
+      _integrityVerifier.partialDownloadPath(target, metadata.source),
+    );
     // A part file that already holds every byte is checked, not fetched
     // again: a range request past the end would only get a 416.
     if (await part.exists() && await part.length() == size && size > 0) {
-      if (await _verifyLocalModelFile(part, metadata)) {
+      if (await _integrityVerifier.verifyLocalModelFile(part, metadata)) {
         await ResumableFileDownload.promote(part, target);
         onProgress(done);
         return;
@@ -711,7 +726,10 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         onRetry: onRetry,
       );
     } on ResumableDownloadException catch (error) {
-      final diagnostics = _downloadResponseDiagnostics(uri, error.response);
+      final diagnostics = _metadataClient.downloadResponseDiagnostics(
+        uri,
+        error.response,
+      );
       throw switch (error.failure) {
         DownloadFailure.httpStatus => TranscriptionException(
           '无法下载 $label',
@@ -736,64 +754,22 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     } catch (error) {
       throw TranscriptionException(
         '下载 $label 失败',
-        details: '$fileName: requested=${_redactDownloadUri(uri)}; $error',
+        details:
+            '$fileName: requested=${_metadataClient.redactDownloadUri(uri)}; $error',
       );
     }
 
-    if (!await _verifyLocalModelFile(part, metadata)) {
+    if (!await _integrityVerifier.verifyLocalModelFile(part, metadata)) {
       await part.delete();
       if (await target.exists()) await target.delete();
       throw TranscriptionException(
         '$label 完整性校验失败，已删除损坏文件',
-        details: '$fileName: etag=${metadata.etag}; ${_redactDownloadUri(uri)}',
+        details:
+            '$fileName: etag=${metadata.etag}; ${_metadataClient.redactDownloadUri(uri)}',
       );
     }
     await ResumableFileDownload.promote(part, target);
     onProgress(done);
-  }
-
-  /// Moves the part file of [from]'s source to [to]'s source when it holds
-  /// more bytes, so switching mirrors continues instead of starting over.
-  ///
-  /// Both mirrors serve the same content-addressed blob, so the bytes are
-  /// interchangeable exactly when both sides publish the same SHA-256 and
-  /// size; the final SHA-256 check still guards the promoted file. Without
-  /// a digest on both sides each source keeps its own part file. Returns
-  /// the bytes carried over, or 0.
-  Future<int> _carryPartialAcrossSources({
-    required File target,
-    required HuggingFaceFileMetadata from,
-    required HuggingFaceFileMetadata to,
-  }) async {
-    if (from.source == to.source || !_sameDigest(from, to)) return 0;
-    final source = File(_partialDownloadPath(target, from.source));
-    final destination = File(_partialDownloadPath(target, to.source));
-    try {
-      if (!await source.exists()) return 0;
-      final carried = await source.length();
-      if (carried <= 0 || carried > to.sizeBytes) return 0;
-      final existing = await destination.exists()
-          ? await destination.length()
-          : 0;
-      if (existing >= carried) return 0;
-      if (await destination.exists()) await destination.delete();
-      await source.rename(destination.path);
-      return carried;
-    } on FileSystemException {
-      return 0;
-    }
-  }
-
-  static bool _sameDigest(
-    HuggingFaceFileMetadata a,
-    HuggingFaceFileMetadata b,
-  ) {
-    final digestA = a.sha256;
-    final digestB = b.sha256;
-    return a.sizeBytes == b.sizeBytes &&
-        digestA != null &&
-        digestB != null &&
-        digestA.toLowerCase() == digestB.toLowerCase();
   }
 
   /// Starts on the mirror that already holds the longer part file.
@@ -815,20 +791,27 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         metadata.sha256 == null) {
       return metadata;
     }
-    final own = await _partLength(
-      File(_partialDownloadPath(target, metadata.source)),
+    final own = await AsrModelIntegrityVerifier.partLength(
+      File(_integrityVerifier.partialDownloadPath(target, metadata.source)),
     );
-    final other = await _partLength(
-      File(_partialDownloadPath(target, AsrModelDownloadSource.modelScope)),
+    final other = await AsrModelIntegrityVerifier.partLength(
+      File(
+        _integrityVerifier.partialDownloadPath(
+          target,
+          AsrModelDownloadSource.modelScope,
+        ),
+      ),
     );
     if (other <= own || other > metadata.sizeBytes) return metadata;
     try {
-      final mirror = await _fetchModelScopeFileMetadata(
+      final mirror = await _metadataClient.fetchModelScopeFileMetadata(
         modelId: modelId,
         fileName: fileName,
         proxyOverride: proxyOverride,
       );
-      if (!_sameDigest(metadata, mirror)) return metadata;
+      if (!AsrModelIntegrityVerifier.sameDigest(metadata, mirror)) {
+        return metadata;
+      }
       _emit(
         component,
         progress,
@@ -845,327 +828,34 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     }
   }
 
-  static Future<int> _partLength(File part) async {
-    try {
-      return await part.exists() ? await part.length() : 0;
-    } on FileSystemException {
-      return 0;
-    }
-  }
-
-  String _partialDownloadPath(File target, AsrModelDownloadSource source) {
-    // Keep fallback partials separate so a retry cannot resume ModelScope
-    // bytes as though they came from Hugging Face, or the reverse.
-    return source == AsrModelDownloadSource.modelScope
-        ? '${target.path}.modelscope.part'
-        : '${target.path}.part';
-  }
-
-  String _redactDownloadUri(Uri uri) {
-    // Redirects may contain signed CDN query parameters. Keep the host/path
-    // for diagnosis but never surface transient credentials or signatures.
-    return Uri(
-      scheme: uri.scheme,
-      host: uri.host,
-      port: uri.hasPort ? uri.port : null,
-      path: uri.path,
-    ).toString();
-  }
-
-  String _downloadResponseDiagnostics(
-    Uri requestedUri,
-    HttpClientResponse response,
+  String _describeVerifiedReuse(
+    String modelId,
+    ModelMarkerVerificationResult verification,
   ) {
-    final redirects = response.redirects
-        .map(
-          (redirect) =>
-              'HTTP ${redirect.statusCode} ${redirect.method} -> '
-              '${_redactDownloadUri(redirect.location)}',
-        )
-        .join(' | ');
-    return 'requested=${_redactDownloadUri(requestedUri)}; '
-        'redirects=${redirects.isEmpty ? 'none' : redirects}; '
-        'response=HTTP ${response.statusCode} ${response.reasonPhrase}; '
-        'content-type=${response.headers.value('content-type') ?? 'unknown'}; '
-        'content-length=${response.contentLength}; '
-        'content-range=${response.headers.value('content-range') ?? 'none'}';
+    final label = _modelLabel(modelId);
+    if (verification.allFilesSha256Verified) {
+      return '$label 已通过本地 SHA-256 校验，将直接复用，不会下载';
+    }
+    if (verification.hasIntegrityMarker) {
+      final missing = verification.missingSha256Files.join('、');
+      return '$label 已通过文件大小校验（$missing 缺少可信 SHA-256，未宣称 SHA-256 通过），将复用本地文件';
+    }
+    return '$label 已在本机找到（无完整性标记，未执行 SHA-256 校验），无需重复下载';
   }
 
-  Future<HuggingFaceFileMetadata> _fetchModelFileMetadata({
-    required String modelId,
-    required String fileName,
-    required String proxyOverride,
-    required AsrRuntimeComponent component,
-    required double progress,
-  }) async {
-    Object? huggingFaceError;
-    try {
-      return await _fetchHuggingFaceModelFileMetadata(
-        modelId: modelId,
-        fileName: fileName,
-        proxyOverride: proxyOverride,
-      );
-    } catch (error) {
-      _throwIfCancelled();
-      huggingFaceError = error;
-    }
-
-    _emit(component, progress, 'Hugging Face 无法读取模型元数据，正在尝试官方 ModelScope 备用源');
-    try {
-      return await _fetchModelScopeFileMetadata(
-        modelId: modelId,
-        fileName: fileName,
-        proxyOverride: proxyOverride,
-      );
-    } catch (modelScopeError) {
-      _throwIfCancelled();
-      throw TranscriptionException(
-        '无法读取 ${_modelLabel(modelId)} 文件元数据：Hugging Face 与 ModelScope 均失败',
-        details:
-            'Hugging Face: $huggingFaceError\nModelScope: $modelScopeError',
-      );
-    }
-  }
-
-  Future<HuggingFaceFileMetadata> _fetchHuggingFaceModelFileMetadata({
-    required String modelId,
-    required String fileName,
-    required String proxyOverride,
-  }) async {
-    final uri = downloadEndpoints.huggingFaceFileUri(modelId, fileName);
-    final client = await httpClientFactory.create(manualProxy: proxyOverride);
-    client.userAgent = 'LyricForge/1.0';
-    _transfer.track(client);
-
-    try {
-      final request = await client.headUrl(uri);
-      _transfer.track(client, request);
-      request.followRedirects = false;
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      final response = await request.close().timeout(_downloadTimeout);
-      _transfer.requestDone();
-
-      if (response.statusCode < 200 || response.statusCode >= 400) {
-        await response.drain<void>().timeout(_downloadTimeout);
-        throw TranscriptionException(
-          '无法读取 ${_modelLabel(modelId)} 文件元数据',
-          details: '$fileName: HTTP ${response.statusCode}',
-        );
-      }
-
-      final headers = <String, String>{};
-      response.headers.forEach((name, values) {
-        headers[name.toLowerCase()] = values.join(',');
-      });
-      await response.drain<void>().timeout(_downloadTimeout);
-
-      try {
-        return HuggingFaceFileMetadata.fromHeaders(headers);
-      } on FormatException catch (error) {
-        throw TranscriptionException(
-          '${_modelLabel(modelId)} 缺少可信的远端完整性元数据',
-          details: '$fileName: ${error.message}',
-        );
-      }
-    } on TranscriptionException {
-      rethrow;
-    } catch (error) {
-      _transfer.throwIfRequested();
-      throw TranscriptionException(
-        '无法读取 ${_modelLabel(modelId)} 文件元数据',
-        details: '$fileName: $error',
-      );
-    } finally {
-      _transfer.release(client);
-      client.close(force: true);
-    }
-  }
-
-  Future<HuggingFaceFileMetadata> _fetchModelScopeFileMetadata({
-    required String modelId,
-    required String fileName,
-    required String proxyOverride,
-  }) async {
-    final manifestFuture = _modelScopeManifestCache.putIfAbsent(
-      modelId,
-      () => _fetchModelScopeFileManifest(
-        modelId: modelId,
-        proxyOverride: proxyOverride,
-      ),
-    );
-
-    late Map<String, HuggingFaceFileMetadata> manifest;
-    try {
-      manifest = await manifestFuture;
-    } catch (_) {
-      if (identical(_modelScopeManifestCache[modelId], manifestFuture)) {
-        _modelScopeManifestCache.remove(modelId);
-      }
-      rethrow;
-    }
-
-    final metadata = manifest[fileName];
-    if (metadata == null) {
-      throw TranscriptionException(
-        'ModelScope 模型清单中缺少 $fileName',
-        details: 'model=$modelId, revision=master',
-      );
-    }
-    return metadata;
-  }
-
-  Future<Map<String, HuggingFaceFileMetadata>> _fetchModelScopeFileManifest({
-    required String modelId,
-    required String proxyOverride,
-  }) async {
-    final uri = downloadEndpoints.modelScopeManifestUri(modelId);
-    final client = await httpClientFactory.create(manualProxy: proxyOverride);
-    client.userAgent = 'LyricForge/1.0';
-    _transfer.track(client);
-
-    try {
-      final request = await client.getUrl(uri);
-      _transfer.track(client, request);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      final response = await request.close().timeout(_downloadTimeout);
-      _transfer.requestDone();
-      if (response.statusCode != HttpStatus.ok) {
-        final body = await utf8.decoder
-            .bind(response)
-            .join()
-            .timeout(_downloadTimeout);
-        throw TranscriptionException(
-          'ModelScope 无法读取模型文件清单',
-          details: 'model=$modelId, HTTP ${response.statusCode}: $body',
-        );
-      }
-
-      final body = await utf8.decoder
-          .bind(response)
-          .join()
-          .timeout(_downloadTimeout);
-      try {
-        return HuggingFaceFileMetadata.fromModelScopeManifest(jsonDecode(body));
-      } on FormatException catch (error) {
-        throw TranscriptionException(
-          'ModelScope 返回的模型文件清单无效',
-          details: error.message,
-        );
-      }
-    } on TranscriptionException {
-      rethrow;
-    } catch (error) {
-      _transfer.throwIfRequested();
-      throw TranscriptionException('无法连接 ModelScope 模型文件清单', details: '$error');
-    } finally {
-      _transfer.release(client);
-      client.close(force: true);
-    }
-  }
-
-  Future<bool> _verifyLocalModelFile(
-    File file,
-    HuggingFaceFileMetadata metadata,
-  ) async {
-    if (!await file.exists()) return false;
-    if (await file.length() != metadata.sizeBytes) return false;
-
-    final expectedSha256 = metadata.sha256;
-    if (expectedSha256 == null) return true;
-    return _verifySha256(file.path, expectedSha256);
-  }
-
-  Future<bool> _verifySha256(String path, String expected) async {
-    try {
-      if (Platform.isWindows) {
-        final result = await Process.run('certutil', [
-          '-hashfile',
-          path,
-          'SHA256',
-        ]);
-        if (result.exitCode != 0) return false;
-        final output = result.stdout.toString().toLowerCase();
-        return output.contains(expected.toLowerCase());
-      }
-
-      if (Platform.isMacOS) {
-        final result = await Process.run('/usr/bin/shasum', [
-          '-a',
-          '256',
-          path,
-        ]);
-        if (result.exitCode != 0) return false;
-        final actual = result.stdout.toString().trim().split(' ').first;
-        return actual.toLowerCase() == expected.toLowerCase();
-      }
-
-      final result = await Process.run('sha256sum', [path]);
-      if (result.exitCode != 0) return false;
-      final actual = result.stdout.toString().trim().split(' ').first;
-      return actual.toLowerCase() == expected.toLowerCase();
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<({bool hasIntegrityMarker, String? failedFile})>
-  _verifyModelMarkerHashes({
+  Future<ModelMarkerVerificationResult> _verifyModelMarkerHashes({
     required String path,
     required String modelId,
     required AsrRuntimeComponent component,
     required double startProgress,
     required double endProgress,
-  }) async {
-    final files = _modelFiles[modelId];
-    if (files == null || path.trim().isEmpty) {
-      return (hasIntegrityMarker: false, failedFile: '模型文件清单');
-    }
-
-    final directory = Directory(path);
-    final marker = File(_join(directory.path, ['.lyricforge-model.json']));
-    if (!await marker.exists()) {
-      return (hasIntegrityMarker: false, failedFile: null);
-    }
-
-    try {
-      final decoded = jsonDecode(await marker.readAsString());
-      if (decoded is! Map<String, dynamic> ||
-          decoded['schemaVersion'] != 2 ||
-          decoded['modelId'] != modelId ||
-          decoded['files'] is! List) {
-        return (hasIntegrityMarker: true, failedFile: '完整性记录');
-      }
-
-      final entries = (decoded['files'] as List)
-          .whereType<Map>()
-          .map((entry) => entry.cast<String, Object?>())
-          .toList();
-
-      for (var index = 0; index < files.length; index++) {
-        _throwIfCancelled();
-        final fileName = files[index];
-        Map<String, Object?>? entry;
-        for (final candidate in entries) {
-          if (candidate['name'] == fileName) {
-            entry = candidate;
-            break;
-          }
-        }
-        if (entry == null) {
-          return (hasIntegrityMarker: true, failedFile: fileName);
-        }
-
-        final metadata = HuggingFaceFileMetadata.fromJson(entry);
-        final file = File(_join(directory.path, [fileName]));
-        if (!await file.exists() || await file.length() != metadata.sizeBytes) {
-          return (hasIntegrityMarker: true, failedFile: fileName);
-        }
-
-        final expectedSha256 = metadata.sha256;
-        if (expectedSha256 == null) continue;
+  }) {
+    return _integrityVerifier.verifyModelMarkerHashes(
+      path: path,
+      modelId: modelId,
+      onCheckingFile: (index, total, fileName) {
         final progress = _mapProgress(
-          index / files.length,
+          index / total,
           startProgress,
           endProgress,
         );
@@ -1173,72 +863,11 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
           component,
           progress,
           '正在校验已有 ${_modelLabel(modelId)} SHA-256：'
-          '$fileName（${index + 1}/${files.length}，不会下载）',
+          '$fileName（${index + 1}/$total，不会下载）',
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
-        if (!await _verifySha256(file.path, expectedSha256)) {
-          return (hasIntegrityMarker: true, failedFile: fileName);
-        }
-      }
-      return (hasIntegrityMarker: true, failedFile: null);
-    } catch (_) {
-      if (_transfer.isRequested) rethrow;
-      return (hasIntegrityMarker: true, failedFile: '完整性记录');
-    }
-  }
-
-  Future<bool> _modelDirectoryComplete(
-    String path,
-    String modelId, {
-    bool requireIntegrityMarker = false,
-  }) async {
-    if (path.isEmpty) return false;
-    final files = _modelFiles[modelId];
-    if (files == null) return false;
-
-    final directory = Directory(path);
-    if (!await directory.exists()) return false;
-
-    for (final fileName in files) {
-      final file = File(_join(directory.path, [fileName]));
-      if (!await file.exists() || await file.length() == 0) return false;
-    }
-
-    final marker = File(_join(directory.path, ['.lyricforge-model.json']));
-    if (!await marker.exists()) return !requireIntegrityMarker;
-
-    try {
-      final decoded = jsonDecode(await marker.readAsString());
-      if (decoded is! Map<String, dynamic> ||
-          decoded['schemaVersion'] != 2 ||
-          decoded['modelId'] != modelId ||
-          decoded['files'] is! List) {
-        return false;
-      }
-
-      final entries = (decoded['files'] as List)
-          .whereType<Map>()
-          .map((entry) => entry.cast<String, Object?>())
-          .toList();
-
-      for (final fileName in files) {
-        Map<String, Object?>? entry;
-        for (final candidate in entries) {
-          if (candidate['name'] == fileName) {
-            entry = candidate;
-            break;
-          }
-        }
-        if (entry == null) return false;
-
-        final metadata = HuggingFaceFileMetadata.fromJson(entry);
-        final file = File(_join(directory.path, [fileName]));
-        if (await file.length() != metadata.sizeBytes) return false;
-      }
-      return true;
-    } catch (_) {
-      return false;
-    }
+      },
+    );
   }
 
   Future<Directory> _managedRoot() async {

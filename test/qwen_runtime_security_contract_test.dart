@@ -108,7 +108,7 @@ void main() {
 
     final launch = manager.indexOf('_qwenRuntimeLauncher.start(');
     final marker = manager.indexOf(
-      'final marker = _qwenReadyMarker(root, profile);',
+      'final marker = _paths.qwenReadyMarker(root, profile);',
     );
     expect(launch, greaterThan(0));
     expect(

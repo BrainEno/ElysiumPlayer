@@ -258,3 +258,40 @@ must be verified separately before applying any suggestions.
 - `LYRIC_FUSION_EVAL_BASELINE=1`：只出报告，不做断言。
 
 这些数字衡量的是**融合逻辑**，而不是模型识别能力。真实模型的前后对比要按 `docs/high_quality_asr_windows_setup.md` 的「#448 手工验证」一节在 Windows 上跑。
+
+## 11. PR #571 / #572 / #573 / #587 合并后的分阶段评估设计（2026-12）
+
+随着人声分离 Provider Pinning 与缓存安全（PR #571）、基于词级时间戳的智能歌词分行（PR #572）、生产人声分离与 A/B 工作流（PR #573）以及在线歌词 / Anchor-Gap 校对（PR #587）落地，真实语料评估需按阶段拆解输出，避免单一端到端 CER 掩盖阶段间相互抵消的退化。
+
+### 推荐的 `candidates` 阶段标签
+
+在同一首人工校对参考歌词（`reference.reviewed: true`）下，建议在 `corpus/corpus.json` 中并列采集以下阶段输出（均使用 `tool/asr_quality_report.dart` 同一口径评分）：
+
+| 阶段标签 (`engine`) | 对应生产输出 | 重点观测指标 |
+|---|---|---|
+| `whisper-only` | 仅 Whisper 单独输出 | `CER` / `WER`、`lineRecall`、`startTimeMaeMs`、`within500msRate` |
+| `qwen-only` | 仅 Qwen 单独输出 | `CER` / `WER`、`lineRecall`、`lineCountRatio` |
+| `fused-raw` | 双引擎融合后、Gap Fill 与智能分行前 | `duplicateLineRate`、`secondaryRetention.retentionRate`、`linePrecision` |
+| `fused-pre-gap-fill` | 开启人声分离（PR #571/#573）后、Gap Fill 前 | 与 `fused-post-gap-fill` 成对比较，验证 Gap Fill 收益 |
+| `fused-post-gap-fill` | Gap Fill（含邻行溢出与复读循环过滤）后 | `CER` / `WER`、`lineRecall`、`duplicateLineRate` 不得同时退化 |
+| `fused-pre-linebreak` | 智能分行（PR #572）前 | 与 `fused-post-linebreak` 对比碎片化程度（`lineCountRatio`） |
+| `fused-post-linebreak` | 智能分行后最终输出 | `lineCountRatio`、`lineRecall`、`linePrecision`、`startTimeMaeMs`、`within500msRate` |
+
+### 关键指标与护栏
+
+1. **文本准确性**：`normalizedCharacterErrorRate`（CER）与 `normalizedWordErrorRate`（WER）。
+2. **行完整性与精确度**：`lineRecall`（行召回率）与 `linePrecision`（行精确率）。
+3. **重复与碎片化**：`duplicateLineRate`（重复行率）与 `lineCountRatio`（输出行数 / 参考行数，反映过度切分或碎片化程度）。
+4. **时间对齐**：`startTimeMaeMs`（起始时间 MAE）与 `within500msRate`（±500 ms 命中率）。
+
+### 真实语料接入与诚实边界
+
+- 私有音频与参考歌词始终保留在本地 `corpus/`（已被 `.gitignore` 忽略），**严禁上传至公开仓库或公共 CI Artifact**。
+- 在没有用户提供的本地真实歌曲语料时，必须明确记录 `REAL AUDIO VALIDATION: NOT RUN`，禁止用合成夹具冒充真实歌曲评估结果。
+- 接入本地语料后，直接执行：
+
+```bash
+dart run tool/asr_quality_report.dart \
+  --corpus corpus/corpus.json \
+  --output corpus/baseline-post-571-587.json
+```

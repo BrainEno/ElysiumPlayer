@@ -26,8 +26,19 @@ void main() {
         source,
         contains('Future<Directory> Function()? managedRootResolver'),
       );
+    }
+    for (final path in [
+      'lib/features/transcription/data/services/managed_asr_runtime_paths.dart',
+      'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+      'lib/features/transcription/data/services/resilient_asr_runtime_manager.dart',
+    ]) {
+      final source = await File(path).readAsString();
       expect(source, contains('final injected = managedRootResolver'));
     }
+    final managedSource = await File(
+      'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
+    ).readAsString();
+    expect(managedSource, contains('managedRootResolver: managedRootResolver'));
   });
 
   test('desktop setup and Settings expose safe managed storage relocation', () async {

@@ -2,10 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import 'ffmpeg_runtime_release.dart';
-import 'runtime_sha256.dart';
 
 import '../../domain/models/transcription_models.dart';
 import '../../domain/services/asr_runtime_manager.dart';
@@ -13,9 +10,10 @@ import '../../domain/services/transcription_profile_resolver.dart';
 import 'asr_download_http_client_factory.dart';
 import 'asr_endpoints.dart';
 import 'local_asr_storage_preflight_service.dart';
+import 'managed_asr_archive_verifier.dart';
+import 'managed_asr_runtime_paths.dart';
 import 'qwen_runtime_session.dart';
 import 'resumable_file_download.dart';
-import 'runtime_release_asset_metadata.dart';
 import 'zip_bundle_extractor.dart';
 
 class ManagedAsrRuntimeManager implements AsrRuntimeManager {
@@ -51,6 +49,19 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
     transientRetries: 3,
   );
   final ZipBundleExtractor _zipExtractor;
+  late final ManagedAsrRuntimePaths _paths = ManagedAsrRuntimePaths(
+    managedRootResolver: managedRootResolver,
+    managedRuntimeBuildRevision: _managedRuntimeBuildRevision,
+  );
+  late final ManagedAsrArchiveVerifier _archiveVerifier =
+      ManagedAsrArchiveVerifier(
+        httpClientFactory: httpClientFactory,
+        transfer: _transfer,
+        zipExtractor: _zipExtractor,
+        downloadTimeout: _downloadTimeout,
+        runtimeReleaseTag: _runtimeReleaseTag,
+        whisperModelSha256: _whisperModelSha256,
+      );
   Process? _activeProcess;
 
   ManagedAsrRuntimeManager({
@@ -78,61 +89,65 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
   @override
   Future<AsrRuntimeStatus> inspect(TranscriptionConfig config) async {
     final profile = await profileResolver.resolve(config);
-    final root = await _managedRoot();
+    final root = await _paths.managedRoot();
     final repaired = await _repairPaths(profile.config, root);
 
-    final ffmpeg = await _resolveExecutable(
+    final ffmpeg = await _paths.resolveExecutable(
       repaired.ffmpegExecutable,
       managedCandidates: [
-        _join(root.path, ['ffmpeg', 'bin', _ffmpegName]),
+        _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
       ],
-      commandName: _ffmpegName,
+      commandName: _paths.ffmpegName,
     );
-    final whisper = await _resolveExecutable(
+    final whisper = await _paths.resolveExecutable(
       repaired.whisperExecutable,
       managedCandidates: [
-        _join(root.path, ['bundle', 'bin', _whisperName]),
+        _paths.join(root.path, ['bundle', 'bin', _paths.whisperName]),
       ],
-      commandName: _whisperName,
+      commandName: _paths.whisperName,
     );
-    final qwen = await _resolveExecutable(
+    final qwen = await _paths.resolveExecutable(
       repaired.qwenExecutable,
       managedCandidates: [
-        _join(root.path, ['bundle', 'bin', _qwenName]),
+        _paths.join(root.path, ['bundle', 'bin', _paths.qwenName]),
       ],
-      commandName: _qwenName,
+      commandName: _paths.qwenName,
     );
 
-    final qwenUsesManagedBundle = _isManagedRuntimeExecutable(
+    final qwenUsesManagedBundle = _paths.isManagedRuntimeExecutable(
       qwen,
       root,
-      _qwenName,
+      _paths.qwenName,
     );
-    final managedRuntimeCurrent = await _managedRuntimeBuildIsCurrent(root);
+    final managedRuntimeCurrent = await _paths.managedRuntimeBuildIsCurrent(
+      root,
+    );
     final qwenRuntimeReady =
         qwen != null && (!qwenUsesManagedBundle || managedRuntimeCurrent);
 
-    final managedWhisperModel = _join(root.path, [
+    final managedWhisperModel = _paths.join(root.path, [
       'models',
       'whisper',
       _whisperModelName,
     ]);
-    final whisperModel = await _resolveFile(
+    final whisperModel = await _paths.resolveFile(
       repaired.modelPath,
       managedWhisperModel,
     );
     final whisperModelReady =
-        whisperModel != null && await _validWhisperModel(whisperModel);
+        whisperModel != null &&
+        await _archiveVerifier.validWhisperModel(whisperModel);
 
-    final qwenMarker = _qwenReadyMarker(root, profile.profile);
-    final markerReady = await _qwenMarkerMatches(qwenMarker, repaired);
-    final qwenModelLocal = await _modelReferenceExists(repaired.qwenModelPath);
-    final alignerLocal = await _modelReferenceExists(
+    final qwenMarker = _paths.qwenReadyMarker(root, profile.profile);
+    final markerReady = await _paths.qwenMarkerMatches(qwenMarker, repaired);
+    final qwenModelLocal = await _paths.modelReferenceExists(
+      repaired.qwenModelPath,
+    );
+    final alignerLocal = await _paths.modelReferenceExists(
       repaired.qwenAlignerModelPath,
     );
-    final requiresManagedModelHealth = _profileSupportsManagedRuntime(
-      profile.profile,
-    );
+    final requiresManagedModelHealth = _archiveVerifier
+        .profileSupportsManagedRuntime(profile.profile);
     final qwenModelReady =
         markerReady || (qwenModelLocal && !requiresManagedModelHealth);
     final alignerReady =
@@ -169,17 +184,20 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
           'Qwen3-ASR 识别引擎',
           qwenRuntimeReady,
           readyDetail: 'Qwen native runtime 已就绪',
-          missingDetail: !_profileSupportsManagedRuntime(profile.profile)
+          missingDetail:
+              !_archiveVerifier.profileSupportsManagedRuntime(profile.profile)
               ? '当前自定义 Profile 需要在高级设置中指定 runtime'
               : qwenUsesManagedBundle && !managedRuntimeCurrent
               ? '检测到旧版 runtime；一键准备会自动下载修复版'
               : '尚未安装；可由 Elysium Player 自动安装',
           path: qwen,
-          unavailable: !_profileSupportsManagedRuntime(profile.profile),
+          unavailable: !_archiveVerifier.profileSupportsManagedRuntime(
+            profile.profile,
+          ),
         ),
         _component(
           AsrRuntimeComponent.qwenModel,
-          _qwenModelLabel(repaired.qwenModelPath),
+          _paths.qwenModelLabel(repaired.qwenModelPath),
           qwenModelReady,
           readyDetail: markerReady ? 'Qwen 模型已下载并通过启动检查' : '已找到本地 Qwen 模型',
           missingDetail: qwenModelLocal
@@ -210,7 +228,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
   @override
   Future<TranscriptionConfig> repair(TranscriptionConfig config) async {
     final profile = await profileResolver.resolve(config);
-    final root = await _managedRoot();
+    final root = await _paths.managedRoot();
     return _repairPaths(profile.config, root);
   }
 
@@ -218,34 +236,34 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
     TranscriptionConfig config,
     Directory root,
   ) async {
-    final ffmpeg = await _resolveExecutable(
+    final ffmpeg = await _paths.resolveExecutable(
       config.ffmpegExecutable,
       managedCandidates: [
-        _join(root.path, ['ffmpeg', 'bin', _ffmpegName]),
+        _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
       ],
-      commandName: _ffmpegName,
+      commandName: _paths.ffmpegName,
     );
-    final whisper = await _resolveExecutable(
+    final whisper = await _paths.resolveExecutable(
       config.whisperExecutable,
       managedCandidates: [
-        _join(root.path, ['bundle', 'bin', _whisperName]),
+        _paths.join(root.path, ['bundle', 'bin', _paths.whisperName]),
       ],
-      commandName: _whisperName,
+      commandName: _paths.whisperName,
     );
-    final qwen = await _resolveExecutable(
+    final qwen = await _paths.resolveExecutable(
       config.qwenExecutable,
       managedCandidates: [
-        _join(root.path, ['bundle', 'bin', _qwenName]),
+        _paths.join(root.path, ['bundle', 'bin', _paths.qwenName]),
       ],
-      commandName: _qwenName,
+      commandName: _paths.qwenName,
     );
 
-    final managedWhisperModel = _join(root.path, [
+    final managedWhisperModel = _paths.join(root.path, [
       'models',
       'whisper',
       _whisperModelName,
     ]);
-    final whisperModel = await _resolveFile(
+    final whisperModel = await _paths.resolveFile(
       config.modelPath,
       managedWhisperModel,
     );
@@ -271,15 +289,15 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
     try {
       final profile = await profileResolver.resolve(config);
-      if (!_profileSupportsManagedRuntime(profile.profile)) {
+      if (!_archiveVerifier.profileSupportsManagedRuntime(profile.profile)) {
         throw const TranscriptionException(
           '自动安装目前支持 RTX 5080 和 Intel Mac Profile；'
           '自定义 Profile 请使用高级设置',
         );
       }
 
-      final root = await _managedRoot();
-      await _ensureDirectories(root);
+      final root = await _paths.managedRoot();
+      await _paths.ensureDirectories(root);
 
       _emit(
         null,
@@ -290,28 +308,30 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
       var repaired = await _repairPaths(profile.config, root);
 
-      var qwenPath = await _resolveExecutable(
+      var qwenPath = await _paths.resolveExecutable(
         repaired.qwenExecutable,
         managedCandidates: [
-          _join(root.path, ['bundle', 'bin', _qwenName]),
+          _paths.join(root.path, ['bundle', 'bin', _paths.qwenName]),
         ],
-        commandName: _qwenName,
+        commandName: _paths.qwenName,
       );
-      var whisperPath = await _resolveExecutable(
+      var whisperPath = await _paths.resolveExecutable(
         repaired.whisperExecutable,
         managedCandidates: [
-          _join(root.path, ['bundle', 'bin', _whisperName]),
+          _paths.join(root.path, ['bundle', 'bin', _paths.whisperName]),
         ],
-        commandName: _whisperName,
+        commandName: _paths.whisperName,
       );
 
       final needsQwen = repaired.mode == TranscriptionMode.highestQuality;
-      final qwenUsesManagedBundle = _isManagedRuntimeExecutable(
+      final qwenUsesManagedBundle = _paths.isManagedRuntimeExecutable(
         qwenPath,
         root,
-        _qwenName,
+        _paths.qwenName,
       );
-      final managedRuntimeCurrent = await _managedRuntimeBuildIsCurrent(root);
+      final managedRuntimeCurrent = await _paths.managedRuntimeBuildIsCurrent(
+        root,
+      );
       final needsManagedRuntimeRefresh =
           needsQwen && qwenUsesManagedBundle && !managedRuntimeCurrent;
       if (whisperPath == null ||
@@ -327,12 +347,12 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
       _throwIfCancelled();
 
-      var ffmpegPath = await _resolveExecutable(
+      var ffmpegPath = await _paths.resolveExecutable(
         repaired.ffmpegExecutable,
         managedCandidates: [
-          _join(root.path, ['ffmpeg', 'bin', _ffmpegName]),
+          _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
         ],
-        commandName: _ffmpegName,
+        commandName: _paths.ffmpegName,
       );
       ffmpegPath ??= await _installFfmpeg(
         root,
@@ -341,7 +361,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
       _throwIfCancelled();
 
-      final whisperModelPath = _join(root.path, [
+      final whisperModelPath = _paths.join(root.path, [
         'models',
         'whisper',
         _whisperModelName,
@@ -356,7 +376,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
           phase: AsrRuntimeInstallPhase.checkingExisting,
         );
       }
-      final whisperModelValid = await _validWhisperModel(
+      final whisperModelValid = await _archiveVerifier.validWhisperModel(
         whisperModelPath,
         verifyHash: true,
       );
@@ -393,8 +413,8 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       );
 
       if (needsQwen) {
-        final marker = _qwenReadyMarker(root, profile.profile);
-        final markerReady = await _qwenMarkerMatches(marker, repaired);
+        final marker = _paths.qwenReadyMarker(root, profile.profile);
+        final markerReady = await _paths.qwenMarkerMatches(marker, repaired);
         if (!markerReady) {
           final executable = qwenPath;
           if (executable == null) {
@@ -435,9 +455,9 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       phase: AsrRuntimeInstallPhase.downloading,
     );
 
-    final downloads = Directory(_join(root.path, ['downloads']));
-    final archive = File(_join(downloads.path, ['asr-runtime.zip']));
-    final metadata = await _fetchRuntimeReleaseAssetMetadata(
+    final downloads = Directory(_paths.join(root.path, ['downloads']));
+    final archive = File(_paths.join(downloads.path, ['asr-runtime.zip']));
+    final metadata = await _archiveVerifier.fetchRuntimeReleaseAssetMetadata(
       profile,
       proxyOverride: proxyOverride,
     );
@@ -445,10 +465,16 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
     // A bundle that was downloaded and verified before is kept after a
     // failed extraction, so a retry installs from it instead of fetching
     // 1.2 GB again.
-    final reusedArchive = await _verifiedArchiveOnDisk(
+    final reusedArchive = await _archiveVerifier.verifiedArchiveOnDisk(
       archive,
       sizeBytes: metadata.sizeBytes,
       sha256: metadata.sha256,
+      onCheckingExisting: () => _emit(
+        AsrRuntimeComponent.qwenRuntime,
+        0.05,
+        '发现已下载的识别引擎安装包，正在校验是否可直接使用',
+        phase: AsrRuntimeInstallPhase.checkingExisting,
+      ),
     );
     if (reusedArchive) {
       _emit(
@@ -496,7 +522,10 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
         );
       }
 
-      final checksumValid = await _verifySha256(archive.path, metadata.sha256);
+      final checksumValid = await _archiveVerifier.verifySha256(
+        archive.path,
+        metadata.sha256,
+      );
       if (!checksumValid) {
         await archive.delete();
         throw const TranscriptionException(
@@ -505,9 +534,9 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       }
     }
 
-    final bundle = Directory(_join(root.path, ['bundle']));
-    final staging = Directory(_join(root.path, ['bundle.staging']));
-    final backup = Directory(_join(root.path, ['bundle.previous']));
+    final bundle = Directory(_paths.join(root.path, ['bundle']));
+    final staging = Directory(_paths.join(root.path, ['bundle.staging']));
+    final backup = Directory(_paths.join(root.path, ['bundle.previous']));
     if (await staging.exists()) {
       await staging.delete(recursive: true);
     }
@@ -520,11 +549,17 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
         '正在安装本地识别引擎',
         phase: AsrRuntimeInstallPhase.installing,
       );
-      final extraction = await _extractZip(archive.path, staging.path);
+      final extraction = await _archiveVerifier.extractZip(
+        archive.path,
+        staging.path,
+      );
 
-      final manifest = await _findFile(staging, _runtimeManifestName);
+      final manifest = await _paths.findFile(
+        staging,
+        ManagedAsrArchiveVerifier.runtimeManifestName,
+      );
       if (manifest == null) {
-        throw await _missingManifestError(extraction, staging);
+        throw await _archiveVerifier.missingManifestError(extraction, staging);
       }
       String? actualPatchRevision;
       try {
@@ -543,39 +578,42 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
         );
       }
 
-      final qwen = await _findFile(staging, _qwenName);
-      final whisper = await _findFile(staging, _whisperName);
+      final qwen = await _paths.findFile(staging, _paths.qwenName);
+      final whisper = await _paths.findFile(staging, _paths.whisperName);
       if (qwen == null || whisper == null) {
         throw const TranscriptionException('识别引擎安装包不完整，已保留现有 runtime');
       }
 
       if (!Platform.isWindows) {
-        await _makeExecutable(qwen.path);
-        await _makeExecutable(whisper.path);
+        await _paths.makeExecutable(qwen.path);
+        await _paths.makeExecutable(whisper.path);
       }
 
-      await _verifyExecutable(qwen.path, const ['--help'], 'Qwen3-ASR runtime');
-      await _verifyExecutable(whisper.path, const [
+      await _archiveVerifier.verifyExecutable(qwen.path, const [
+        '--help',
+      ], 'Qwen3-ASR runtime');
+      await _archiveVerifier.verifyExecutable(whisper.path, const [
         '--help',
       ], 'Whisper runtime');
 
-      final bin = Directory(_join(staging.path, ['bin']));
+      final bin = Directory(_paths.join(staging.path, ['bin']));
       await bin.create(recursive: true);
-      final qwenTarget = File(_join(bin.path, [_qwenName]));
+      final qwenTarget = File(_paths.join(bin.path, [_paths.qwenName]));
       if (qwen.path != qwenTarget.path) {
         await qwen.copy(qwenTarget.path);
-        if (!Platform.isWindows) await _makeExecutable(qwenTarget.path);
+        if (!Platform.isWindows) await _paths.makeExecutable(qwenTarget.path);
       }
-      final whisperTarget = File(_join(bin.path, [_whisperName]));
+      final whisperTarget = File(_paths.join(bin.path, [_paths.whisperName]));
       if (whisper.path != whisperTarget.path) {
         await whisper.copy(whisperTarget.path);
-        if (!Platform.isWindows) await _makeExecutable(whisperTarget.path);
+        if (!Platform.isWindows)
+          await _paths.makeExecutable(whisperTarget.path);
       }
 
-      await _verifyExecutable(qwenTarget.path, const [
+      await _archiveVerifier.verifyExecutable(qwenTarget.path, const [
         '--help',
       ], '已安装的 Qwen3-ASR runtime');
-      await _verifyExecutable(whisperTarget.path, const [
+      await _archiveVerifier.verifyExecutable(whisperTarget.path, const [
         '--help',
       ], '已安装的 Whisper runtime');
 
@@ -590,7 +628,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
         }
         await staging.rename(bundle.path);
 
-        final revisionMarker = _managedRuntimeBuildMarker(root);
+        final revisionMarker = _paths.managedRuntimeBuildMarker(root);
         final tempMarker = File('${revisionMarker.path}.tmp');
         await revisionMarker.parent.create(recursive: true);
         await tempMarker.writeAsString(
@@ -619,8 +657,8 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
         }
       }
       return (
-        _join(bundle.path, ['bin', _qwenName]),
-        _join(bundle.path, ['bin', _whisperName]),
+        _paths.join(bundle.path, ['bin', _paths.qwenName]),
+        _paths.join(bundle.path, ['bin', _paths.whisperName]),
       );
     } catch (_) {
       if (await staging.exists()) {
@@ -634,22 +672,24 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
     Directory root, {
     required String proxyOverride,
   }) async {
-    final ffmpegRoot = Directory(_join(root.path, ['ffmpeg']));
-    final staging = Directory(_join(root.path, ['ffmpeg-staging']));
-    final backup = Directory(_join(root.path, ['ffmpeg-backup']));
+    final ffmpegRoot = Directory(_paths.join(root.path, ['ffmpeg']));
+    final staging = Directory(_paths.join(root.path, ['ffmpeg-staging']));
+    final backup = Directory(_paths.join(root.path, ['ffmpeg-backup']));
 
     // Recover a previously interrupted swap before starting another install.
     if (await backup.exists()) {
       if (await ffmpegRoot.exists()) {
         final currentExecutable = File(
-          _join(ffmpegRoot.path, ['bin', _ffmpegName]),
+          _paths.join(ffmpegRoot.path, ['bin', _paths.ffmpegName]),
         );
         var currentInstallValid = await currentExecutable.exists();
         if (currentInstallValid) {
           try {
-            await _verifyExecutable(currentExecutable.path, const [
-              '-version',
-            ], 'FFmpeg');
+            await _archiveVerifier.verifyExecutable(
+              currentExecutable.path,
+              const ['-version'],
+              'FFmpeg',
+            );
           } catch (_) {
             currentInstallValid = false;
           }
@@ -676,8 +716,8 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       phase: AsrRuntimeInstallPhase.downloading,
     );
 
-    final downloads = Directory(_join(root.path, ['downloads']));
-    final archive = File(_join(downloads.path, ['ffmpeg.zip']));
+    final downloads = Directory(_paths.join(root.path, ['downloads']));
+    final archive = File(_paths.join(downloads.path, ['ffmpeg.zip']));
     final platform = Platform.isWindows
         ? 'windows'
         : Platform.isMacOS
@@ -695,7 +735,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
     final reuseFfmpegArchive =
         await archive.exists() &&
-        await _verifySha256(archive.path, release.sha256);
+        await _archiveVerifier.verifySha256(archive.path, release.sha256);
     if (!reuseFfmpegArchive) {
       await _download(
         release.downloadUri,
@@ -707,7 +747,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       );
     }
 
-    if (!await _verifySha256(archive.path, release.sha256)) {
+    if (!await _archiveVerifier.verifySha256(archive.path, release.sha256)) {
       try {
         if (await archive.exists()) await archive.delete();
       } catch (_) {
@@ -721,22 +761,24 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
     await staging.create(recursive: true);
     try {
-      await _extractZip(archive.path, staging.path);
-      final ffmpeg = await _findFile(staging, _ffmpegName);
+      await _archiveVerifier.extractZip(archive.path, staging.path);
+      final ffmpeg = await _paths.findFile(staging, _paths.ffmpegName);
       if (ffmpeg == null) {
         throw const TranscriptionException('FFmpeg 安装包中没有找到可执行文件');
       }
 
-      final managedBin = Directory(_join(staging.path, ['bin']));
+      final managedBin = Directory(_paths.join(staging.path, ['bin']));
       await managedBin.create(recursive: true);
-      final stagedExecutable = File(_join(managedBin.path, [_ffmpegName]));
+      final stagedExecutable = File(
+        _paths.join(managedBin.path, [_paths.ffmpegName]),
+      );
       if (ffmpeg.path != stagedExecutable.path) {
         await ffmpeg.copy(stagedExecutable.path);
       }
       if (!Platform.isWindows) {
-        await _makeExecutable(stagedExecutable.path);
+        await _paths.makeExecutable(stagedExecutable.path);
       }
-      await _verifyExecutable(stagedExecutable.path, const [
+      await _archiveVerifier.verifyExecutable(stagedExecutable.path, const [
         '-version',
       ], 'FFmpeg');
 
@@ -760,7 +802,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
           // The valid new install is active; retry cleanup on the next run.
         }
       }
-      return _join(ffmpegRoot.path, ['bin', _ffmpegName]);
+      return _paths.join(ffmpegRoot.path, ['bin', _paths.ffmpegName]);
     } finally {
       if (await staging.exists()) {
         try {
@@ -820,7 +862,10 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       phase: AsrRuntimeInstallPhase.verifying,
     );
 
-    final valid = await _verifySha256(target.path, _whisperModelSha256);
+    final valid = await _archiveVerifier.verifySha256(
+      target.path,
+      _whisperModelSha256,
+    );
     if (!valid) {
       await target.delete();
       throw const TranscriptionException('Whisper 模型校验失败，已删除损坏文件，请重新安装');
@@ -865,7 +910,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       );
       _throwIfCancelled();
 
-      final marker = _qwenReadyMarker(root, profile);
+      final marker = _paths.qwenReadyMarker(root, profile);
       await marker.parent.create(recursive: true);
       await marker.writeAsString(
         jsonEncode({
@@ -1006,215 +1051,6 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
     }
   }
 
-  static const String _runtimeManifestName = 'runtime-manifest.json';
-
-  /// Whether [archive] is already the complete, verified release asset.
-  Future<bool> _verifiedArchiveOnDisk(
-    File archive, {
-    required int sizeBytes,
-    required String sha256,
-  }) async {
-    try {
-      if (!await archive.exists()) return false;
-      if (await archive.length() != sizeBytes) {
-        // An older or damaged bundle; the download replaces it.
-        await archive.delete();
-        return false;
-      }
-      _emit(
-        AsrRuntimeComponent.qwenRuntime,
-        0.05,
-        '发现已下载的识别引擎安装包，正在校验是否可直接使用',
-        phase: AsrRuntimeInstallPhase.checkingExisting,
-      );
-      if (await _verifySha256(archive.path, sha256)) return true;
-      await archive.delete();
-      return false;
-    } on FileSystemException {
-      return false;
-    }
-  }
-
-  /// Extracts with the first tool whose output matches the archive's own
-  /// file list; see [ZipBundleExtractor].
-  Future<ZipExtractionReport> _extractZip(
-    String archive,
-    String destination,
-  ) async {
-    _throwIfCancelled();
-    try {
-      return await _zipExtractor.extract(
-        File(archive),
-        Directory(destination),
-        beforeAttempt: _throwIfCancelled,
-      );
-    } on ZipExtractionException catch (error) {
-      throw TranscriptionException(
-        '${error.message}。已下载并校验的安装包已保留，重试时不会重新下载；'
-        '请确认磁盘空间充足，并检查杀毒软件是否拦截了识别引擎目录',
-        details: error.details,
-      );
-    }
-  }
-
-  Future<TranscriptionException> _missingManifestError(
-    ZipExtractionReport extraction,
-    Directory staging,
-  ) async {
-    final tree = await ZipBundleExtractor.describeTree(staging);
-    final details = [
-      'extracted with ${extraction.method}',
-      ...extraction.attempts.map((attempt) => attempt.describe()),
-      'staging: ${tree.isEmpty ? '(empty)' : tree.join(', ')}',
-    ].join('\n');
-    if (extraction.archiveContains(_runtimeManifestName) == false) {
-      // The release asset itself lacks the manifest: nothing a retry fixes.
-      return TranscriptionException(
-        '识别引擎安装包缺少运行时清单，已保留现有 runtime',
-        details: details,
-      );
-    }
-    return TranscriptionException(
-      '识别引擎安装包解压后未找到运行时清单，已保留现有 runtime 和已校验的安装包。'
-      '请确认磁盘空间充足、杀毒软件未拦截识别引擎目录，然后重试（不会重新下载）',
-      details: details,
-    );
-  }
-
-  Future<void> _verifyExecutable(
-    String executable,
-    List<String> args,
-    String label,
-  ) async {
-    try {
-      final result = await Process.run(executable, args);
-      if (result.exitCode != 0) {
-        throw TranscriptionException(
-          '$label 安装后无法启动',
-          details: result.stderr.toString(),
-        );
-      }
-    } on ProcessException catch (error) {
-      throw TranscriptionException('$label 安装后无法启动', details: error.message);
-    }
-  }
-
-  Future<bool> _verifySha256(String path, String expected) async {
-    return verifyFileSha256(File(path), expected);
-  }
-
-  Future<bool> _validWhisperModel(
-    String path, {
-    bool verifyHash = false,
-  }) async {
-    final file = File(path);
-    if (!await file.exists()) return false;
-    final length = await file.length();
-    if (length <= 2 * 1024 * 1024 * 1024) return false;
-    // Ordinary inspect stays cheap and reports this as a size check. The
-    // install/repair decision that can skip a 3.1 GB download must perform
-    // the pinned SHA-256 check, otherwise a same-sized wrong file would be
-    // treated as a reusable model forever.
-    return !verifyHash || await _verifySha256(path, _whisperModelSha256);
-  }
-
-  Future<Directory> _managedRoot() async {
-    final injected = managedRootResolver;
-    if (injected != null) {
-      final root = await injected();
-      await root.create(recursive: true);
-      return root;
-    }
-    final support = await getApplicationSupportDirectory();
-    final root = Directory(_join(support.path, ['LyricForge', 'ASRRuntime']));
-    await root.create(recursive: true);
-    return root;
-  }
-
-  Future<void> _ensureDirectories(Directory root) async {
-    for (final relative in [
-      ['downloads'],
-      ['bundle'],
-      ['ffmpeg'],
-      ['models', 'whisper'],
-      ['state'],
-    ]) {
-      await Directory(_join(root.path, relative)).create(recursive: true);
-    }
-  }
-
-  Future<String?> _resolveExecutable(
-    String configured, {
-    required List<String> managedCandidates,
-    required String commandName,
-  }) async {
-    final configuredValue = configured.trim();
-    if (configuredValue.isNotEmpty) {
-      if (_looksLikePath(configuredValue)) {
-        if (await File(configuredValue).exists()) return configuredValue;
-      } else {
-        final fromPath = await _which(configuredValue);
-        if (fromPath != null) return fromPath;
-      }
-    }
-
-    for (final path in managedCandidates) {
-      if (await File(path).exists()) return path;
-    }
-
-    return _which(commandName);
-  }
-
-  Future<String?> _resolveFile(
-    String configured,
-    String managedCandidate,
-  ) async {
-    final value = configured.trim();
-    if (value.isNotEmpty && _looksLikePath(value)) {
-      final file = File(value);
-      if (await file.exists()) return file.path;
-    }
-    if (await File(managedCandidate).exists()) return managedCandidate;
-    return null;
-  }
-
-  Future<String?> _which(String command) async {
-    try {
-      final result = Platform.isWindows
-          ? await Process.run('where.exe', [command])
-          : await Process.run('/usr/bin/which', [command]);
-      if (result.exitCode != 0) return null;
-      final line = result.stdout
-          .toString()
-          .split(RegExp(r'[\r\n]+'))
-          .map((value) => value.trim())
-          .firstWhere((value) => value.isNotEmpty, orElse: () => '');
-      return line.isEmpty ? null : line;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<File?> _findFile(Directory root, String fileName) async {
-    if (!await root.exists()) return null;
-    await for (final entity in root.list(recursive: true)) {
-      if (entity is! File) continue;
-      final path = entity.path.replaceAll('\\', '/');
-      final name = path.substring(path.lastIndexOf('/') + 1);
-      if (name.toLowerCase() == fileName.toLowerCase()) {
-        return entity;
-      }
-    }
-    return null;
-  }
-
-  Future<bool> _modelReferenceExists(String reference) async {
-    final value = reference.trim();
-    if (value.isEmpty || !_looksLikePath(value)) return false;
-    final type = await FileSystemEntity.type(value, followLinks: true);
-    return type != FileSystemEntityType.notFound;
-  }
-
   AsrRuntimeComponentStatus _component(
     AsrRuntimeComponent component,
     String label,
@@ -1235,170 +1071,6 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
       detail: ready ? readyDetail : missingDetail,
       resolvedPath: path,
     );
-  }
-
-  Future<bool> _qwenMarkerMatches(
-    File marker,
-    TranscriptionConfig config,
-  ) async {
-    if (!await marker.exists()) return false;
-    try {
-      final decoded = jsonDecode(await marker.readAsString());
-      if (decoded is! Map) return false;
-      return decoded['qwenModel'] == config.qwenModelPath &&
-          decoded['alignerModel'] == config.qwenAlignerModelPath &&
-          decoded['device'] == config.qwenDevice &&
-          decoded['dtype'] == config.qwenDtype &&
-          decoded['runtimePatchRevision'] == _managedRuntimeBuildRevision;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  File _managedRuntimeBuildMarker(Directory root) {
-    return File(_join(root.path, ['state', 'runtime-build-revision.txt']));
-  }
-
-  Future<bool> _managedRuntimeBuildIsCurrent(Directory root) async {
-    final marker = _managedRuntimeBuildMarker(root);
-    if (!await marker.exists()) return false;
-    try {
-      return (await marker.readAsString()).trim() ==
-          _managedRuntimeBuildRevision;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  bool _isManagedRuntimeExecutable(
-    String? executable,
-    Directory root,
-    String name,
-  ) {
-    if (executable == null || executable.trim().isEmpty) return false;
-    String normalize(String path) {
-      final absolute = File(path).absolute.path;
-      return Platform.isWindows ? absolute.toLowerCase() : absolute;
-    }
-
-    return normalize(executable) ==
-        normalize(_join(root.path, ['bundle', 'bin', name]));
-  }
-
-  File _qwenReadyMarker(
-    Directory root,
-    TranscriptionProfilePreference profile,
-  ) {
-    return File(_join(root.path, ['state', 'qwen_${profile.name}.ready.json']));
-  }
-
-  bool _profileSupportsManagedRuntime(TranscriptionProfilePreference profile) {
-    return profile == TranscriptionProfilePreference.rtx5080HighQuality ||
-        profile == TranscriptionProfilePreference.intelMacHighQuality;
-  }
-
-  String _runtimeAssetName(TranscriptionProfilePreference profile) {
-    return switch (profile) {
-      TranscriptionProfilePreference.rtx5080HighQuality =>
-        'lyricforge-asr-runtime-windows-x64-cuda.zip',
-      TranscriptionProfilePreference.intelMacHighQuality =>
-        'lyricforge-asr-runtime-macos-x64.zip',
-      _ => throw const TranscriptionException('当前 Profile 没有自动安装包'),
-    };
-  }
-
-  Future<RuntimeReleaseAssetMetadata> _fetchRuntimeReleaseAssetMetadata(
-    TranscriptionProfilePreference profile, {
-    required String proxyOverride,
-  }) async {
-    final assetName = _runtimeAssetName(profile);
-    final uri = AsrEndpoints.runtimeReleaseMetadata(_runtimeReleaseTag);
-    final client = await httpClientFactory.create(manualProxy: proxyOverride);
-    client.userAgent = 'LyricForge/1.0';
-
-    try {
-      final request = await client.getUrl(uri);
-      _transfer.track(client, request);
-      request.headers.set(
-        HttpHeaders.acceptHeader,
-        'application/vnd.github+json',
-      );
-      final response = await request.close().timeout(_downloadTimeout);
-      _transfer.requestDone();
-
-      if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>().timeout(_downloadTimeout);
-        throw TranscriptionException(
-          '无法读取识别引擎发布信息，请检查网络后重试',
-          details: 'GitHub release API HTTP ${response.statusCode}',
-        );
-      }
-
-      final body = await utf8.decoder
-          .bind(response.timeout(_downloadTimeout))
-          .join();
-      try {
-        return RuntimeReleaseAssetMetadata.fromReleaseJson(
-          body,
-          assetName: assetName,
-        );
-      } on FormatException catch (error) {
-        throw TranscriptionException(
-          '识别引擎发布信息缺少完整性校验数据，已停止安装',
-          details: error.message,
-        );
-      }
-    } on TranscriptionException {
-      rethrow;
-    } catch (error) {
-      _transfer.throwIfRequested();
-      throw TranscriptionException(
-        '无法读取识别引擎发布信息，请检查网络后重试',
-        details: error.toString(),
-      );
-    } finally {
-      _transfer.release(client);
-      client.close(force: true);
-    }
-  }
-
-  String _qwenModelLabel(String modelReference) {
-    return modelReference.toLowerCase().contains('0.6b')
-        ? 'Qwen3-ASR 0.6B 模型'
-        : 'Qwen3-ASR 1.7B 模型';
-  }
-
-  bool _looksLikePath(String value) {
-    return value.contains('/') ||
-        value.contains('\\') ||
-        (value.length > 2 && value[1] == ':');
-  }
-
-  String get _qwenName => Platform.isWindows ? 'qwen3-asr.exe' : 'qwen3-asr';
-  String get _whisperName =>
-      Platform.isWindows ? 'whisper-cli.exe' : 'whisper-cli';
-  String get _ffmpegName => Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
-
-  Future<void> _makeExecutable(String path) async {
-    final result = await Process.run('/bin/chmod', ['+x', path]);
-    if (result.exitCode != 0) {
-      throw TranscriptionException(
-        '无法设置运行权限',
-        details: result.stderr.toString(),
-      );
-    }
-  }
-
-  String _join(String base, List<String> parts) {
-    var current = base;
-    for (final part in parts) {
-      if (current.endsWith(Platform.pathSeparator)) {
-        current += part;
-      } else {
-        current += Platform.pathSeparator + part;
-      }
-    }
-    return current;
   }
 
   String _percent(double fraction) {

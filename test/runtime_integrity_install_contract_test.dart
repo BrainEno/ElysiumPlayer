@@ -14,7 +14,11 @@ void main() {
       // instead of an exact single-line spelling.
       expect(
         source,
-        matches(RegExp(r'_fetchRuntimeReleaseAssetMetadata\(\s*profile')),
+        matches(
+          RegExp(
+            r'_archiveVerifier\.fetchRuntimeReleaseAssetMetadata\(\s*profile',
+          ),
+        ),
       );
       expect(source, contains('metadata.downloadUri'));
       expect(source, contains('resumable: true'));
@@ -25,7 +29,7 @@ void main() {
 
       final checksumIndex = source.indexOf('metadata.sha256');
       final extractionIndex = source.indexOf(
-        'await _extractZip(archive.path, staging.path)',
+        'await _archiveVerifier.extractZip(',
       );
       expect(checksumIndex, greaterThanOrEqualTo(0));
       expect(extractionIndex, greaterThan(checksumIndex));
@@ -37,14 +41,17 @@ void main() {
       final source = await File(
         'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
       ).readAsString();
+      final pathsSource = await File(
+        'lib/features/transcription/data/services/managed_asr_runtime_paths.dart',
+      ).readAsString();
       final workflow = await File(
         '.github/workflows/build-asr-runtime.yml',
       ).readAsString();
 
       expect(source, contains("_runtimeReleaseTag = 'asr-runtime-v3'"));
-      expect(source, contains("['state', 'runtime-build-revision.txt']"));
+      expect(pathsSource, contains("['state', 'runtime-build-revision.txt']"));
       expect(source, contains('needsManagedRuntimeRefresh'));
-      expect(source, contains('_managedRuntimeBuildIsCurrent(root)'));
+      expect(source, contains('_paths.managedRuntimeBuildIsCurrent('));
       expect(source, contains('requiresManagedModelHealth'));
       expect(source, contains('qwenModelReady'));
       expect(source, contains('alignerReady'));
@@ -79,7 +86,10 @@ void main() {
       ).readAsString();
 
       expect(source, contains('FfmpegRuntimeRelease.forTarget'));
-      expect(source, contains('_verifySha256(archive.path, release.sha256)'));
+      expect(
+        source,
+        contains('_archiveVerifier.verifySha256(archive.path, release.sha256)'),
+      );
       expect(source, contains('await archive.delete();'));
       expect(source, contains("['ffmpeg-staging']"));
       expect(source, contains("['ffmpeg-backup']"));
@@ -94,10 +104,10 @@ void main() {
 
       final installer = source.substring(installerStart, installerEnd);
       final verifyIndex = installer.indexOf(
-        '_verifySha256(archive.path, release.sha256)',
+        '_archiveVerifier.verifySha256(archive.path, release.sha256)',
       );
       final extractionIndex = installer.indexOf(
-        'await _extractZip(archive.path, staging.path)',
+        'await _archiveVerifier.extractZip(archive.path, staging.path)',
       );
       final activationIndex = installer.indexOf(
         'await staging.rename(ffmpegRoot.path)',
