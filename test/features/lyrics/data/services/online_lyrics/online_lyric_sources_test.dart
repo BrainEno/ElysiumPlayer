@@ -60,8 +60,11 @@ void main() {
       expect(found.single.sourceId, '7');
       expect(found.single.lyricText, '[00:10.00]窗外的雨停了又下');
       expect(found.single.duration, const Duration(milliseconds: 200500));
-      expect(http.requests.single.queryParameters['track_name'], '夜航');
-      expect(http.requests.single.queryParameters['artist_name'], '林小雨');
+      final searchRequests = http.requests
+          .where((u) => u.path == '/api/search')
+          .toList();
+      expect(searchRequests.single.queryParameters['track_name'], '夜航');
+      expect(searchRequests.single.queryParameters['artist_name'], '林小雨');
     });
 
     test('按字段找不到时改用关键字再找一次', () async {
@@ -74,8 +77,11 @@ void main() {
       });
       final found = await LrclibLyricSource(get: http.get).search(_query);
       expect(found, hasLength(1));
-      expect(http.requests, hasLength(2));
-      expect(http.requests.last.queryParameters['q'], '夜航 林小雨');
+      final searchRequests = http.requests
+          .where((u) => u.path == '/api/search')
+          .toList();
+      expect(searchRequests, hasLength(2));
+      expect(searchRequests.last.queryParameters['q'], '夜航 林小雨');
     });
   });
 
