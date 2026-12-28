@@ -118,6 +118,14 @@ class ReferenceAlignmentReviewSheet extends StatefulWidget {
       _ReferenceAlignmentReviewSheetState();
 }
 
+enum _ReviewFilter {
+  all,
+  needsReview,
+  soundAlike,
+  structuralMismatch,
+  missingInAsr,
+}
+
 class _ReferenceAlignmentReviewSheetState
     extends State<ReferenceAlignmentReviewSheet> {
   static const _diffService = CharacterDiffService();
@@ -126,6 +134,7 @@ class _ReferenceAlignmentReviewSheetState
   final Set<int> _acceptedReferenceIndices = {};
   final Set<int> _acceptedMissingReferenceIndices = {};
   final Set<int> _overriddenAsrLineIndices = {};
+  _ReviewFilter _filter = _ReviewFilter.all;
 
   /// 可供逐行纠正的条目：replace（高置信）、lowConfidence（低置信）与
   /// ambiguous（歧义匹配）。missing 漏行走独立的补全区。
@@ -340,6 +349,30 @@ class _ReferenceAlignmentReviewSheetState
     });
   }
 
+  bool _matchesEntryFilter(
+    LyricAlignmentEntry entry, {
+    required bool isUncertain,
+  }) {
+    return switch (_filter) {
+      _ReviewFilter.all => true,
+      _ReviewFilter.needsReview => isUncertain,
+      _ReviewFilter.soundAlike =>
+        _gapKindByReferenceIndex[entry.referenceIndex] ==
+            LyricGapKind.soundAlike,
+      _ReviewFilter.structuralMismatch =>
+        _gapKindByReferenceIndex[entry.referenceIndex] ==
+                LyricGapKind.structuralMismatch ||
+            entry.structuralMismatch,
+      _ReviewFilter.missingInAsr => false,
+    };
+  }
+
+  void _toggleFilter(_ReviewFilter target) {
+    setState(() {
+      _filter = _filter == target ? _ReviewFilter.all : target;
+    });
+  }
+
   Widget _buildReviewCard(LyricAlignmentEntry entry) {
     return _ReviewCard(
       entry: entry,
@@ -432,29 +465,11 @@ class _ReferenceAlignmentReviewSheetState
               const SizedBox(height: AppSpacing.sm),
               _buildQuickActions(spec),
               const SizedBox(height: AppSpacing.md),
-              if (_correctableEntries.isEmpty)
-                const _NoteBox(
-                  icon: Icons.check_circle_outline_rounded,
-                  text: '没有需要逐行确认的文字差异。',
-                )
-              else ...[
-                if (_safeEntries.isNotEmpty) ...[
-                  _SectionTitle('可安全批量采纳（${_safeEntries.length}）'),
-                  for (final entry in _safeEntries) _buildReviewCard(entry),
-                ],
-                if (_uncertainEntries.isNotEmpty) ...[
-                  if (_safeEntries.isNotEmpty)
-                    const SizedBox(height: AppSpacing.sm),
-                  _SectionTitle(
-                    '需逐行确认：低置信 / 歧义 / 结构差异（${_uncertainEntries.length}）',
-                  ),
-                  for (final entry in _uncertainEntries)
-                    _buildReviewCard(entry),
-                ],
-              ],
-              if (_missingEntries.isNotEmpty) ...[
+              ..._buildFilteredReviewSections(),
+              if (_missingEntries.isNotEmpty &&
+                  _visibleMissingEntries.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.md),
-                _SectionTitle('补全漏行：参考有、草稿无（${_missingEntries.length}）'),
+                _SectionTitle('补全漏行：参考有、草稿无（${_visibleMissingEntries.length}）'),
                 const SizedBox(height: AppSpacing.xs),
                 const _NoteBox(
                   icon: Icons.playlist_add_rounded,
@@ -462,7 +477,7 @@ class _ReferenceAlignmentReviewSheetState
                       '漏行会按前后已匹配草稿行推断时间并插入。标记“需确认”的行'
                       '可能已被 ASR 合并或拆分，默认不勾选；勾选后仍可保存前检查。',
                 ),
-                for (final entry in _missingEntries)
+                for (final entry in _visibleMissingEntries)
                   _MissingRow(
                     entry: entry,
                     insertion: _missingInsertions[entry.referenceIndex],
@@ -597,6 +612,67 @@ class _ReferenceAlignmentReviewSheetState
     );
   }
 
+  List<LyricAlignmentEntry> get _visibleMissingEntries {
+    return switch (_filter) {
+      _ReviewFilter.all || _ReviewFilter.missingInAsr => _missingEntries,
+      _ReviewFilter.needsReview => [
+        for (final entry in _missingEntries)
+          if (_missingInsertions[entry.referenceIndex]?.requiresConfirmation ==
+              true)
+            entry,
+      ],
+      _ReviewFilter.soundAlike || _ReviewFilter.structuralMismatch => const [],
+    };
+  }
+
+  List<Widget> _buildFilteredReviewSections() {
+    if (_correctableEntries.isEmpty) {
+      if (_filter == _ReviewFilter.missingInAsr &&
+          _visibleMissingEntries.isNotEmpty) {
+        return const [];
+      }
+      return const [
+        _NoteBox(
+          icon: Icons.check_circle_outline_rounded,
+          text: '没有需要逐行确认的文字差异。',
+        ),
+      ];
+    }
+
+    final visibleSafe = [
+      for (final entry in _safeEntries)
+        if (_matchesEntryFilter(entry, isUncertain: false)) entry,
+    ];
+    final visibleUncertain = [
+      for (final entry in _uncertainEntries)
+        if (_matchesEntryFilter(entry, isUncertain: true)) entry,
+    ];
+
+    if (visibleSafe.isEmpty &&
+        visibleUncertain.isEmpty &&
+        _visibleMissingEntries.isEmpty &&
+        _filter != _ReviewFilter.all) {
+      return const [
+        _NoteBox(
+          icon: Icons.filter_list_off_rounded,
+          text: '当前筛选条件下没有匹配项，点击「全部」可恢复完整列表。',
+        ),
+      ];
+    }
+
+    return [
+      if (visibleSafe.isNotEmpty) ...[
+        _SectionTitle('可安全批量采纳（${visibleSafe.length}）'),
+        for (final entry in visibleSafe) _buildReviewCard(entry),
+      ],
+      if (visibleUncertain.isNotEmpty) ...[
+        if (visibleSafe.isNotEmpty) const SizedBox(height: AppSpacing.sm),
+        _SectionTitle('需逐行确认：低置信 / 歧义 / 结构差异（${visibleUncertain.length}）'),
+        for (final entry in visibleUncertain) _buildReviewCard(entry),
+      ],
+    ];
+  }
+
   Widget _buildAnchorGapSummary() {
     final totalRef = widget.alignment.entries.length;
     final anchored = _anchorGapReport.anchoredLineCount;
@@ -608,6 +684,10 @@ class _ReferenceAlignmentReviewSheetState
     final structural = counts[LyricGapKind.structuralMismatch.name] ?? 0;
     final missingInAsr = counts[LyricGapKind.missingInAsr.name] ?? 0;
     final extraInAsr = counts[LyricGapKind.extraInAsr.name] ?? 0;
+    final needsReviewCount =
+        _uncertainEntries.length + _confirmationRequiredCount;
+    final hasReviewItems =
+        _correctableEntries.isNotEmpty || _missingEntries.isNotEmpty;
 
     return Wrap(
       key: const ValueKey('reference-review:anchor-gap-summary'),
@@ -619,12 +699,46 @@ class _ReferenceAlignmentReviewSheetState
               '锚点段 ${_anchorGapReport.anchorRuns.length} 组 · 覆盖率 $coveragePercent%',
           color: AppColors.accent,
         ),
+        if (hasReviewItems)
+          _FilterBadge(
+            key: const ValueKey('reference-review:filter:all'),
+            label: '全部',
+            color: AppColors.textPrimary,
+            selected: _filter == _ReviewFilter.all,
+            onTap: () => setState(() => _filter = _ReviewFilter.all),
+          ),
+        if (needsReviewCount > 0)
+          _FilterBadge(
+            key: const ValueKey('reference-review:filter:needs-review'),
+            label: '仅看需复核 $needsReviewCount',
+            color: AppColors.warning,
+            selected: _filter == _ReviewFilter.needsReview,
+            onTap: () => _toggleFilter(_ReviewFilter.needsReview),
+          ),
         if (soundAlike > 0)
-          _Badge(label: '近音/同音 $soundAlike', color: AppColors.accent),
+          _FilterBadge(
+            key: const ValueKey('reference-review:filter:sound-alike'),
+            label: '近音/同音 $soundAlike',
+            color: AppColors.accent,
+            selected: _filter == _ReviewFilter.soundAlike,
+            onTap: () => _toggleFilter(_ReviewFilter.soundAlike),
+          ),
         if (structural > 0)
-          _Badge(label: '结构差异 $structural', color: AppColors.warning),
+          _FilterBadge(
+            key: const ValueKey('reference-review:filter:structural-mismatch'),
+            label: '结构差异 $structural',
+            color: AppColors.warning,
+            selected: _filter == _ReviewFilter.structuralMismatch,
+            onTap: () => _toggleFilter(_ReviewFilter.structuralMismatch),
+          ),
         if (missingInAsr > 0)
-          _Badge(label: '参考漏行 $missingInAsr', color: AppColors.warning),
+          _FilterBadge(
+            key: const ValueKey('reference-review:filter:missing-in-asr'),
+            label: '参考漏行 $missingInAsr',
+            color: AppColors.warning,
+            selected: _filter == _ReviewFilter.missingInAsr,
+            onTap: () => _toggleFilter(_ReviewFilter.missingInAsr),
+          ),
         if (extraInAsr > 0)
           _Badge(label: 'ASR 多余 $extraInAsr', color: AppColors.textSecondary),
       ],
@@ -1236,6 +1350,50 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppBadge(label: label, color: color, size: AppBadgeSize.small);
+  }
+}
+
+class _FilterBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FilterBadge({
+    super.key,
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: 3,
+        ),
+        decoration: BoxDecoration(
+          color: selected ? color.withAlpha(48) : color.withAlpha(18),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+          border: Border.all(
+            color: selected ? color : color.withAlpha(70),
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: color,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -6,11 +6,12 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_tap_target.dart';
 import '../../../project/domain/models/lyric_document.dart';
+import 'bilingual_lyric_display.dart';
 import 'lyrics_source_sheet.dart';
 import 'player_lyric_semantics.dart';
 import 'reference_lyrics_view.dart';
 
-class PlayerLyricsPane extends StatelessWidget {
+class PlayerLyricsPane extends StatefulWidget {
   final List<LyricLine> lyrics;
 
   /// Reference lyrics: shown statically, never followed or tapped to seek.
@@ -39,26 +40,34 @@ class PlayerLyricsPane extends StatelessWidget {
   });
 
   @override
+  State<PlayerLyricsPane> createState() => _PlayerLyricsPaneState();
+}
+
+class _PlayerLyricsPaneState extends State<PlayerLyricsPane> {
+  bool _showSecondary = true;
+
+  @override
   Widget build(BuildContext context) {
-    final addLyrics = onAddLyrics;
-    if (lyrics.isEmpty) {
+    final addLyrics = widget.onAddLyrics;
+    if (widget.lyrics.isEmpty) {
       return _NoLyricsState(
         onAddLyrics: addLyrics,
-        onlineLyricsAvailable: onlineLyricsAvailable,
+        onlineLyricsAvailable: widget.onlineLyricsAvailable,
       );
     }
-    if (untimed) {
+    if (widget.untimed) {
       return ReferenceLyricsView(
-        lines: lyrics,
-        sourceLabel: sourceLabel,
-        onOpenEditor: onOpenLyricEditor,
-        onFindTimedLyrics: addLyrics != null && onlineLyricsAvailable
+        lines: widget.lyrics,
+        sourceLabel: widget.sourceLabel,
+        onOpenEditor: widget.onOpenLyricEditor,
+        onFindTimedLyrics: addLyrics != null && widget.onlineLyricsAvailable
             ? () => addLyrics(LyricsSourceChoice.online)
             : null,
       );
     }
     final spec = AppResponsive.of(context);
     final gutter = spec.pageGutter.clamp(12, 28).toDouble();
+    final hasBilingual = hasBilingualLyricLines(widget.lyrics);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -74,7 +83,7 @@ class PlayerLyricsPane extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  ktvMode ? 'KTV 歌词' : '同步歌词',
+                  widget.ktvMode ? 'KTV 歌词' : '同步歌词',
                   style:
                       (spec.isCompact || spec.isShort
                               ? Theme.of(context).textTheme.titleMedium
@@ -82,15 +91,51 @@ class PlayerLyricsPane extends StatelessWidget {
                           ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              if (ktvMode && onOpenFullScreenKtv != null)
+              if (hasBilingual) ...[
+                InkWell(
+                  key: const ValueKey('player-lyrics-pane-bilingual-toggle'),
+                  onTap: () => setState(() => _showSecondary = !_showSecondary),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _showSecondary
+                          ? AppColors.accent.withAlpha(24)
+                          : AppColors.bgElevated,
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusSmall,
+                      ),
+                      border: Border.all(
+                        color: _showSecondary
+                            ? AppColors.accent.withAlpha(110)
+                            : AppColors.borderMuted,
+                      ),
+                    ),
+                    child: Text(
+                      _showSecondary ? '双语' : '仅原文',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: _showSecondary
+                            ? AppColors.accent
+                            : AppColors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
+              if (widget.ktvMode && widget.onOpenFullScreenKtv != null)
                 spec.isCompact
                     ? IconButton(
                         tooltip: '全屏 KTV',
-                        onPressed: onOpenFullScreenKtv,
+                        onPressed: widget.onOpenFullScreenKtv,
                         icon: const Icon(Icons.fullscreen_rounded),
                       )
                     : TextButton.icon(
-                        onPressed: onOpenFullScreenKtv,
+                        onPressed: widget.onOpenFullScreenKtv,
                         icon: const Icon(Icons.fullscreen_rounded),
                         label: const Text('全屏'),
                       ),
@@ -98,16 +143,18 @@ class PlayerLyricsPane extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: ktvMode
+          child: widget.ktvMode
               ? _KtvFocusLyrics(
-                  lyrics: lyrics,
-                  currentIndex: currentIndex,
-                  onLyricTap: onLyricTap,
+                  lyrics: widget.lyrics,
+                  currentIndex: widget.currentIndex,
+                  showSecondary: _showSecondary,
+                  onLyricTap: widget.onLyricTap,
                 )
               : _ScrollableLyrics(
-                  lyrics: lyrics,
-                  currentIndex: currentIndex,
-                  onLyricTap: onLyricTap,
+                  lyrics: widget.lyrics,
+                  currentIndex: widget.currentIndex,
+                  showSecondary: _showSecondary,
+                  onLyricTap: widget.onLyricTap,
                 ),
         ),
       ],
@@ -118,11 +165,13 @@ class PlayerLyricsPane extends StatelessWidget {
 class _ScrollableLyrics extends StatefulWidget {
   final List<LyricLine> lyrics;
   final int? currentIndex;
+  final bool showSecondary;
   final ValueChanged<LyricLine> onLyricTap;
 
   const _ScrollableLyrics({
     required this.lyrics,
     required this.currentIndex,
+    required this.showSecondary,
     required this.onLyricTap,
   });
 
@@ -193,6 +242,8 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
       itemBuilder: (context, index) {
         final line = widget.lyrics[index];
         final current = widget.currentIndex == index;
+        final parts = splitBilingualLyricText(line.text);
+        final showTranslation = widget.showSecondary && parts.hasSecondary;
         return Material(
           color: current ? AppColors.accent.withAlpha(18) : Colors.transparent,
           borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
@@ -232,18 +283,37 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
                       ),
                     ),
                     Expanded(
-                      child: Text(
-                        line.text,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              color: current
-                                  ? AppColors.textPrimary
-                                  : AppColors.textSecondary,
-                              fontWeight: current
-                                  ? FontWeight.w800
-                                  : FontWeight.w500,
-                              height: spec.isShort ? 1.3 : 1.45,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            parts.primary,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(
+                                  color: current
+                                      ? AppColors.textPrimary
+                                      : AppColors.textSecondary,
+                                  fontWeight: current
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                  height: spec.isShort ? 1.3 : 1.45,
+                                ),
+                          ),
+                          if (showTranslation) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              parts.secondary!,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: current
+                                        ? AppColors.textSecondary
+                                        : AppColors.textTertiary,
+                                    height: 1.35,
+                                  ),
                             ),
+                          ],
+                        ],
                       ),
                     ),
                     if (line.isChorus && !spec.isCompact)
@@ -269,11 +339,13 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
 class _KtvFocusLyrics extends StatelessWidget {
   final List<LyricLine> lyrics;
   final int? currentIndex;
+  final bool showSecondary;
   final ValueChanged<LyricLine> onLyricTap;
 
   const _KtvFocusLyrics({
     required this.lyrics,
     required this.currentIndex,
+    required this.showSecondary,
     required this.onLyricTap,
   });
 
@@ -319,6 +391,7 @@ class _KtvFocusLyrics extends StatelessWidget {
               line: previous,
               role: PlayerFocusLyricRole.previous,
               style: previousStyle,
+              showSecondary: showSecondary,
               onTap: previous == null ? null : () => onLyricTap(previous),
             ),
             SizedBox(height: gap),
@@ -326,6 +399,7 @@ class _KtvFocusLyrics extends StatelessWidget {
               line: current,
               role: PlayerFocusLyricRole.current,
               style: currentStyle,
+              showSecondary: showSecondary,
               onTap: () => onLyricTap(current),
             ),
             SizedBox(height: gap),
@@ -333,6 +407,7 @@ class _KtvFocusLyrics extends StatelessWidget {
               line: next,
               role: PlayerFocusLyricRole.next,
               style: nextStyle,
+              showSecondary: showSecondary,
               onTap: next == null ? null : () => onLyricTap(next),
             ),
           ],
@@ -346,12 +421,14 @@ class _FocusLyricLine extends StatelessWidget {
   final LyricLine? line;
   final PlayerFocusLyricRole role;
   final TextStyle? style;
+  final bool showSecondary;
   final VoidCallback? onTap;
 
   const _FocusLyricLine({
     required this.line,
     required this.role,
     required this.style,
+    required this.showSecondary,
     this.onTap,
   });
 
@@ -361,6 +438,16 @@ class _FocusLyricLine extends StatelessWidget {
     if (line == null) {
       return SizedBox(height: spec.isShort ? 18 : 32);
     }
+    final parts = splitBilingualLyricText(line!.text);
+    final showTranslation = showSecondary && parts.hasSecondary;
+    final secondaryStyle = style?.copyWith(
+      fontSize: ((style?.fontSize ?? 18.0) * 0.65).clamp(12.0, 18.0).toDouble(),
+      fontWeight: FontWeight.w500,
+      color: role == PlayerFocusLyricRole.current
+          ? AppColors.textSecondary
+          : AppColors.textTertiary,
+      height: 1.35,
+    );
     return AppTapTarget(
       label: PlayerLyricSemantics.focusLine(role, line!.text),
       hint: onTap == null ? null : PlayerLyricSemantics.seekHint,
@@ -372,7 +459,24 @@ class _FocusLyricLine extends StatelessWidget {
         child: Container(
           constraints: BoxConstraints(minHeight: spec.minimumInteractiveExtent),
           padding: EdgeInsets.all(spec.isShort ? 6 : AppSpacing.sm),
-          child: Text(line!.text, textAlign: TextAlign.center, style: style),
+          child: showTranslation
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      parts.primary,
+                      textAlign: TextAlign.center,
+                      style: style,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      parts.secondary!,
+                      textAlign: TextAlign.center,
+                      style: secondaryStyle,
+                    ),
+                  ],
+                )
+              : Text(parts.primary, textAlign: TextAlign.center, style: style),
         ),
       ),
     );
