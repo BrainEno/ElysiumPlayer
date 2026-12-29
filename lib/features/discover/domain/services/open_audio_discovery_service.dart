@@ -1,4 +1,5 @@
 import '../models/open_audio_models.dart';
+import 'music_resource_provider.dart';
 
 typedef OpenAudioDownloadProgress = void Function(int received, int? total);
 
@@ -31,6 +32,10 @@ abstract class OpenAudioDiscoveryService {
           },
         ),
       ];
+
+  /// Downloadable resource providers exposed for batch playlist auto-download.
+  List<MusicResourceProvider> get downloadableProviders =>
+      const <MusicResourceProvider>[];
 
   Future<List<OpenAudioRelease>> search({
     String query = '',

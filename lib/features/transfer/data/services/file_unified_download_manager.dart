@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/audio/audio_file_integrity_validator.dart';
 import '../../../../core/network/http_range_downloader.dart';
 import '../../domain/services/bittorrent_engine_adapter.dart';
 import '../../../player/domain/repositories/local_media_library_repository.dart';
@@ -16,6 +17,7 @@ import '../../domain/services/unified_download_manager.dart';
 class FileUnifiedDownloadManager implements UnifiedDownloadManager {
   final HttpClient _httpClient;
   final LocalMediaLibraryRepository? _localLibrary;
+  final AudioFileIntegrityValidator? _fileValidator;
   final BitTorrentEngineAdapter _bitTorrentAdapter;
   final Future<File> Function()? _storeFileResolver;
   final Future<Directory> Function()? _downloadRootResolver;
@@ -39,6 +41,7 @@ class FileUnifiedDownloadManager implements UnifiedDownloadManager {
   FileUnifiedDownloadManager({
     HttpClient? httpClient,
     LocalMediaLibraryRepository? localLibrary,
+    AudioFileIntegrityValidator? fileValidator,
     BitTorrentEngineAdapter bitTorrentAdapter =
         const UnavailableBitTorrentEngineAdapter(),
     Future<File> Function()? storeFileResolver,
@@ -47,6 +50,7 @@ class FileUnifiedDownloadManager implements UnifiedDownloadManager {
     this.maxConcurrentDownloads = 2,
   }) : _httpClient = httpClient ?? HttpClient(),
        _localLibrary = localLibrary,
+       _fileValidator = fileValidator,
        _bitTorrentAdapter = bitTorrentAdapter,
        _storeFileResolver = storeFileResolver,
        _downloadRootResolver = downloadRootResolver,
@@ -152,6 +156,10 @@ class FileUnifiedDownloadManager implements UnifiedDownloadManager {
             request.sourceType == UnifiedDownloadSourceType.magnet) &&
         request.sourceUri == null;
 
+    final resolvedDestination = _resolveNonCollidingPath(
+      request.destinationPath,
+      dedupKey,
+    );
     final task = UnifiedDownloadTask(
       id: id,
       dedupKey: dedupKey,
@@ -159,7 +167,7 @@ class FileUnifiedDownloadManager implements UnifiedDownloadManager {
       sourceLabel: request.sourceLabel,
       sourceType: request.sourceType,
       sourceUri: request.sourceUri,
-      destinationPath: request.destinationPath,
+      destinationPath: resolvedDestination,
       totalBytes: request.totalBytes,
       status: UnifiedDownloadStatus.pending,
       createdAt: now,
@@ -455,9 +463,28 @@ class FileUnifiedDownloadManager implements UnifiedDownloadManager {
         ),
       );
 
+      if (token.isCancelled) {
+        if (token.deletePartialOnCancel && await File(result.path).exists()) {
+          await File(result.path).delete();
+        }
+        throw const HttpRangeDownloadException('下载已取消', isCancelled: true);
+      }
+
       final destFile = File(result.path);
       if (!await destFile.exists() || await destFile.length() <= 0) {
         throw StateError('文件完整性校验失败：目标文件为空或不存在');
+      }
+
+      if (_fileValidator != null) {
+        final verification = await _fileValidator.verify(result.path);
+        if (!verification.isValid) {
+          try {
+            if (await destFile.exists()) await destFile.delete();
+          } catch (_) {
+            // Best-effort removal of corrupt/HTML payload.
+          }
+          throw StateError('音频文件完整性校验失败：${verification.failureReason}');
+        }
       }
 
       if (_localLibrary != null) {
@@ -512,6 +539,34 @@ class FileUnifiedDownloadManager implements UnifiedDownloadManager {
         updatedAt: _clock(),
       ),
     );
+  }
+
+  String _resolveNonCollidingPath(String requestedPath, String dedupKey) {
+    if (requestedPath.trim().isEmpty) return requestedPath;
+    final claimed = _tasks
+        .where(
+          (t) =>
+              t.dedupKey != dedupKey &&
+              t.status != UnifiedDownloadStatus.cancelled,
+        )
+        .map((t) => t.destinationPath.toLowerCase())
+        .toSet();
+    if (!claimed.contains(requestedPath.toLowerCase())) {
+      return requestedPath;
+    }
+    final sep = requestedPath.lastIndexOf(RegExp(r'[/\\]'));
+    final dir = sep >= 0 ? requestedPath.substring(0, sep + 1) : '';
+    final fileName = sep >= 0
+        ? requestedPath.substring(sep + 1)
+        : requestedPath;
+    final dot = fileName.lastIndexOf('.');
+    final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+    final ext = dot > 0 ? fileName.substring(dot) : '';
+    for (var i = 2; i < 1000; i++) {
+      final candidate = '$dir$stem ($i)$ext';
+      if (!claimed.contains(candidate.toLowerCase())) return candidate;
+    }
+    return '$dir${stem}_${DateTime.now().microsecondsSinceEpoch}$ext';
   }
 
   int _indexOf(String taskId) => _tasks.indexWhere((t) => t.id == taskId);

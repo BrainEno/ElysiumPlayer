@@ -20,6 +20,11 @@ class CompositeMusicDiscoveryService implements OpenAudioDiscoveryService {
   List<MusicResourceProvider> get providers => _providers;
 
   @override
+  List<MusicResourceProvider> get downloadableProviders => _providers
+      .where((p) => p.providerId != 'radio_browser')
+      .toList(growable: false);
+
+  @override
   List<MusicProviderSummary> get availableProviders => _providers
       .map(
         (p) => MusicProviderSummary(

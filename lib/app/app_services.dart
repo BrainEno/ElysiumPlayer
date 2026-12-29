@@ -7,11 +7,13 @@ import 'diagnostics_assembly.dart';
 import 'ktv_recording_assembly.dart';
 import 'online_lyric_diagnostics_assembly.dart';
 
+import '../core/audio/audio_file_integrity_validator.dart';
 import '../core/diagnostics/app_diagnostics.dart';
 import '../core/diagnostics/app_logger.dart';
 import '../core/onboarding/file_getting_started_store.dart';
 import '../core/onboarding/getting_started_store.dart';
 import '../core/theme/app_appearance.dart';
+import '../features/discover/data/services/compliant_catalog_providers.dart';
 import '../features/discover/data/services/composite_music_discovery_service.dart';
 import '../features/discover/data/services/default_album_archive_import_service.dart';
 import '../features/discover/data/services/default_user_resource_import_service.dart';
@@ -26,6 +28,7 @@ import '../features/discover/domain/services/collector_wishlist_store.dart';
 import '../features/discover/domain/services/discover_search_history_store.dart';
 import '../features/discover/domain/services/music_resource_provider.dart';
 import '../features/discover/domain/services/open_audio_discovery_service.dart';
+import '../features/discover/domain/services/unified_music_provider.dart';
 import '../features/discover/domain/services/user_resource_import_service.dart';
 import '../features/lyrics/data/services/local_lyric_file_export_service.dart';
 import '../features/lyrics/data/services/local_multiformat_lyric_export_service.dart';
@@ -78,6 +81,7 @@ import '../features/player/domain/services/library_folder_settings.dart';
 import '../features/player/domain/services/library_lyrics_auto_linker.dart';
 import '../features/player/domain/services/local_media_relink_service.dart';
 import '../features/player/domain/services/playback_session_service.dart';
+import '../features/discover/domain/services/playback_source_failover_service.dart';
 import '../features/player/domain/services/ab_loop_service.dart';
 import '../features/player/domain/services/sleep_timer_service.dart';
 import '../features/project/data/repositories/file_project_repository.dart';
@@ -226,6 +230,8 @@ class AppServices {
   late final PlayHistoryRepository playHistoryRepository;
   late final PlaybackSessionStore playbackSessionStore;
   late final PlaybackSessionService playbackSessionService;
+  late final UnifiedMusicProviderRegistry unifiedMusicProviderRegistry;
+  late final PlaybackSourceFailoverService playbackSourceFailoverService;
   late final SleepTimerService sleepTimerService;
   late final AbLoopService abLoopService;
   late final AudioPathCanonicalizer audioPathCanonicalizer;
@@ -523,7 +529,25 @@ class AppServices {
     );
     unifiedDownloadManager = FileUnifiedDownloadManager(
       localLibrary: localMediaLibraryRepository,
+      fileValidator: const AudioFileIntegrityValidator(),
       bitTorrentAdapter: bitTorrentEngineAdapter,
+    );
+    unifiedMusicProviderRegistry = UnifiedMusicProviderRegistry([
+      for (final p in openAudioDiscoveryService.downloadableProviders)
+        MusicResourceProviderBridge(
+          legacyProvider: p,
+          allowOfflineDownload: p.providerId != 'radio_browser',
+        ),
+      BandcampCatalogProvider(archiveImporter: albumArchiveImportService),
+      QqMusicCatalogProvider(),
+      NeteaseMusicCatalogProvider(),
+      FreesoundOpenAudioProvider(),
+    ]);
+    playbackSourceFailoverService = PlaybackSourceFailoverService(
+      providerRegistry: unifiedMusicProviderRegistry,
+      playbackSession: playbackSessionService,
+      localLibrary: localMediaLibraryRepository,
+      fileExists: (path) => File(path).exists(),
     );
     unawaited(unifiedDownloadManager.initialize());
     transcriptionProfileResolver = NativeTranscriptionProfileResolver();
