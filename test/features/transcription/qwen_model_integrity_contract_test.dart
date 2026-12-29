@@ -12,6 +12,9 @@ void main() {
   final integrityVerifierSource = File(
     'lib/features/transcription/data/services/asr_model_integrity_verifier.dart',
   ).readAsStringSync();
+  final fileDownloaderSource = File(
+    'lib/features/transcription/data/services/asr_model_file_downloader.dart',
+  ).readAsStringSync();
 
   test(
     'fetches Hugging Face metadata before trusting an existing model file',
@@ -54,9 +57,9 @@ void main() {
     'redacts signed redirect queries but reports host and HTTP response details',
     () {
       expect(
-        source.replaceAll(RegExp(r'\s+'), ''),
+        fileDownloaderSource.replaceAll(RegExp(r'\s+'), ''),
         contains(
-          '_metadataClient.downloadResponseDiagnostics(uri,error.response,)',
+          'metadataClient.downloadResponseDiagnostics(uri,error.response,)',
         ),
       );
       expect(
@@ -77,14 +80,22 @@ void main() {
     () {
       // The range and size rules live in ResumableFileDownload; the model
       // installer hands it the expected size and verifies before promoting.
-      final downloadStart = source.indexOf('Future<void> _downloadModelFile');
-      final rangeCheck = source.indexOf('_downloader.fetch(', downloadStart);
-      final sizeCheck = source.indexOf('expectedBytes: size', downloadStart);
-      final integrityCheck = source.indexOf(
-        '_integrityVerifier.verifyLocalModelFile(part, metadata)',
+      final downloadStart = fileDownloaderSource.indexOf(
+        'Future<void> downloadModelFile',
+      );
+      final rangeCheck = fileDownloaderSource.indexOf(
+        'downloader.fetch(',
+        downloadStart,
+      );
+      final sizeCheck = fileDownloaderSource.indexOf(
+        'expectedBytes: size',
+        downloadStart,
+      );
+      final integrityCheck = fileDownloaderSource.indexOf(
+        'integrityVerifier.verifyLocalModelFile(part, metadata)',
         sizeCheck,
       );
-      final rename = source.indexOf(
+      final rename = fileDownloaderSource.indexOf(
         'await ResumableFileDownload.promote(part, target);',
         integrityCheck,
       );
@@ -99,9 +110,9 @@ void main() {
   test(
     'keeps short partial files for resume but deletes corrupt full files',
     () {
-      expect(source, contains('下载未完成，下次将从断点继续'));
-      expect(source, contains('完整性校验失败，已删除损坏文件'));
-      expect(source, contains('await part.delete();'));
+      expect(fileDownloaderSource, contains('下载未完成，下次将从断点继续'));
+      expect(fileDownloaderSource, contains('完整性校验失败，已删除损坏文件'));
+      expect(fileDownloaderSource, contains('await part.delete();'));
     },
   );
 
@@ -109,7 +120,7 @@ void main() {
     expect(source, contains("'schemaVersion': 2"));
     expect(source, contains('requireIntegrityMarker: true'));
     expect(integrityVerifierSource, contains("decoded['schemaVersion'] != 2"));
-    expect(source, contains('metadata.sizeBytes'));
+    expect(fileDownloaderSource, contains('metadata.sizeBytes'));
   });
 
   test('managed model reuse verifies every SHA-256 stored in the marker', () {

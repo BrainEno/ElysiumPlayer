@@ -29,8 +29,8 @@ void main() {
   });
 
   test('keeps source fallback guarded by size and known SHA-256', () {
-    final manager = File(
-      'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+    final fileDownloader = File(
+      'lib/features/transcription/data/services/asr_model_file_downloader.dart',
     ).readAsStringSync();
     final integrityVerifier = File(
       'lib/features/transcription/data/services/asr_model_integrity_verifier.dart',
@@ -39,14 +39,14 @@ void main() {
       'lib/features/transcription/data/services/hugging_face_file_metadata.dart',
     ).readAsStringSync();
 
-    final compactManager = manager.replaceAll(RegExp(r'\s+'), '');
+    final compactDownloader = fileDownloader.replaceAll(RegExp(r'\s+'), '');
     expect(
-      compactManager,
-      contains('metadata.isContentCompatibleWith(fallbackMetadata,)'),
+      compactDownloader,
+      contains('initialMetadata.isContentCompatibleWith(fallbackMetadata,)'),
     );
     expect(integrityVerifier, contains(r"'${target.path}.modelscope.part'"));
-    expect(manager, contains('await huggingFacePartial.delete()'));
-    expect(manager, contains('contentCompatible'));
+    expect(fileDownloader, contains('await huggingFacePartial.delete()'));
+    expect(fileDownloader, contains('contentCompatible'));
     expect(metadata, contains('rawSha256.toLowerCase()'));
     expect(metadata, contains('AsrModelDownloadSource.modelScope'));
   });
