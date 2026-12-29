@@ -31,6 +31,48 @@ import 'lyric_anchor_gap_analyzer.dart';
 import 'one_click_proofread_use_case.dart';
 import 'proofread_proposal.dart';
 
+/// Snapshot of the project currently open in the lyric editor so the local
+/// MCP agent always targets the active song instead of guessing from history.
+class ActiveMcpProjectContext {
+  const ActiveMcpProjectContext({
+    required this.projectId,
+    required this.name,
+    this.artist,
+    this.audioFileName,
+    this.projectFolderName,
+    this.revision = 0,
+  });
+
+  factory ActiveMcpProjectContext.fromManifest(ProjectManifest project) {
+    return ActiveMcpProjectContext(
+      projectId: project.id,
+      name: project.name,
+      artist: project.artist,
+      audioFileName: extractBaseName(project.audioAsset?.originalPath),
+      projectFolderName: extractBaseName(project.projectDirectory),
+      revision: project.revision,
+    );
+  }
+
+  final String projectId;
+  final String name;
+  final String? artist;
+  final String? audioFileName;
+  final String? projectFolderName;
+  final int revision;
+
+  /// Pure string basename helper (keeps domain free of `dart:io`).
+  static String? extractBaseName(String? rawPath) {
+    if (rawPath == null) return null;
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return null;
+    final normalized = trimmed.replaceAll(r'\', '/');
+    final parts = normalized.split('/').where((part) => part.isNotEmpty);
+    if (parts.isEmpty) return null;
+    return parts.last;
+  }
+}
+
 /// One line in the workbench's agent journal (round 68): what tool ran,
 /// what it did in plain words, and to which project.
 class AgentActivityRecord {
@@ -54,6 +96,7 @@ class AgentAdjudicationTools {
     required this.search,
     required this.matcher,
     required this.proofreadApplier,
+    this.activeProjectProvider,
     this.onActivity,
     this.onProjectUpdated,
     DateTime Function()? clock,
@@ -63,6 +106,9 @@ class AgentAdjudicationTools {
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
   final ProofreadProposalApplier proofreadApplier;
+
+  /// Returns the project currently open in the lyric editor, if any.
+  final ActiveMcpProjectContext? Function()? activeProjectProvider;
 
   /// Records what the agent did so the workbench can show it to the user
   /// (round 68): every write-side tool call becomes one journal line.
@@ -79,10 +125,22 @@ class AgentAdjudicationTools {
 
   List<McpTool> tools() => <McpTool>[
     McpTool(
+      name: 'get_active_project',
+      description:
+          'Return the project currently open in the lyric editor (with live '
+          'revision, song metadata, and audio filename), or null if no editor '
+          'is open. Always prefer this over guessing from list_projects.',
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{},
+      },
+      handler: _getActiveProject,
+    ),
+    McpTool(
       name: 'list_projects',
       description:
-          'List every local project with stage, status, revision, and '
-          'whether a lyric draft exists.',
+          'List every local project with stage, status, revision, isActive, '
+          'and whether a lyric draft exists (active project sorted first).',
       inputSchema: <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{},
@@ -338,10 +396,27 @@ class AgentAdjudicationTools {
         ),
       ],
       handler: (arguments) async {
-        final projectId = arguments['projectId'] as String?;
-        final target = (projectId != null && projectId.trim().isNotEmpty)
-            ? '目标工程 ID：${projectId.trim()}。'
-            : '请先调用 list_projects 找到目标工程与当前 revision。';
+        final rawProjectId = arguments['projectId'] as String?;
+        final active = activeProjectProvider?.call();
+        final resolvedProjectId =
+            (rawProjectId != null && rawProjectId.trim().isNotEmpty)
+            ? rawProjectId.trim()
+            : active?.projectId;
+        final String target;
+        if (resolvedProjectId != null) {
+          final songDesc =
+              active != null && active.projectId == resolvedProjectId
+              ? '（歌曲：${active.name}'
+                    '${active.artist != null && active.artist!.trim().isNotEmpty ? ' - ${active.artist!.trim()}' : ''}'
+                    '${active.audioFileName != null ? '，文件：${active.audioFileName}' : ''}）'
+              : '';
+          target =
+              '唯一目标工程 ID：$resolvedProjectId$songDesc。'
+              '严禁读取或修改其他历史工程。';
+        } else {
+          target =
+              '请先调用 get_active_project（若无打开工程再调用 list_projects）锁定目标工程与当前 revision。';
+        }
         return <String, dynamic>{
           'description': 'ElysiumPlayer 歌词校对标准工作流',
           'messages': <Map<String, dynamic>>[
@@ -351,12 +426,11 @@ class AgentAdjudicationTools {
                 'type': 'text',
                 'text':
                     '$target\n'
-                    '按以下顺序完成校对（只改文字与行结构，不手写时间戳，不改手动编辑行）：\n'
-                    '1. 调用 get_draft 与 get_review_queue 查看草稿全貌、健康诊断与高风险待核对行。\n'
-                    '2. 调用 search_online_lyrics 检索在线参考歌词；如未命中或冲突，可自行联网核查官方歌词。\n'
-                    '3. 先用 evaluate_reference_lyrics 或 auto_proofread_project(apply: false) 预览变更。\n'
-                    '4. 确认无误后调用 auto_proofread_project(apply: true, expectedRevision: ...) 或 propose_corrections + apply_proposal 落盘。\n'
-                    '5. 核对 timelineIssueCount == 0；如发现误改，立即调用 undo_last_proofread 回滚并汇报改动摘要。',
+                    '按以下顺序全自主完成校对、决策并直接应用保存（只改文字与行结构，不手写时间戳，不改手动编辑行，无需中途询问我）：\n'
+                    '1. 调用 get_draft 与 get_review_queue 查看当前工程草稿全貌、最新 revision 与高风险待核对行。\n'
+                    '2. 调用 search_online_lyrics 检索在线参考歌词；如未命中或冲突，自行联网核查官方歌词。\n'
+                    '3. 自行评估并做出所有修改决策，直接调用 auto_proofread_project(apply: true, expectedRevision: ...) 或 propose_corrections + apply_proposal 应用更改并保存。\n'
+                    '4. 核对 timelineIssueCount == 0；如发现误改立即调用 undo_last_proofread 回滚，完成后汇报改动摘要。',
               },
             },
           ],
@@ -365,22 +439,76 @@ class AgentAdjudicationTools {
     ),
   ];
 
+  Future<Map<String, dynamic>> _getActiveProject(
+    Map<String, dynamic> arguments,
+  ) async {
+    final active = activeProjectProvider?.call();
+    if (active == null) {
+      return <String, dynamic>{'hasActiveProject': false, 'project': null};
+    }
+    final live = await repository.getProjectById(active.projectId);
+    final artist = live?.artist ?? active.artist;
+    final audioFileName =
+        ActiveMcpProjectContext.extractBaseName(
+          live?.audioAsset?.originalPath,
+        ) ??
+        active.audioFileName;
+    final projectFolderName =
+        ActiveMcpProjectContext.extractBaseName(live?.projectDirectory) ??
+        active.projectFolderName;
+    return <String, dynamic>{
+      'hasActiveProject': true,
+      'project': <String, dynamic>{
+        'projectId': live?.id ?? active.projectId,
+        'name': live?.name ?? active.name,
+        if (artist != null && artist.trim().isNotEmpty) 'artist': artist,
+        'audioFileName': ?audioFileName,
+        'projectFolderName': ?projectFolderName,
+        'revision': live?.revision ?? active.revision,
+        'hasDraft': live?.lyricDocument != null,
+        'isActive': true,
+        if (live != null) 'stage': live.currentStage.name,
+        if (live != null) 'status': live.status.name,
+        if (live != null) 'updatedAt': live.updatedAt.toUtc().toIso8601String(),
+      },
+    };
+  }
+
   Future<Map<String, dynamic>> _listProjects(
     Map<String, dynamic> arguments,
   ) async {
-    final projects = await repository.getAllProjects();
+    final projects = List<ProjectManifest>.of(
+      await repository.getAllProjects(),
+    );
+    final activeId = activeProjectProvider?.call()?.projectId;
+    if (activeId != null) {
+      final activeIndex = projects.indexWhere((p) => p.id == activeId);
+      if (activeIndex > 0) {
+        final activeProject = projects.removeAt(activeIndex);
+        projects.insert(0, activeProject);
+      }
+    }
     return <String, dynamic>{
+      'activeProjectId': ?activeId,
       'projects': [
         for (final project in projects)
           <String, dynamic>{
             'projectId': project.id,
             'name': project.name,
             if (project.artist != null) 'artist': project.artist,
+            if (ActiveMcpProjectContext.extractBaseName(
+                  project.audioAsset?.originalPath,
+                ) !=
+                null)
+              'audioFileName': ActiveMcpProjectContext.extractBaseName(
+                project.audioAsset?.originalPath,
+              ),
             'stage': project.currentStage.name,
             'status': project.status.name,
             'updatedAt': project.updatedAt.toUtc().toIso8601String(),
             'revision': project.revision,
             'hasDraft': project.lyricDocument != null,
+            'isActive': project.id == activeId,
           },
       ],
     };

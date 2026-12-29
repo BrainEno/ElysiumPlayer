@@ -8,11 +8,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../../../core/mcp/mcp_server.dart';
+import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../online/online_lyric_candidate.dart';
 import '../online/online_lyric_matcher.dart';
 import 'agent_adjudication_tools.dart';
 import 'proofread_proposal.dart';
+
+export 'agent_adjudication_tools.dart' show ActiveMcpProjectContext;
 
 /// Where the agent connects, and with what token.
 class AgentMcpEndpoint {
@@ -82,9 +85,33 @@ class AgentMcpService {
       StreamController<String>.broadcast();
 
   McpServerHandle? _handle;
+  ActiveMcpProjectContext? _activeProject;
 
   /// Emits a project ID whenever the connected agent commits changes to it.
   Stream<String> get projectUpdatedStream => _projectUpdatedController.stream;
+
+  /// The project currently open in the lyric editor, if any.
+  ActiveMcpProjectContext? get activeProject => _activeProject;
+
+  /// Updates the active project tracked for MCP prompt binding and tools.
+  void setActiveProject(ActiveMcpProjectContext? project) {
+    _activeProject = project;
+  }
+
+  /// Convenience helper to track the active project from a [ProjectManifest].
+  void setActiveProjectFromManifest(ProjectManifest project) {
+    _activeProject = ActiveMcpProjectContext.fromManifest(project);
+  }
+
+  /// Clears the active project when the lyric editor closes. If
+  /// [expectedProjectId] is provided, only clears when it matches the active
+  /// project so a late `dispose` from a previous editor never clobbers a new one.
+  void clearActiveProject([String? expectedProjectId]) {
+    if (expectedProjectId == null ||
+        _activeProject?.projectId == expectedProjectId) {
+      _activeProject = null;
+    }
+  }
 
   /// The workbench journal (round 68): every write-side tool call the agent
   /// makes, newest first. The workbench dialog reads this to show the user
@@ -117,6 +144,7 @@ class AgentMcpService {
       search: search,
       matcher: matcher,
       proofreadApplier: const ProofreadProposalApplier(),
+      activeProjectProvider: () => _activeProject,
       onActivity: _record,
       onProjectUpdated: _notifyProjectUpdated,
       clock: _clock,

@@ -13,6 +13,7 @@ import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/lyric_review_queue.dart';
+import '../../domain/proofreading/agent_mcp_service.dart';
 import '../../domain/proofreading/proofread_result.dart';
 import '../../domain/services/lyric_file_export_service.dart';
 import '../../domain/services/lyric_manual_edit_marker_service.dart';
@@ -92,6 +93,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   bool _followPlayback = true;
   bool _autoAuditionOnEdit = false;
   ProjectManifest? _loadedProject;
+  String? _lastActiveMcpSyncKey;
   AudioSourceType _auditionSource = AudioSourceType.original;
   LyricReviewFilter _filter = LyricReviewFilter.all;
   bool _showWaveformTimeline = false;
@@ -990,6 +992,13 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           project.id;
 
                       _loadedProject = project;
+                      final mcpSyncKey =
+                          '${project.id}|${project.revision}|${project.name}|${project.artist ?? ''}|${project.audioAsset?.originalPath ?? ''}';
+                      if (_lastActiveMcpSyncKey != mcpSyncKey) {
+                        _lastActiveMcpSyncKey = mcpSyncKey;
+                        widget.dependencies.agentMcp
+                            ?.setActiveProjectFromManifest(project);
+                      }
                       return LyricEditorContent(
                         project: project,
                         document: document,
@@ -1031,10 +1040,21 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           autoProofread: () => _runAutoProofread(project),
                           agentWorkbench: widget.dependencies.agentMcp == null
                               ? null
-                              : () => AgentMcpWorkbenchDialog.show(
-                                  context,
-                                  service: widget.dependencies.agentMcp!,
-                                ),
+                              : () {
+                                  final activeCtx =
+                                      ActiveMcpProjectContext.fromManifest(
+                                        project,
+                                      );
+                                  widget.dependencies.agentMcp!
+                                      .setActiveProject(activeCtx);
+                                  unawaited(
+                                    AgentMcpWorkbenchDialog.show(
+                                      context,
+                                      service: widget.dependencies.agentMcp!,
+                                      project: activeCtx,
+                                    ),
+                                  );
+                                },
                           undoAlignment: _undoAlignmentApply,
                           viewComparison: () =>
                               _showAlignmentComparison(project),
@@ -1176,6 +1196,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
         ),
       );
     }
+    widget.dependencies.agentMcp?.clearActiveProject(_loadedProject?.id);
     unawaited(_agentProjectUpdatedSub?.cancel() ?? Future<void>.value());
     _agentProjectUpdatedSub = null;
     _audition.removeListener(_handleAuditionChanged);
