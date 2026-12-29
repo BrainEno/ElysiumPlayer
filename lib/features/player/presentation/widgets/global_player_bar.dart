@@ -71,9 +71,47 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
     AppChromeScope.pushNamed<void>(context, link.route);
   }
 
-  Future<void> _importLyrics(BuildContext context, PlaybackItem item) {
-    return importLyricsForLocalPlaybackItem(
-      _host(context),
+  Future<void> _openOrImportLyrics(
+    BuildContext context,
+    PlaybackItem item,
+  ) async {
+    final directProjectId = item.projectId;
+    if (directProjectId != null && directProjectId.isNotEmpty) {
+      final targetRoute = Routes.playerPath(directProjectId);
+      final currentRoute = AppChromeScope.routeOf(context)?.value;
+      if (currentRoute != targetRoute) {
+        AppChromeScope.pushNamed<void>(context, targetRoute);
+      }
+      return;
+    }
+
+    if (item.isRemoteStream) return;
+
+    final host = _host(context);
+    try {
+      final resolution = await widget.dependencies.lyricsImport.lyricsResolver
+          .resolveAndSync(item);
+      if (!context.mounted || !host.mounted) return;
+      final resolvedProjectId = resolution.projectId;
+      if (resolvedProjectId != null && resolvedProjectId.isNotEmpty) {
+        final targetRoute = Routes.playerPath(resolvedProjectId);
+        final currentRoute = AppChromeScope.routeOf(context)?.value;
+        if (currentRoute != targetRoute) {
+          AppChromeScope.pushNamed<void>(context, targetRoute);
+        }
+        return;
+      }
+    } catch (error) {
+      if (!host.mounted) return;
+      ScaffoldMessenger.of(
+        host,
+      ).showSnackBar(SnackBar(content: Text('无法读取歌曲或歌词工程，请检查存储后重试：$error')));
+      return;
+    }
+
+    if (!host.mounted) return;
+    await importLyricsForLocalPlaybackItem(
+      host,
       item,
       widget.dependencies.lyricsImport,
     );
@@ -106,7 +144,7 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
         if (!item.isRemoteStream) await _addToPlaylist(context, item);
         return;
       case 'lyrics':
-        if (!item.isRemoteStream) await _importLyrics(context, item);
+        if (!item.isRemoteStream) await _openOrImportLyrics(context, item);
         return;
       case 'edit':
         if (!item.isRemoteStream) await _editMetadata(context, item);
@@ -293,8 +331,10 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
                                 icon: const Icon(Icons.playlist_add_rounded),
                               ),
                               IconButton(
+                                key: const ValueKey('player-bar:lyrics-button'),
                                 tooltip: item.hasLyrics ? '打开歌词' : '导入歌词文件',
-                                onPressed: () => _importLyrics(context, item),
+                                onPressed: () =>
+                                    _openOrImportLyrics(context, item),
                                 icon: Icon(
                                   item.hasLyrics
                                       ? Icons.lyrics_rounded
@@ -307,6 +347,17 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
                                 icon: const Icon(Icons.edit_outlined),
                               ),
                             ],
+                            if (!localSong &&
+                                !item.isRemoteStream &&
+                                (item.projectId?.isNotEmpty ?? false) &&
+                                !compact)
+                              IconButton(
+                                key: const ValueKey('player-bar:lyrics-button'),
+                                tooltip: '打开歌词',
+                                onPressed: () =>
+                                    _openOrImportLyrics(context, item),
+                                icon: const Icon(Icons.lyrics_rounded),
+                              ),
                             if (localSong && compact)
                               _SongActionsMenu(
                                 showLibrary: minimal,
