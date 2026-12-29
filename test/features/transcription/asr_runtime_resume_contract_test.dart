@@ -8,20 +8,29 @@ void main() {
   // that one implementation.
   const installers = <String>[
     'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
-    'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+    'lib/features/transcription/data/services/asr_model_file_downloader.dart',
     'lib/features/transcription/data/services/resilient_asr_runtime_manager.dart',
   ];
 
   test('every installer downloads through ResumableFileDownload', () async {
     for (final path in installers) {
       final source = await File(path).readAsString();
-      expect(source, contains('_downloader.fetch('), reason: path);
-      expect(source, contains('cancellation: _transfer'), reason: path);
+      expect(source, matches(RegExp(r'_?downloader\.fetch\(')), reason: path);
+      expect(
+        source,
+        matches(RegExp(r'cancellation:\s*_?transfer')),
+        reason: path,
+      );
       expect(source, contains('on ResumableDownloadException'), reason: path);
       // No installer keeps a hand-rolled range request of its own.
       expect(source, isNot(contains('HttpHeaders.rangeHeader')), reason: path);
       expect(source, isNot(contains('_cancelRequested')), reason: path);
     }
+    final modelManager = await File(
+      'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+    ).readAsString();
+    expect(modelManager, isNot(contains('HttpHeaders.rangeHeader')));
+    expect(modelManager, isNot(contains('_cancelRequested')));
   });
 
   test('runtime and whisper downloads opt into resumable part files', () async {
