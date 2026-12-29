@@ -57,7 +57,7 @@ abstract final class AgentMcpToolCatalogue {
       )
       ..writeln('MCP 连接方式（仅本机 127.0.0.1）：')
       ..writeln('- URL: $endpoint')
-      ..writeln('- Header: Authorization: Bearer $token');
+      ..writeln('- 认证头（Header）：Authorization: Bearer $token');
 
     if (project != null) {
       final titleParts = <String>[

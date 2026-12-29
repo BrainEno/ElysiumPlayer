@@ -93,7 +93,6 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   bool _followPlayback = true;
   bool _autoAuditionOnEdit = false;
   ProjectManifest? _loadedProject;
-  String? _lastActiveMcpSyncKey;
   AudioSourceType _auditionSource = AudioSourceType.original;
   LyricReviewFilter _filter = LyricReviewFilter.all;
   bool _showWaveformTimeline = false;
@@ -239,6 +238,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       // A block, not an arrow: setState must not be handed a Future.
       onProjectChanged: (project) => setState(() {
         _projectFuture = Future.value(project);
+        widget.dependencies.agentMcp?.setActiveProjectFromManifest(project);
       }),
       onSavingChanged: () => setState(() {}),
     );
@@ -281,6 +281,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     setState(() {
       _save.projectRevision = reloaded.revision;
       _projectFuture = Future.value(reloaded);
+      widget.dependencies.agentMcp?.setActiveProjectFromManifest(reloaded);
       _editor.load(
         reloaded.lyricDocument ??
             const LyricDocument(language: 'zh', lines: <LyricLine>[]),
@@ -316,6 +317,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       if (!mounted) return project;
       if (project != null) {
         _save.projectRevision = project.revision;
+        widget.dependencies.agentMcp?.setActiveProjectFromManifest(project);
         unawaited(_sanitizeProjectStemsIfNeeded(project));
       }
       if (project == null || _editor.document != null) return project;
@@ -992,13 +994,6 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           project.id;
 
                       _loadedProject = project;
-                      final mcpSyncKey =
-                          '${project.id}|${project.revision}|${project.name}|${project.artist ?? ''}|${project.audioAsset?.originalPath ?? ''}';
-                      if (_lastActiveMcpSyncKey != mcpSyncKey) {
-                        _lastActiveMcpSyncKey = mcpSyncKey;
-                        widget.dependencies.agentMcp
-                            ?.setActiveProjectFromManifest(project);
-                      }
                       return LyricEditorContent(
                         project: project,
                         document: document,
@@ -1040,21 +1035,16 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           autoProofread: () => _runAutoProofread(project),
                           agentWorkbench: widget.dependencies.agentMcp == null
                               ? null
-                              : () {
-                                  final activeCtx =
-                                      ActiveMcpProjectContext.fromManifest(
-                                        project,
-                                      );
-                                  widget.dependencies.agentMcp!
-                                      .setActiveProject(activeCtx);
-                                  unawaited(
-                                    AgentMcpWorkbenchDialog.show(
-                                      context,
-                                      service: widget.dependencies.agentMcp!,
-                                      project: activeCtx,
-                                    ),
-                                  );
-                                },
+                              : () => unawaited(
+                                  AgentMcpWorkbenchDialog.show(
+                                    context,
+                                    service: widget.dependencies.agentMcp!,
+                                    project:
+                                        ActiveMcpProjectContext.fromManifest(
+                                          project,
+                                        ),
+                                  ),
+                                ),
                           undoAlignment: _undoAlignmentApply,
                           viewComparison: () =>
                               _showAlignmentComparison(project),

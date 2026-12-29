@@ -398,6 +398,15 @@ class AgentAdjudicationTools {
       handler: (arguments) async {
         final rawProjectId = arguments['projectId'] as String?;
         final active = activeProjectProvider?.call();
+        if (active != null &&
+            rawProjectId != null &&
+            rawProjectId.trim().isNotEmpty &&
+            rawProjectId.trim() != active.projectId) {
+          throw StateError(
+            'scope-violation: active project is locked to ${active.projectId}; '
+            'refusing prompt for ${rawProjectId.trim()}',
+          );
+        }
         final resolvedProjectId =
             (rawProjectId != null && rawProjectId.trim().isNotEmpty)
             ? rawProjectId.trim()
@@ -439,37 +448,79 @@ class AgentAdjudicationTools {
     ),
   ];
 
+  /// Validates and locks the request to the active project when one is bound
+  /// in the editor. Throws `StateError('scope-violation: ...')` if the caller
+  /// attempts to bypass isolation with a missing or mismatched `projectId`.
+  void _assertActiveScope(String targetProjectId) {
+    final active = activeProjectProvider?.call();
+    if (active != null && targetProjectId != active.projectId) {
+      throw StateError(
+        'scope-violation: active project is locked to ${active.projectId}; '
+        'refusing operation on $targetProjectId',
+      );
+    }
+  }
+
+  Future<ProjectManifest> _reverifyPersistedProject(
+    ProjectManifest saved,
+  ) async {
+    final verified = await repository.getProjectById(saved.id);
+    if (verified == null) {
+      throw StateError(
+        'persistence-verify-failed: project ${saved.id} missing after save',
+      );
+    }
+    if (verified.revision != saved.revision) {
+      throw StateError(
+        'persistence-verify-failed: expected revision ${saved.revision} '
+        'but repository holds ${verified.revision}',
+      );
+    }
+    return verified;
+  }
+
   Future<Map<String, dynamic>> _getActiveProject(
     Map<String, dynamic> arguments,
   ) async {
     final active = activeProjectProvider?.call();
     if (active == null) {
-      return <String, dynamic>{'hasActiveProject': false, 'project': null};
+      return <String, dynamic>{
+        'hasActiveProject': false,
+        'locked': false,
+        'project': null,
+      };
     }
     final live = await repository.getProjectById(active.projectId);
-    final artist = live?.artist ?? active.artist;
-    final audioFileName =
-        ActiveMcpProjectContext.extractBaseName(
-          live?.audioAsset?.originalPath,
-        ) ??
-        active.audioFileName;
-    final projectFolderName =
-        ActiveMcpProjectContext.extractBaseName(live?.projectDirectory) ??
-        active.projectFolderName;
+    if (live == null) {
+      return <String, dynamic>{
+        'hasActiveProject': false,
+        'locked': false,
+        'staleProjectId': active.projectId,
+        'project': null,
+      };
+    }
+    final audioFileName = ActiveMcpProjectContext.extractBaseName(
+      live.audioAsset?.originalPath,
+    );
+    final projectFolderName = ActiveMcpProjectContext.extractBaseName(
+      live.projectDirectory,
+    );
     return <String, dynamic>{
       'hasActiveProject': true,
+      'locked': true,
       'project': <String, dynamic>{
-        'projectId': live?.id ?? active.projectId,
-        'name': live?.name ?? active.name,
-        if (artist != null && artist.trim().isNotEmpty) 'artist': artist,
+        'projectId': live.id,
+        'name': live.name,
+        if (live.artist != null && live.artist!.trim().isNotEmpty)
+          'artist': live.artist,
         'audioFileName': ?audioFileName,
         'projectFolderName': ?projectFolderName,
-        'revision': live?.revision ?? active.revision,
-        'hasDraft': live?.lyricDocument != null,
+        'revision': live.revision,
+        'hasDraft': live.lyricDocument != null,
         'isActive': true,
-        if (live != null) 'stage': live.currentStage.name,
-        if (live != null) 'status': live.status.name,
-        if (live != null) 'updatedAt': live.updatedAt.toUtc().toIso8601String(),
+        'stage': live.currentStage.name,
+        'status': live.status.name,
+        'updatedAt': live.updatedAt.toUtc().toIso8601String(),
       },
     };
   }
@@ -480,12 +531,16 @@ class AgentAdjudicationTools {
     final projects = List<ProjectManifest>.of(
       await repository.getAllProjects(),
     );
-    final activeId = activeProjectProvider?.call()?.projectId;
-    if (activeId != null) {
-      final activeIndex = projects.indexWhere((p) => p.id == activeId);
-      if (activeIndex > 0) {
-        final activeProject = projects.removeAt(activeIndex);
-        projects.insert(0, activeProject);
+    final rawActiveId = activeProjectProvider?.call()?.projectId;
+    String? activeId;
+    if (rawActiveId != null) {
+      final activeIndex = projects.indexWhere((p) => p.id == rawActiveId);
+      if (activeIndex >= 0) {
+        activeId = rawActiveId;
+        if (activeIndex > 0) {
+          final activeProject = projects.removeAt(activeIndex);
+          projects.insert(0, activeProject);
+        }
       }
     }
     return <String, dynamic>{
@@ -568,8 +623,11 @@ class AgentAdjudicationTools {
     final titleOverride = arguments['title'];
     final artistOverride = arguments['artist'];
     final durationOverride = arguments['durationMs'];
-    if (projectRaw != null) {
+    final active = activeProjectProvider?.call();
+    ProjectManifest? scopedProject;
+    if (projectRaw != null || active != null) {
       final project = await _requireProject(projectRaw);
+      scopedProject = project;
       title = titleOverride is String && titleOverride.trim().isNotEmpty
           ? titleOverride.trim()
           : project.name;
@@ -607,7 +665,7 @@ class AgentAdjudicationTools {
       }
       deduped.add(candidate);
     }
-    final cacheKey = projectRaw is String ? projectRaw : '$_adhocKey$title';
+    final cacheKey = scopedProject?.id ?? '$_adhocKey$title';
     final cached = _SearchCache(
       query: query,
       candidates: deduped,
@@ -915,14 +973,24 @@ class AgentAdjudicationTools {
           'removedLines': pass.removedLines,
           'timelineFixes': pass.timelineFixes + extraTimelineFixes,
         };
-      final saved = await repository.updateProjectIfUnchanged(
-        project.copyWith(
-          lyricDocument: nextDoc.copyWith(metadata: nextMetadata),
-          updatedAt: appliedAt,
-        ),
-        expectedRevision: expected,
-      );
-      newRevision = saved.revision;
+      _assertActiveScope(project.id);
+      final ProjectManifest saved;
+      try {
+        saved = await repository.updateProjectIfUnchanged(
+          project.copyWith(
+            lyricDocument: nextDoc.copyWith(metadata: nextMetadata),
+            updatedAt: appliedAt,
+          ),
+          expectedRevision: expected,
+        );
+      } on ProjectUpdateConflictException catch (conflict) {
+        throw StateError(
+          'revision-conflict: the project moved to '
+          '${conflict.currentProject?.revision} before the auto proofread',
+        );
+      }
+      final verified = await _reverifyPersistedProject(saved);
+      newRevision = verified.revision;
       onActivity?.call(
         AgentActivityRecord(
           occurredAt: appliedAt,
@@ -930,10 +998,10 @@ class AgentAdjudicationTools {
           summary:
               '全自动校对：改正 ${pass.correctedLines} 行，补全 ${pass.insertedLines} 行，'
               '删除 ${pass.removedLines} 行，修时间轴 ${pass.timelineFixes + extraTimelineFixes} 处',
-          projectId: saved.id,
+          projectId: verified.id,
         ),
       );
-      onProjectUpdated?.call(saved.id);
+      onProjectUpdated?.call(verified.id);
     }
 
     final changesPreview = _diffDocuments(withIds, nextDoc);
@@ -1023,7 +1091,7 @@ class AgentAdjudicationTools {
       throw StateError('project ${project.id} has no lyric draft');
     }
     final document = _ensureStableLineIds(rawDocument, project.id);
-    final cached = _requireSearch(arguments['projectId']);
+    final cached = _requireSearch(project.id);
     final index = _candidateIndexOf(arguments['candidateKey']);
     final candidate = cached.candidates[index];
     final match = matcher.evaluate(
@@ -1071,7 +1139,7 @@ class AgentAdjudicationTools {
       throw StateError('project ${project.id} has no lyric draft');
     }
     final document = _ensureStableLineIds(rawDocument, project.id);
-    final cached = _requireSearch(arguments['projectId']);
+    final cached = _requireSearch(project.id);
     final index = _candidateIndexOf(arguments['candidateKey']);
     final match = matcher.evaluate(
       draft: document,
@@ -1304,24 +1372,26 @@ class AgentAdjudicationTools {
       updatedAt: _clock(),
     );
     try {
+      _assertActiveScope(project.id);
       final saved = await repository.updateProjectIfUnchanged(
         updated,
         expectedRevision: expected,
       );
+      final verified = await _reverifyPersistedProject(saved);
       _proposals.remove(proposalId);
       onActivity?.call(
         AgentActivityRecord(
           occurredAt: _clock(),
           tool: 'apply_proposal',
           summary: '已应用建议 $proposalId：改动 ${result.appliedCount} 行（撤销点已留）',
-          projectId: saved.id,
+          projectId: verified.id,
         ),
       );
-      onProjectUpdated?.call(saved.id);
+      onProjectUpdated?.call(verified.id);
       return <String, dynamic>{
         'changed': true,
-        'projectId': saved.id,
-        'newRevision': saved.revision,
+        'projectId': verified.id,
+        'newRevision': verified.revision,
         'appliedCount': result.appliedCount,
         'keptCount': result.outcomes
             .where((item) => item.status == ProofreadDecisionStatus.kept)
@@ -1407,6 +1477,12 @@ class AgentAdjudicationTools {
     if (expected is! int) {
       throw StateError('expectedRevision must be an integer');
     }
+    if (expected != project.revision) {
+      throw StateError(
+        'revision-conflict: expected $expected but the project is at '
+        '${project.revision}',
+      );
+    }
     final rawDocument = project.lyricDocument;
     if (rawDocument == null) {
       throw StateError('project ${project.id} has no lyric draft');
@@ -1424,23 +1500,25 @@ class AgentAdjudicationTools {
           updatedAt: _clock(),
         );
         try {
+          _assertActiveScope(project.id);
           final saved = await repository.updateProjectIfUnchanged(
             updated,
             expectedRevision: expected,
           );
+          final verified = await _reverifyPersistedProject(saved);
           onActivity?.call(
             AgentActivityRecord(
               occurredAt: _clock(),
               tool: 'undo_last_proofread',
               summary: '已回滚上次校对（恢复至 ${document.lines.length} 行快照）',
-              projectId: saved.id,
+              projectId: verified.id,
             ),
           );
-          onProjectUpdated?.call(saved.id);
+          onProjectUpdated?.call(verified.id);
           return <String, dynamic>{
             'restored': true,
-            'projectId': saved.id,
-            'newRevision': saved.revision,
+            'projectId': verified.id,
+            'newRevision': verified.revision,
             'lineCount': document.lines.length,
             'backupCreatedAt': summary.createdAt.toUtc().toIso8601String(),
             'backupReason': summary.reason,
@@ -1455,12 +1533,31 @@ class AgentAdjudicationTools {
   }
 
   Future<ProjectManifest> _requireProject(Object? id) async {
-    if (id is! String || id.isEmpty) {
+    final active = activeProjectProvider?.call();
+    if (id is! String || id.trim().isEmpty) {
+      if (active != null) {
+        throw StateError(
+          'scope-violation: active project is locked to ${active.projectId}; '
+          'projectId is required and must match',
+        );
+      }
       throw StateError('projectId is required');
     }
-    final project = await repository.getProjectById(id);
+    final normalizedId = id.trim();
+    if (active != null && normalizedId != active.projectId) {
+      throw StateError(
+        'scope-violation: active project is locked to ${active.projectId}; '
+        'refusing access to $normalizedId',
+      );
+    }
+    final project = await repository.getProjectById(normalizedId);
     if (project == null) {
-      throw StateError('unknown project: $id');
+      if (active != null && normalizedId == active.projectId) {
+        throw StateError(
+          'active-project-missing: locked project $normalizedId no longer exists',
+        );
+      }
+      throw StateError('unknown project: $normalizedId');
     }
     return project;
   }
