@@ -16,7 +16,7 @@ import 'package:lyric_forge_ktv/features/discover/domain/services/unified_music_
 import 'package:lyric_forge_ktv/features/player/domain/models/local_media_library_entry.dart';
 import 'package:lyric_forge_ktv/features/player/domain/repositories/local_media_library_repository.dart';
 import 'package:lyric_forge_ktv/features/player/domain/services/playback_session_service.dart';
-import 'package:lyric_forge_ktv/features/player/domain/services/playback_source_failover_service.dart';
+import 'package:lyric_forge_ktv/features/discover/domain/services/playback_source_failover_service.dart';
 import 'package:lyric_forge_ktv/features/transfer/data/services/file_unified_download_manager.dart';
 import 'package:lyric_forge_ktv/features/transfer/domain/models/unified_download_task.dart';
 

@@ -1,7 +1,7 @@
-import '../../../discover/domain/services/unified_music_provider.dart';
+import 'unified_music_provider.dart';
 import '../../../project/domain/models/audio_asset.dart';
-import '../repositories/local_media_library_repository.dart';
-import 'playback_session_service.dart';
+import '../../../player/domain/repositories/local_media_library_repository.dart';
+import '../../../player/domain/services/playback_session_service.dart';
 
 class PlaybackFailoverAttempt {
   final String providerId;

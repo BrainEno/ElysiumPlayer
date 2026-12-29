@@ -81,7 +81,7 @@ import '../features/player/domain/services/library_folder_settings.dart';
 import '../features/player/domain/services/library_lyrics_auto_linker.dart';
 import '../features/player/domain/services/local_media_relink_service.dart';
 import '../features/player/domain/services/playback_session_service.dart';
-import '../features/player/domain/services/playback_source_failover_service.dart';
+import '../features/discover/domain/services/playback_source_failover_service.dart';
 import '../features/player/domain/services/ab_loop_service.dart';
 import '../features/player/domain/services/sleep_timer_service.dart';
 import '../features/project/data/repositories/file_project_repository.dart';
