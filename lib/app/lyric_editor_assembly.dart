@@ -16,6 +16,7 @@ import '../features/lyrics/domain/proofreading/forced_alignment_proofread_servic
 import '../features/lyrics/domain/services/project_lyric_retranscription.dart';
 import '../features/lyrics/presentation/lyric_editor_dependencies.dart';
 import '../features/player/data/services/stem_audio_health_probe.dart';
+import '../features/player/domain/services/playback_lyrics_project_linker.dart';
 import '../features/player/presentation/widgets/song_lyrics_acquisition.dart';
 import '../features/player/presentation/widgets/song_lyrics_preview_dialog.dart';
 import '../features/project/domain/models/project_manifest.dart';
@@ -83,6 +84,25 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     pickOnlineLyrics: _buildOnlineLyricsReplacementPicker(services),
     multiformatLyricExport: services.multiformatLyricExportService,
     waveformLoader: const WavWaveformExtractor().extractFromFile,
+    applyLyricsToSong: (project) =>
+        _applyProjectLyricsToSong(services, project),
+  );
+}
+
+Future<void> _applyProjectLyricsToSong(
+  AppServices services,
+  ProjectManifest project,
+) async {
+  final audioPath = project.audioAsset?.originalPath.trim() ?? '';
+  if (audioPath.isEmpty) {
+    throw StateError('当前工程缺少音频文件，无法应用到歌曲');
+  }
+  await linkPlaybackLyricsProject(
+    audioPath: audioPath,
+    projectId: project.id,
+    metadataRepository: services.localMediaMetadataRepository,
+    playbackSession: services.playbackSessionService,
+    pathCanonicalizer: services.audioPathCanonicalizer,
   );
 }
 

@@ -34,6 +34,13 @@ class ProjectDetailActionPanel extends StatelessWidget {
   /// button.
   final VoidCallback? onExport;
 
+  /// Links this project's lyrics directly to its backing song (#606); null
+  /// hides the button.
+  final VoidCallback? onApplyToSong;
+  final bool isApplyingToSong;
+
+  static const applyToSongKey = ValueKey('project_detail_apply_to_song');
+
   /// First-class online-lyrics match & preview when the project has no lyrics.
   final VoidCallback? onFetchOnlineLyrics;
 
@@ -66,6 +73,8 @@ class ProjectDetailActionPanel extends StatelessWidget {
     required this.onConfigureTranscription,
     required this.onOpenEditor,
     this.onExport,
+    this.onApplyToSong,
+    this.isApplyingToSong = false,
     this.onFetchOnlineLyrics,
     this.onImportLyricsFile,
     this.onRerunQwen,
@@ -176,6 +185,26 @@ class ProjectDetailActionPanel extends StatelessWidget {
             )
           else
             const _DesktopRequiredNotice(),
+          if (project.hasLyrics && onApplyToSong != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.tonalIcon(
+              key: applyToSongKey,
+              style: buttonStyle,
+              onPressed: isApplyingToSong || project.audioAsset == null
+                  ? null
+                  : onApplyToSong,
+              icon: isApplyingToSong
+                  ? const AppButtonSpinner()
+                  : const Icon(Icons.check_circle_outline_rounded),
+              label: Text(
+                isApplyingToSong
+                    ? '正在应用到歌曲…'
+                    : project.audioAsset == null
+                    ? '缺少工程音频'
+                    : '应用到歌曲',
+              ),
+            ),
+          ],
           if (project.hasLyrics && onExport != null) ...[
             const SizedBox(height: AppSpacing.sm),
             OutlinedButton.icon(

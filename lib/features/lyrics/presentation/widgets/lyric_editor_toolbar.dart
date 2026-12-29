@@ -62,6 +62,16 @@ class LyricEditorToolbar extends StatelessWidget {
   /// callbacks the editor content already carries (audit E-04).
   final LyricProofreadActions proofread;
 
+  /// Whether the waveform timeline panel is currently visible (#609).
+  final bool showWaveformTimeline;
+
+  /// Toggles the waveform timeline panel directly from the toolbar (#609).
+  final VoidCallback? onToggleWaveformTimeline;
+
+  static const waveformToggleKey = ValueKey(
+    'lyric_editor_toolbar_waveform_toggle',
+  );
+
   const LyricEditorToolbar({
     super.key,
     required this.document,
@@ -70,6 +80,8 @@ class LyricEditorToolbar extends StatelessWidget {
     required this.onUpdateOffset,
     required this.audition,
     this.proofread = LyricProofreadActions.none,
+    this.showWaveformTimeline = false,
+    this.onToggleWaveformTimeline,
   });
 
   @override
@@ -181,6 +193,17 @@ class LyricEditorToolbar extends StatelessWidget {
                   tooltip: LyricListFollowStrings.tooltip,
                   label: const Text('跟随播放'),
                 ),
+                if (onToggleWaveformTimeline != null)
+                  FilterChip(
+                    key: waveformToggleKey,
+                    selected: showWaveformTimeline,
+                    onSelected: (_) => onToggleWaveformTimeline!(),
+                    avatar: const Icon(Icons.graphic_eq_rounded, size: 16),
+                    tooltip: showWaveformTimeline
+                        ? '收起波形时间轴'
+                        : '展开波形时间轴，直观对照人声波形与歌词时间边界',
+                    label: const Text('波形轴'),
+                  ),
                 if (review.filter == LyricReviewFilter.suggested)
                   Tooltip(
                     message: LyricReviewStrings.loopCurrentLineHelp,

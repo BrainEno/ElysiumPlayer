@@ -51,6 +51,7 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   bool _isTranscribing = false;
   bool _isImportingStem = false;
   bool _importingVocal = false;
+  bool _isApplyingToSong = false;
 
   /// 自动生成伴奏 running on this page (D-060), with its own progress.
   bool _isGeneratingAccompaniment = false;
@@ -639,6 +640,39 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
     }
   }
 
+  Future<void> _applyLyricsToSong(ProjectManifest project) async {
+    final apply = widget.dependencies.applyLyricsToSong;
+    if (apply == null || _isApplyingToSong) return;
+    setState(() => _isApplyingToSong = true);
+    try {
+      await apply(project);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: const Text('已将该版本歌词应用到歌曲，播放时将自动滚动显示'),
+          action: project.canPlay
+              ? SnackBarAction(
+                  label: '去播放',
+                  onPressed: () {
+                    if (!mounted) return;
+                    Navigator.pushNamed(context, Routes.playerPath(project.id));
+                  },
+                )
+              : null,
+        ),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('应用到歌曲失败：$error')));
+    } finally {
+      if (mounted) setState(() => _isApplyingToSong = false);
+    }
+  }
+
   /// The editor's 建议复核 counts for [project]; null without lyrics or a
   /// counter. Counted again only when a different copy is loaded.
   ProjectLyricReviewOverview? _reviewOf(ProjectManifest project) {
@@ -701,6 +735,10 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             onExport: widget.dependencies.exportLyrics == null
                 ? null
                 : () => _exportLyrics(project),
+            onApplyToSong: widget.dependencies.applyLyricsToSong == null
+                ? null
+                : () => unawaited(_applyLyricsToSong(project)),
+            isApplyingToSong: _isApplyingToSong,
             onFetchOnlineLyrics: widget.dependencies.fetchOnlineLyrics == null
                 ? null
                 : () => _fetchOnlineLyrics(project),

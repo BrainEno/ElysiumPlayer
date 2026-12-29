@@ -40,7 +40,6 @@ import '../widgets/lyric_editor_atoms.dart';
 import '../widgets/lyric_editor_content.dart';
 import '../widgets/lyric_editor_review_controls.dart';
 import '../widgets/lyric_editor_toolbar.dart';
-import '../../domain/workbench/waveform_timeline_model.dart';
 import '../widgets/lyric_line_delete_undo.dart';
 import '../widgets/lyric_proofread_dialog.dart';
 
@@ -95,10 +94,8 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   ProjectManifest? _loadedProject;
   AudioSourceType _auditionSource = AudioSourceType.original;
   LyricReviewFilter _filter = LyricReviewFilter.all;
-  bool _showWaveformTimeline = false;
-  WaveformEnvelope? _waveformEnvelope;
-  bool _loadingWaveform = false;
-  String? _waveformLoadedPath;
+  final LyricWaveformController _waveform = LyricWaveformController();
+  bool _isApplyingToSong = false;
 
   LyricDocument? get _editingDocument => _editor.document;
   int? get _selectedLineIndex => _editor.selectedLineIndex;
@@ -319,6 +316,13 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
         _save.projectRevision = project.revision;
         widget.dependencies.agentMcp?.setActiveProjectFromManifest(project);
         unawaited(_sanitizeProjectStemsIfNeeded(project));
+        _waveform.maybeAutoOpen(
+          project,
+          widget.dependencies.waveformLoader,
+          onChanged: () {
+            if (mounted) setState(() {});
+          },
+        );
       }
       if (project == null || _editor.document != null) return project;
       _editor.load(
@@ -355,31 +359,31 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     if (updated != null) _save.projectRevision = updated.revision;
   }
 
-  Future<void> _toggleWaveformTimeline(ProjectManifest project) async {
-    final next = !_showWaveformTimeline;
-    setState(() => _showWaveformTimeline = next);
-    if (!next) return;
-    final loader = widget.dependencies.waveformLoader;
-    final path = resolveWaveformAudioPath(project);
-    if (loader == null || path == null || path == _waveformLoadedPath) return;
-    setState(() => _loadingWaveform = true);
+  Future<void> _applyToSong(ProjectManifest project) async {
+    final apply = widget.dependencies.applyLyricsToSong;
+    if (apply == null || _isApplyingToSong) return;
+    setState(() => _isApplyingToSong = true);
     try {
-      final envelope = await loader(path);
-      if (!mounted) return;
-      setState(() {
-        _waveformEnvelope = envelope;
-        _waveformLoadedPath = path;
-        _loadingWaveform = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _waveformEnvelope = WaveformEnvelope.empty;
-        _waveformLoadedPath = path;
-        _loadingWaveform = false;
-      });
+      await applyLyricEditorProjectToSong(
+        context: context,
+        project: project,
+        hasChanges: _editor.hasChanges,
+        onSave: () => _save.save(project),
+        applyLyricsToSong: apply,
+      );
+    } finally {
+      if (mounted) setState(() => _isApplyingToSong = false);
     }
   }
+
+  Future<void> _toggleWaveformTimeline(ProjectManifest project) =>
+      _waveform.toggle(
+        project,
+        widget.dependencies.waveformLoader,
+        onChanged: () {
+          if (mounted) setState(() {});
+        },
+      );
 
   Widget? _buildWaveformPanel(
     ProjectManifest project,
@@ -387,9 +391,9 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     required Duration playhead,
   }) => buildLyricEditorWaveformPanel(
     context: context,
-    visible: _showWaveformTimeline,
-    loading: _loadingWaveform,
-    envelope: _waveformEnvelope,
+    visible: _waveform.visible,
+    loading: _waveform.loading,
+    envelope: _waveform.envelope,
     document: document,
     playhead: playhead,
     selectedLineIndex: _selectedLineIndex,
@@ -1000,6 +1004,11 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                         hasChanges: editorState.hasChanges,
                         onSave: () => _save.save(project),
                         isSaving: _save.isSaving,
+                        onApplyToSong:
+                            widget.dependencies.applyLyricsToSong == null
+                            ? null
+                            : () => _applyToSong(project),
+                        isApplyingToSong: _isApplyingToSong,
                         player: LyricPlaybackControls(
                           state: playback,
                           belongsToProject: playbackBelongsToProject,
@@ -1083,7 +1092,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                               ? playback.position
                               : Duration.zero,
                         ),
-                        showWaveformTimeline: _showWaveformTimeline,
+                        showWaveformTimeline: _waveform.visible,
                         onToggleWaveformTimeline:
                             widget.dependencies.waveformLoader == null
                             ? null
