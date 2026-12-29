@@ -32,28 +32,31 @@ enum DualTrackLineDisposition {
   /// Track 2 instead of being smeared or deleted.
   track2DivergentAsrFallback,
 
-  /// Reference line had no ASR match (honest gap) — kept flagged for review.
+  /// Reference line had no ASR match (honest gap) — preserved with explicit
+  /// gap timing/flag for human review instead of being silently dropped.
   honestReferenceGap,
 }
 
 class DualTrackLineDecision {
   final DualTrackLineDisposition disposition;
   final LyricLine line;
+  final String? lineId;
   final int? referenceIndex;
   final int? draftIndex;
   final String? referenceText;
   final String? asrText;
   final double similarity;
 
-  const DualTrackLineDecision({
+  DualTrackLineDecision({
     required this.disposition,
     required this.line,
+    String? lineId,
     this.referenceIndex,
     this.draftIndex,
     this.referenceText,
     this.asrText,
     required this.similarity,
-  });
+  }) : lineId = lineId ?? line.id;
 }
 
 class DualTrackRoutingResult {
@@ -65,6 +68,7 @@ class DualTrackRoutingResult {
   final int sanitizedRemovedLineCount;
   final int acousticVetoCount;
   final int track2FallbackLineCount;
+  final int honestReferenceGapCount;
 
   DualTrackRoutingResult({
     required this.route,
@@ -75,7 +79,17 @@ class DualTrackRoutingResult {
     required this.sanitizedRemovedLineCount,
     required this.acousticVetoCount,
     required this.track2FallbackLineCount,
-  }) : decisions = List<DualTrackLineDecision>.unmodifiable(decisions);
+    int? honestReferenceGapCount,
+  }) : decisions = List<DualTrackLineDecision>.unmodifiable(decisions),
+       honestReferenceGapCount =
+           honestReferenceGapCount ??
+           decisions
+               .where(
+                 (d) =>
+                     d.disposition ==
+                     DualTrackLineDisposition.honestReferenceGap,
+               )
+               .length;
 }
 
 /// Dual-track routing gate combining:
@@ -85,7 +99,8 @@ class DualTrackRoutingResult {
 /// 3. Acoustic Veto guard against "all-web-wrong" reference lyrics when
 ///    high-confidence ASR strongly disagrees.
 /// 4. First-class word/segment forced alignment on verified Track 1 lines,
-///    while preserving unanchored Track 2 ASR lines (e.g. Live extra chorus).
+///    preserving both unmatched reference lines as [DualTrackLineDisposition.honestReferenceGap]
+///    and unanchored Track 2 ASR lines (e.g. Live extra chorus).
 class DualTrackAlignmentRouter {
   final ReferenceTextSanitizer sanitizer;
   final LyricAlignmentService lineAligner;
@@ -207,8 +222,15 @@ class DualTrackAlignmentRouter {
 
     final decisions = <DualTrackLineDecision>[];
     final matchedAsrIndices = <int>{};
+    final unmatchedRefEntries =
+        <({int refIndex, ReferenceLyricLine refLine, double similarity})>[];
     var vetoCount = 0;
     var fallbackCount = 0;
+
+    // Pre-compute anchored timings per reference index so unmatched reference
+    // lines without forced-aligned spans can receive honest interpolated
+    // placeholder timing rather than being silently dropped.
+    final anchoredTimingByRefIndex = <int, ({Duration start, Duration end})>{};
 
     for (final entry in alignment.entries) {
       final refLine = cleanRefs[entry.referenceIndex];
@@ -216,30 +238,49 @@ class DualTrackAlignmentRouter {
       if (asrIdx == null) {
         final fa = nextAlignedFor(refLine.text);
         if (fa != null) {
+          final lineId = 'dt-gap-${entry.referenceIndex}';
+          anchoredTimingByRefIndex[entry.referenceIndex] = (
+            start: fa.start,
+            end: fa.end,
+          );
           decisions.add(
             DualTrackLineDecision(
               disposition: DualTrackLineDisposition.honestReferenceGap,
               line: LyricLine(
+                id: lineId,
                 text: refLine.text,
                 startTime: fa.start,
                 endTime: fa.end,
                 confidence: 85,
                 confidenceSource: LyricConfidenceSource.model,
               ),
+              lineId: lineId,
               referenceIndex: entry.referenceIndex,
               referenceText: refLine.text,
               similarity: entry.similarity,
             ),
           );
+        } else {
+          unmatchedRefEntries.add((
+            refIndex: entry.referenceIndex,
+            refLine: refLine,
+            similarity: entry.similarity,
+          ));
         }
         continue;
       }
 
       matchedAsrIndices.add(asrIdx);
       final asrLine = asrDraft.lines[asrIdx];
+      final lineId = asrLine.id ?? 'dt-asr-$asrIdx';
       final fa = nextAlignedFor(refLine.text);
       final start = fa?.start ?? refLine.startTime ?? asrLine.startTime;
       final end = fa?.end ?? refLine.endTime ?? asrLine.endTime;
+      final safeEnd = end > start ? end : asrLine.endTime;
+      anchoredTimingByRefIndex[entry.referenceIndex] = (
+        start: start,
+        end: safeEnd,
+      );
 
       final asrConf = asrLine.confidence;
       final triggersAcousticVeto =
@@ -254,7 +295,8 @@ class DualTrackAlignmentRouter {
         decisions.add(
           DualTrackLineDecision(
             disposition: DualTrackLineDisposition.acousticVetoConflict,
-            line: asrLine,
+            line: asrLine.copyWith(id: lineId),
+            lineId: lineId,
             referenceIndex: entry.referenceIndex,
             draftIndex: asrIdx,
             referenceText: refLine.text,
@@ -267,12 +309,16 @@ class DualTrackAlignmentRouter {
           DualTrackLineDecision(
             disposition: DualTrackLineDisposition.track1AnchoredReference,
             line: LyricLine(
+              id: lineId,
               text: refLine.text,
               startTime: start,
-              endTime: end > start ? end : asrLine.endTime,
+              endTime: safeEnd,
+              isChorus: asrLine.isChorus,
               confidence: fa != null ? 98 : 95,
               confidenceSource: LyricConfidenceSource.model,
+              words: asrLine.words,
             ),
+            lineId: lineId,
             referenceIndex: entry.referenceIndex,
             draftIndex: asrIdx,
             referenceText: refLine.text,
@@ -287,8 +333,7 @@ class DualTrackAlignmentRouter {
     // occupying the exact same slot between anchors is recognized as an
     // Acoustic Veto conflict ("all-web-wrong" guard) rather than a plain extra.
     final unmatchedRefIndices = <int>[
-      for (final entry in alignment.entries)
-        if (entry.asrLineIndex == null) entry.referenceIndex,
+      for (final item in unmatchedRefEntries) item.refIndex,
     ];
     final consumedUnmatchedRefs = <int>{};
 
@@ -318,12 +363,14 @@ class DualTrackAlignmentRouter {
         }
       }
 
+      final lineId = extra.id ?? 'dt-asr-$i';
       if (conflictingRefIdx != null) {
         vetoCount++;
         decisions.add(
           DualTrackLineDecision(
             disposition: DualTrackLineDisposition.acousticVetoConflict,
-            line: extra,
+            line: extra.copyWith(id: lineId),
+            lineId: lineId,
             referenceIndex: conflictingRefIdx,
             draftIndex: i,
             referenceText: cleanRefs[conflictingRefIdx].text,
@@ -336,7 +383,8 @@ class DualTrackAlignmentRouter {
         decisions.add(
           DualTrackLineDecision(
             disposition: DualTrackLineDisposition.track2DivergentAsrFallback,
-            line: extra,
+            line: extra.copyWith(id: lineId),
+            lineId: lineId,
             draftIndex: i,
             asrText: extra.text,
             similarity: 0,
@@ -345,7 +393,49 @@ class DualTrackAlignmentRouter {
       }
     }
 
-    decisions.sort((a, b) => a.line.startTime.compareTo(b.line.startTime));
+    // Never silently drop remaining unmatched reference lines that had neither
+    // ASR match nor forced-aligned span: preserve them as honestReferenceGap
+    // with interpolated timing and unscored 0 confidence for review.
+    for (final item in unmatchedRefEntries) {
+      if (consumedUnmatchedRefs.contains(item.refIndex)) continue;
+      final span = _interpolateGapTiming(
+        refIndex: item.refIndex,
+        refLine: item.refLine,
+        anchoredTimingByRefIndex: anchoredTimingByRefIndex,
+      );
+      final lineId = 'dt-gap-${item.refIndex}';
+      decisions.add(
+        DualTrackLineDecision(
+          disposition: DualTrackLineDisposition.honestReferenceGap,
+          line: LyricLine(
+            id: lineId,
+            text: item.refLine.text,
+            startTime: span.start,
+            endTime: span.end,
+            confidence: 0,
+            confidenceSource: LyricConfidenceSource.unscored,
+          ),
+          lineId: lineId,
+          referenceIndex: item.refIndex,
+          referenceText: item.refLine.text,
+          similarity: item.similarity,
+        ),
+      );
+    }
+
+    decisions.sort((a, b) {
+      final timeCmp = a.line.startTime.compareTo(b.line.startTime);
+      if (timeCmp != 0) return timeCmp;
+      final aRef = a.referenceIndex ?? 1 << 30;
+      final bRef = b.referenceIndex ?? 1 << 30;
+      return aRef.compareTo(bRef);
+    });
+
+    final gapCount = decisions
+        .where(
+          (d) => d.disposition == DualTrackLineDisposition.honestReferenceGap,
+        )
+        .length;
 
     final routedDoc = LyricDocument(
       language: asrDraft.language,
@@ -356,6 +446,7 @@ class DualTrackAlignmentRouter {
         'anchorCoverage': double.parse(coverage.toStringAsFixed(4)),
         'acousticVetoCount': vetoCount,
         'track2FallbackLineCount': fallbackCount,
+        'honestReferenceGapCount': gapCount,
       },
       globalOffset: asrDraft.globalOffset,
     );
@@ -369,6 +460,78 @@ class DualTrackAlignmentRouter {
       sanitizedRemovedLineCount: totalRemovedCount,
       acousticVetoCount: vetoCount,
       track2FallbackLineCount: fallbackCount,
+      honestReferenceGapCount: gapCount,
+    );
+  }
+
+  ({Duration start, Duration end}) _interpolateGapTiming({
+    required int refIndex,
+    required ReferenceLyricLine refLine,
+    required Map<int, ({Duration start, Duration end})>
+    anchoredTimingByRefIndex,
+  }) {
+    if (refLine.startTime != null) {
+      final start = refLine.startTime!;
+      final end = (refLine.endTime != null && refLine.endTime! > start)
+          ? refLine.endTime!
+          : start + const Duration(seconds: 3);
+      return (start: start, end: end);
+    }
+
+    int? prevIdx;
+    int? nextIdx;
+    for (final key in anchoredTimingByRefIndex.keys) {
+      if (key < refIndex && (prevIdx == null || key > prevIdx)) {
+        prevIdx = key;
+      }
+      if (key > refIndex && (nextIdx == null || key < nextIdx)) {
+        nextIdx = key;
+      }
+    }
+
+    if (prevIdx != null && nextIdx != null) {
+      final prevEnd = anchoredTimingByRefIndex[prevIdx]!.end;
+      final nextStart = anchoredTimingByRefIndex[nextIdx]!.start;
+      final steps = nextIdx - prevIdx;
+      final offsetSteps = refIndex - prevIdx;
+      if (nextStart > prevEnd && steps > 0) {
+        final totalMs = (nextStart - prevEnd).inMilliseconds;
+        final sliceMs = (totalMs / steps).round().clamp(250, 3000);
+        final start =
+            prevEnd + Duration(milliseconds: sliceMs * (offsetSteps - 1));
+        final candidateEnd = start + Duration(milliseconds: sliceMs);
+        final end = candidateEnd <= nextStart ? candidateEnd : nextStart;
+        return (
+          start: start,
+          end: end > start ? end : start + const Duration(milliseconds: 500),
+        );
+      }
+      return (start: prevEnd, end: prevEnd + const Duration(seconds: 2));
+    }
+
+    if (prevIdx != null) {
+      final prevEnd = anchoredTimingByRefIndex[prevIdx]!.end;
+      final start = prevEnd + Duration(seconds: (refIndex - prevIdx - 1) * 2);
+      return (start: start, end: start + const Duration(seconds: 2));
+    }
+
+    if (nextIdx != null) {
+      final nextStart = anchoredTimingByRefIndex[nextIdx]!.start;
+      final delta = Duration(seconds: (nextIdx - refIndex) * 2);
+      final start = nextStart > delta ? nextStart - delta : Duration.zero;
+      final end = start + const Duration(seconds: 2);
+      return (
+        start: start,
+        end: end <= nextStart && end > start
+            ? end
+            : start + const Duration(milliseconds: 500),
+      );
+    }
+
+    final fallbackStart = Duration(seconds: refIndex * 3);
+    return (
+      start: fallbackStart,
+      end: fallbackStart + const Duration(seconds: 3),
     );
   }
 
@@ -382,21 +545,31 @@ class DualTrackAlignmentRouter {
       for (var i = 0; i < asrDraft.lines.length; i++)
         DualTrackLineDecision(
           disposition: DualTrackLineDisposition.track2DivergentAsrFallback,
-          line: asrDraft.lines[i],
+          line: asrDraft.lines[i].copyWith(
+            id: asrDraft.lines[i].id ?? 'dt-asr-$i',
+          ),
+          lineId: asrDraft.lines[i].id ?? 'dt-asr-$i',
           draftIndex: i,
           asrText: asrDraft.lines[i].text,
           similarity: 0,
         ),
     ];
+    final normalizedDoc = LyricDocument(
+      language: asrDraft.language,
+      lines: [for (final d in decisions) d.line],
+      metadata: asrDraft.metadata,
+      globalOffset: asrDraft.globalOffset,
+    );
     return DualTrackRoutingResult(
       route: DualTrackRoute.track2AsrFirst,
-      document: asrDraft,
+      document: normalizedDoc,
       decisions: decisions,
       anchorGapReport: gapReport,
       anchorCoverage: coverage,
       sanitizedRemovedLineCount: removedCount,
       acousticVetoCount: 0,
       track2FallbackLineCount: asrDraft.lines.length,
+      honestReferenceGapCount: 0,
     );
   }
 

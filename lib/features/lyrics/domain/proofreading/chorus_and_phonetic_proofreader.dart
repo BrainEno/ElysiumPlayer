@@ -5,18 +5,67 @@ enum ProofreadCorrectionKind { crossChorusConsistency, phoneticConstrained }
 
 class AppliedLineCorrection {
   final int lineIndex;
+
+  /// Stable [LyricLine.id] so edits and reverts remain immune to line
+  /// insertions, deletions, or reordering.
+  final String? lineId;
   final ProofreadCorrectionKind kind;
   final String beforeText;
   final String afterText;
   final String reason;
 
+  /// Whether this correction was already written into the returned document.
+  /// Suggestion-only proofreaders emit `applied: false` so the user confirms
+  /// before mutating lyric text.
+  final bool applied;
+
+  /// Optional donor chorus confidence recorded separately instead of inflating
+  /// the repaired target line's own acoustic confidence.
+  final int? donorConfidence;
+
   const AppliedLineCorrection({
     required this.lineIndex,
+    this.lineId,
     required this.kind,
     required this.beforeText,
     required this.afterText,
     required this.reason,
+    this.applied = true,
+    this.donorConfidence,
   });
+
+  /// Resolves the current index of this correction in [document], preferring
+  /// stable [lineId] over the original [lineIndex] snapshot.
+  int? resolveCurrentIndex(LyricDocument document) {
+    final id = lineId;
+    if (id != null && id.isNotEmpty) {
+      for (var i = 0; i < document.lines.length; i++) {
+        if (document.lines[i].id == id) return i;
+      }
+    }
+    if (lineIndex >= 0 && lineIndex < document.lines.length) {
+      return lineIndex;
+    }
+    return null;
+  }
+
+  /// Reverts this correction on [document], restoring [beforeText] on the
+  /// resolved line without modifying unrelated lines.
+  LyricDocument revert(LyricDocument document) {
+    if (!applied) return document;
+    final idx = resolveCurrentIndex(document);
+    if (idx == null) return document;
+    final lines = [...document.lines];
+    final current = lines[idx];
+    if (current.text == beforeText) return document;
+    lines[idx] = current.copyWith(text: beforeText);
+    return LyricDocument(
+      language: document.language,
+      lines: lines,
+      metadata: document.metadata,
+      globalOffset: document.globalOffset,
+    );
+  }
 }
 
 class ChorusAndPhoneticResult {
@@ -27,6 +76,16 @@ class ChorusAndPhoneticResult {
     required this.document,
     required List<AppliedLineCorrection> corrections,
   }) : corrections = List<AppliedLineCorrection>.unmodifiable(corrections);
+
+  /// Reverts every applied correction in reverse order, restoring the
+  /// pre-correction texts even if lines were reordered afterward.
+  LyricDocument revertAll([LyricDocument? targetDocument]) {
+    var current = targetDocument ?? document;
+    for (final correction in corrections.reversed) {
+      current = correction.revert(current);
+    }
+    return current;
+  }
 }
 
 /// Dual-lock cross-chorus self-repairer for Track 2 (reference-free ASR).
@@ -39,6 +98,9 @@ class ChorusAndPhoneticResult {
 /// - **Lock 2 (Edit proximity)**: Normalized edit distance between target and
 ///   donor must be small (`<= maxCharEdits` and similarity `>= minSimilarity`).
 ///   Clear high-confidence chorus variations are never overwritten.
+/// - **Honest confidence**: The repaired target line keeps its original
+///   acoustic [LyricLine.confidence]; donor confidence is recorded separately
+///   on [AppliedLineCorrection.donorConfidence].
 class CrossChorusConsistencyRepairer {
   final int donorMinConfidence;
   final int targetMaxConfidence;
@@ -54,12 +116,17 @@ class CrossChorusConsistencyRepairer {
     this.maxCharEdits = 2,
   });
 
-  ChorusAndPhoneticResult repair(LyricDocument document) {
+  ChorusAndPhoneticResult repair(
+    LyricDocument document, {
+    Set<int> protectedIndices = const {},
+  }) {
     final lines = [...document.lines];
     final corrections = <AppliedLineCorrection>[];
 
     for (var i = 0; i < lines.length; i++) {
+      if (protectedIndices.contains(i)) continue;
       final target = lines[i];
+      if (!target.hasConfidenceScore) continue;
       final targetConf = target.confidence;
       if (targetConf >= targetMaxConfidence) continue;
       final targetNorm = _norm(target.text);
@@ -72,6 +139,7 @@ class CrossChorusConsistencyRepairer {
       for (var j = 0; j < lines.length; j++) {
         if (i == j) continue;
         final donor = lines[j];
+        if (!donor.hasConfidenceScore) continue;
         if (donor.confidence < donorMinConfidence) continue;
         final separation = (target.startTime - donor.startTime).abs();
         if (separation < minChorusSeparation) continue;
@@ -97,21 +165,26 @@ class CrossChorusConsistencyRepairer {
       }
 
       if (bestDonor != null) {
+        final stableId = target.id ?? 'chorus-line-$i';
         corrections.add(
           AppliedLineCorrection(
             lineIndex: i,
+            lineId: stableId,
             kind: ProofreadCorrectionKind.crossChorusConsistency,
             beforeText: target.text,
             afterText: bestDonor.text,
             reason:
-                'cross-chorus donor (conf=${bestDonor.confidence}, dist=$bestDist)',
+                'cross-chorus donor (donorConf=${bestDonor.confidence}, targetConf=$targetConf, dist=$bestDist)',
+            applied: true,
+            donorConfidence: bestDonor.confidence,
           ),
         );
-        lines[i] = LyricLine(
+        // Preserve target's original acoustic confidence; do not inflate it
+        // with the donor's confidence.
+        lines[i] = target.copyWith(
+          id: stableId,
           text: bestDonor.text,
-          startTime: target.startTime,
-          endTime: target.endTime,
-          confidence: bestDonor.confidence,
+          confidence: target.confidence,
           confidenceSource: target.confidenceSource,
         );
       }
@@ -131,32 +204,32 @@ class CrossChorusConsistencyRepairer {
 
 /// Phonetic-constrained Mandarin singing homophone proofreader.
 ///
-/// Only permits strictly homophonic / near-homophonic phrase substitutions
-/// backed by an explicit confusion table, preventing free-form LLM rewrites
-/// from hallucinating lyrics.
+/// Only permits strictly unambiguous homophonic typo substitutions backed by
+/// an explicit confusion table. Defaults to suggestion-only (`autoApply: false`)
+/// so automatic proofreading never silently alters valid poetic lyrics.
 class PhoneticConstrainedProofreader {
   final int maxConfidenceToRepair;
 
-  const PhoneticConstrainedProofreader({this.maxConfidenceToRepair = 82});
+  /// Defaults to `false` (suggestion-only) so callers surface candidates in
+  /// the focused review queue instead of mutating lyric text silently.
+  final bool autoApply;
 
-  /// High-frequency Mandarin singing homophone mishearings (`wrong -> right`)
-  /// where both sides share identical pinyin syllables.
+  const PhoneticConstrainedProofreader({
+    this.maxConfidenceToRepair = 82,
+    this.autoApply = false,
+  });
+
+  /// Unambiguous Mandarin typo/homophone mishearings (`wrong -> right`).
+  /// Context-dependent poetic words (such as 风尘里/夜落/留连/向往是/再见一面试/
+  /// 人海茫茫在) are intentionally excluded to prevent false rewrites.
   static const Map<String, String> defaultHomophoneRules = {
-    '再见一面试': '再见一面是',
-    '不再回头望': '不再回头望',
     '在次': '再次',
     '在见': '再见',
     '以经': '已经',
     '象你': '像你',
-    '向往是': '向往着',
-    '风尘里': '风城里',
-    '夜落': '叶落',
-    '心声跳': '心声跳',
     '回意': '回忆',
     '等代': '等待',
-    '留连': '留恋',
     '孤单的城是': '孤单的城市',
-    '人海茫茫在': '人海茫茫再',
   };
 
   final Map<String, String> customRules = const {};
@@ -164,7 +237,10 @@ class PhoneticConstrainedProofreader {
   ChorusAndPhoneticResult repair(
     LyricDocument document, {
     Map<String, String> extraRules = const {},
+    Set<int> protectedIndices = const {},
+    bool? autoApplyOverride,
   }) {
+    final shouldApply = autoApplyOverride ?? autoApply;
     final rules = <String, String>{
       ...defaultHomophoneRules,
       ...customRules,
@@ -174,7 +250,9 @@ class PhoneticConstrainedProofreader {
     final corrections = <AppliedLineCorrection>[];
 
     for (var i = 0; i < lines.length; i++) {
+      if (protectedIndices.contains(i)) continue;
       final line = lines[i];
+      if (!line.hasConfidenceScore) continue;
       if (line.confidence > maxConfidenceToRepair) continue;
       var updated = line.text;
       final appliedRules = <String>[];
@@ -186,22 +264,24 @@ class PhoneticConstrainedProofreader {
         }
       }
       if (updated != line.text) {
+        final stableId = line.id ?? 'phonetic-line-$i';
         corrections.add(
           AppliedLineCorrection(
             lineIndex: i,
+            lineId: stableId,
             kind: ProofreadCorrectionKind.phoneticConstrained,
             beforeText: line.text,
             afterText: updated,
-            reason: 'phonetic rules: ${appliedRules.join(", ")}',
+            reason:
+                '${shouldApply ? "phonetic rules" : "phonetic suggestion"}: ${appliedRules.join(", ")}',
+            applied: shouldApply,
           ),
         );
-        lines[i] = LyricLine(
-          text: updated,
-          startTime: line.startTime,
-          endTime: line.endTime,
-          confidence: line.confidence,
-          confidenceSource: line.confidenceSource,
-        );
+        if (shouldApply) {
+          lines[i] = line.copyWith(id: stableId, text: updated);
+        } else if (line.id == null) {
+          lines[i] = line.copyWith(id: stableId);
+        }
       }
     }
 
@@ -225,7 +305,7 @@ enum FocusedReviewPriority {
   /// P2: Unanchored Track 2 fallback / Live extra chorus / honest gap.
   p2AnchorGapFallback,
 
-  /// P3: Automatic cross-chorus or phonetic repair awaiting 1-click verify.
+  /// P3: Automatic cross-chorus or phonetic repair/suggestion awaiting 1-click verify.
   p3AutoRepairedVerification,
 
   /// P4: Remaining isolated low-confidence line.
@@ -234,6 +314,9 @@ enum FocusedReviewPriority {
 
 class FocusedReviewItem {
   final int lineIndex;
+
+  /// Stable [LyricLine.id] so review items survive line insertion/reordering.
+  final String? lineId;
   final FocusedReviewPriority priority;
   final Duration auditionStart;
   final Duration auditionEnd;
@@ -243,6 +326,7 @@ class FocusedReviewItem {
 
   const FocusedReviewItem({
     required this.lineIndex,
+    this.lineId,
     required this.priority,
     required this.auditionStart,
     required this.auditionEnd,
@@ -250,6 +334,20 @@ class FocusedReviewItem {
     this.alternativeText,
     required this.reason,
   });
+
+  /// Resolves the current line index in [document] using stable [lineId] first.
+  int? resolveCurrentIndex(LyricDocument document) {
+    final id = lineId;
+    if (id != null && id.isNotEmpty) {
+      for (var i = 0; i < document.lines.length; i++) {
+        if (document.lines[i].id == id) return i;
+      }
+    }
+    if (lineIndex >= 0 && lineIndex < document.lines.length) {
+      return lineIndex;
+    }
+    return null;
+  }
 }
 
 class FocusedConflictReviewQueueBuilder {
@@ -266,18 +364,24 @@ class FocusedConflictReviewQueueBuilder {
     List<AppliedLineCorrection> corrections = const [],
   }) {
     final items = <FocusedReviewItem>[];
-    final seenLines = <int>{};
+    final seenLineKeys = <String>{};
 
     Duration padStart(Duration d) =>
         d > auditionPad ? d - auditionPad : Duration.zero;
 
+    String keyFor(int idx, String? id) =>
+        (id != null && id.isNotEmpty) ? 'id:$id' : 'idx:$idx';
+
     for (var i = 0; i < routing.decisions.length; i++) {
       final d = routing.decisions[i];
+      final lineId = d.lineId ?? d.line.id;
+      final key = keyFor(i, lineId);
       if (d.disposition == DualTrackLineDisposition.acousticVetoConflict) {
-        seenLines.add(i);
+        seenLineKeys.add(key);
         items.add(
           FocusedReviewItem(
             lineIndex: i,
+            lineId: lineId,
             priority: FocusedReviewPriority.p1AcousticVetoConflict,
             auditionStart: padStart(d.line.startTime),
             auditionEnd: d.line.endTime + auditionPad,
@@ -289,10 +393,11 @@ class FocusedConflictReviewQueueBuilder {
       } else if (d.disposition ==
               DualTrackLineDisposition.track2DivergentAsrFallback ||
           d.disposition == DualTrackLineDisposition.honestReferenceGap) {
-        seenLines.add(i);
+        seenLineKeys.add(key);
         items.add(
           FocusedReviewItem(
             lineIndex: i,
+            lineId: lineId,
             priority: FocusedReviewPriority.p2AnchorGapFallback,
             auditionStart: padStart(d.line.startTime),
             auditionEnd: d.line.endTime + auditionPad,
@@ -307,32 +412,36 @@ class FocusedConflictReviewQueueBuilder {
     }
 
     for (final c in corrections) {
-      if (seenLines.contains(c.lineIndex)) continue;
-      if (c.lineIndex < 0 || c.lineIndex >= routing.document.lines.length) {
-        continue;
-      }
-      final line = routing.document.lines[c.lineIndex];
-      seenLines.add(c.lineIndex);
+      final resolvedIdx = c.resolveCurrentIndex(routing.document);
+      if (resolvedIdx == null) continue;
+      final line = routing.document.lines[resolvedIdx];
+      final lineId = c.lineId ?? line.id;
+      final key = keyFor(resolvedIdx, lineId);
+      if (seenLineKeys.contains(key)) continue;
+      seenLineKeys.add(key);
       items.add(
         FocusedReviewItem(
-          lineIndex: c.lineIndex,
+          lineIndex: resolvedIdx,
+          lineId: lineId,
           priority: FocusedReviewPriority.p3AutoRepairedVerification,
           auditionStart: padStart(line.startTime),
           auditionEnd: line.endTime + auditionPad,
-          currentText: c.afterText,
-          alternativeText: c.beforeText,
+          currentText: c.applied ? c.afterText : c.beforeText,
+          alternativeText: c.applied ? c.beforeText : c.afterText,
           reason: c.reason,
         ),
       );
     }
 
     for (var i = 0; i < routing.document.lines.length; i++) {
-      if (seenLines.contains(i)) continue;
       final line = routing.document.lines[i];
-      if (line.confidence < lowConfidenceThreshold) {
+      final key = keyFor(i, line.id);
+      if (seenLineKeys.contains(key)) continue;
+      if (line.isLowConfidence(lowConfidenceThreshold)) {
         items.add(
           FocusedReviewItem(
             lineIndex: i,
+            lineId: line.id,
             priority: FocusedReviewPriority.p4LowConfidenceIsolated,
             auditionStart: padStart(line.startTime),
             auditionEnd: line.endTime + auditionPad,

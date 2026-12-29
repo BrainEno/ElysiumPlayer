@@ -51,6 +51,137 @@ class FireRedAsrEnhancementChunk {
   Duration get duration => end - start;
 }
 
+/// Output produced by an executable [FireRedAsrChunkExecutor] for one chunk.
+class FireRedAsrChunkTranscript {
+  final FireRedAsrEnhancementChunk chunk;
+  final String text;
+  final int? confidence;
+
+  const FireRedAsrChunkTranscript({
+    required this.chunk,
+    required this.text,
+    this.confidence,
+  });
+}
+
+enum FireRedEnhancementStatus {
+  /// No chunks needed enhancement or document language is unsupported.
+  notNeeded,
+
+  /// FireRedASR runtime/weights are not installed; skipped honestly.
+  unavailable,
+
+  /// Executed one or more chunks through a real [FireRedAsrChunkExecutor].
+  executed,
+}
+
+class FireRedEnhancementRunResult {
+  final FireRedEnhancementStatus status;
+  final List<FireRedAsrEnhancementChunk> plannedChunks;
+  final List<FireRedAsrChunkTranscript> transcripts;
+  final String? reason;
+
+  FireRedEnhancementRunResult({
+    required this.status,
+    required List<FireRedAsrEnhancementChunk> plannedChunks,
+    List<FireRedAsrChunkTranscript> transcripts = const [],
+    this.reason,
+  }) : plannedChunks = List<FireRedAsrEnhancementChunk>.unmodifiable(
+         plannedChunks,
+       ),
+       transcripts = List<FireRedAsrChunkTranscript>.unmodifiable(transcripts);
+}
+
+/// Executable runtime contract for transcribing bounded chunks with FireRedASR.
+abstract class FireRedAsrChunkExecutor {
+  bool get isAvailable;
+  String get unavailableReason;
+
+  Future<FireRedAsrChunkTranscript?> transcribeChunk({
+    required String audioPath,
+    required FireRedAsrEnhancementChunk chunk,
+  });
+}
+
+/// Default honest fallback executor used when no local FireRedASR binary or
+/// model weights are installed.
+class UnavailableFireRedAsrChunkExecutor implements FireRedAsrChunkExecutor {
+  @override
+  final String unavailableReason;
+
+  const UnavailableFireRedAsrChunkExecutor({
+    this.unavailableReason =
+        'FireRedASR runtime/weights are not installed in this environment.',
+  });
+
+  @override
+  bool get isAvailable => false;
+
+  @override
+  Future<FireRedAsrChunkTranscript?> transcribeChunk({
+    required String audioPath,
+    required FireRedAsrEnhancementChunk chunk,
+  }) async => null;
+}
+
+/// Coordinates planning + execution of FireRedASR enhancement chunks with
+/// strict honesty when the local backend is unavailable.
+class FireRedAsrEnhancementRunner {
+  final FireRedAsrChunkPlanner planner;
+  final FireRedAsrChunkExecutor executor;
+
+  const FireRedAsrEnhancementRunner({
+    this.planner = const FireRedAsrChunkPlanner(),
+    this.executor = const UnavailableFireRedAsrChunkExecutor(),
+  });
+
+  Future<FireRedEnhancementRunResult> run({
+    required String audioPath,
+    required LyricDocument document,
+    Set<int> contestedLineIndices = const {},
+    List<({Duration start, Duration end})> uncoveredVocalSpans = const [],
+    Duration? audioDuration,
+    String? language,
+  }) async {
+    final chunks = planner.plan(
+      document: document,
+      contestedLineIndices: contestedLineIndices,
+      uncoveredVocalSpans: uncoveredVocalSpans,
+      audioDuration: audioDuration,
+      language: language,
+    );
+    if (chunks.isEmpty) {
+      return FireRedEnhancementRunResult(
+        status: FireRedEnhancementStatus.notNeeded,
+        plannedChunks: const [],
+        reason: 'No eligible Mandarin low-confidence or contested chunks.',
+      );
+    }
+    if (!executor.isAvailable) {
+      return FireRedEnhancementRunResult(
+        status: FireRedEnhancementStatus.unavailable,
+        plannedChunks: chunks,
+        reason: executor.unavailableReason,
+      );
+    }
+    final transcripts = <FireRedAsrChunkTranscript>[];
+    for (final chunk in chunks) {
+      final result = await executor.transcribeChunk(
+        audioPath: audioPath,
+        chunk: chunk,
+      );
+      if (result != null && result.text.trim().isNotEmpty) {
+        transcripts.add(result);
+      }
+    }
+    return FireRedEnhancementRunResult(
+      status: FireRedEnhancementStatus.executed,
+      plannedChunks: chunks,
+      transcripts: transcripts,
+    );
+  }
+}
+
 /// Plans bounded 20-30 s VAD-aligned audio slices for optional FireRedASR
 /// Mandarin/dialect singing enhancement alongside Qwen3-ASR + ForcedAligner.
 ///
@@ -110,7 +241,7 @@ class FireRedAsrChunkPlanner {
       if (line.endTime <= line.startTime) continue;
       final reasons = <FireRedEnhancementReason>{};
       final conf = line.confidence;
-      if (conf < lowConfidenceThreshold) {
+      if (line.hasConfidenceScore && conf < lowConfidenceThreshold) {
         reasons.add(FireRedEnhancementReason.lowConfidenceMandarin);
       }
       if (contestedLineIndices.contains(i)) {
