@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/lyrics/data/services/local_lyric_file_import_service.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/online/online_lyric_candidate.dart';
@@ -21,7 +22,7 @@ void main() {
 
   for (final size in const [Size(1280, 800), Size(844, 390), Size(390, 844)]) {
     testWidgets(
-      'expands instructions with 9 tools without overflow at ${size.width.toInt()}x${size.height.toInt()}',
+      'expands instructions with tools without overflow at ${size.width.toInt()}x${size.height.toInt()}',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1.0;
@@ -58,6 +59,7 @@ void main() {
         expect(find.text('复制通用 MCP 配置'), findsOneWidget);
         expect(find.text('复制 Claude 命令'), findsOneWidget);
         expect(find.text('代理操作记录'), findsOneWidget);
+        expect(find.text('get_active_project'), findsOneWidget);
         expect(find.text('get_review_queue'), findsOneWidget);
         expect(find.text('auto_proofread_project'), findsOneWidget);
         expect(find.text('apply_proposal'), findsOneWidget);
@@ -119,4 +121,85 @@ void main() {
     expect(service.activityLog, isEmpty);
     expect(find.text('最近 0 条 · 最新在上'), findsOneWidget);
   });
+
+  testWidgets(
+    'binds active project and copies condensed autonomous prompt without leaking previous project',
+    (tester) async {
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final service = buildService();
+      await tester.runAsync(service.start);
+      addTearDown(() async {
+        await tester.runAsync(service.stop);
+      });
+
+      const firstProject = ActiveMcpProjectContext(
+        projectId: 'proj-old-001',
+        name: 'Old Song',
+        artist: 'Old Artist',
+        audioFileName: 'old_song.flac',
+        revision: 2,
+      );
+      const secondProject = ActiveMcpProjectContext(
+        projectId: 'proj-new-002',
+        name: 'Riders On The Storm',
+        artist: 'The Doors',
+        audioFileName: '07_Riders_On_The_Storm.flac',
+        projectFolderName: 'riders_project',
+        revision: 5,
+      );
+
+      service.setActiveProject(firstProject);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AgentMcpWorkbenchDialog(
+              service: service,
+              project: secondProject,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('agent_mcp_active_project_card')),
+        findsOneWidget,
+      );
+      expect(find.text('已锁定当前工程'), findsOneWidget);
+      expect(find.text('Riders On The Storm — The Doors'), findsOneWidget);
+
+      final copyBtn = find.byKey(
+        const ValueKey('agent_mcp_copy_prompt_primary'),
+      );
+      expect(copyBtn, findsOneWidget);
+      await tester.tap(copyBtn);
+      await tester.pumpAndSettle();
+
+      expect(copiedText, isNotNull);
+      expect(copiedText, contains('proj-new-002'));
+      expect(copiedText, contains('Riders On The Storm - The Doors'));
+      expect(copiedText, contains('07_Riders_On_The_Storm.flac'));
+      expect(copiedText, contains('riders_project'));
+      expect(copiedText, contains('当前 Revision：5'));
+      expect(copiedText, contains(service.endpoint!.endpoint.toString()));
+      expect(copiedText, contains('Bearer ${service.endpoint!.token}'));
+      expect(copiedText, contains('严禁操作其他历史工程'));
+      expect(copiedText, contains('直接应用更改并保存'));
+      expect(copiedText, isNot(contains('proj-old-001')));
+      expect(copiedText, isNot(contains('Old Song')));
+    },
+  );
 }

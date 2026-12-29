@@ -31,6 +31,48 @@ import 'lyric_anchor_gap_analyzer.dart';
 import 'one_click_proofread_use_case.dart';
 import 'proofread_proposal.dart';
 
+/// Snapshot of the project currently open in the lyric editor so the local
+/// MCP agent always targets the active song instead of guessing from history.
+class ActiveMcpProjectContext {
+  const ActiveMcpProjectContext({
+    required this.projectId,
+    required this.name,
+    this.artist,
+    this.audioFileName,
+    this.projectFolderName,
+    this.revision = 0,
+  });
+
+  factory ActiveMcpProjectContext.fromManifest(ProjectManifest project) {
+    return ActiveMcpProjectContext(
+      projectId: project.id,
+      name: project.name,
+      artist: project.artist,
+      audioFileName: extractBaseName(project.audioAsset?.originalPath),
+      projectFolderName: extractBaseName(project.projectDirectory),
+      revision: project.revision,
+    );
+  }
+
+  final String projectId;
+  final String name;
+  final String? artist;
+  final String? audioFileName;
+  final String? projectFolderName;
+  final int revision;
+
+  /// Pure string basename helper (keeps domain free of `dart:io`).
+  static String? extractBaseName(String? rawPath) {
+    if (rawPath == null) return null;
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return null;
+    final normalized = trimmed.replaceAll(r'\', '/');
+    final parts = normalized.split('/').where((part) => part.isNotEmpty);
+    if (parts.isEmpty) return null;
+    return parts.last;
+  }
+}
+
 /// One line in the workbench's agent journal (round 68): what tool ran,
 /// what it did in plain words, and to which project.
 class AgentActivityRecord {
@@ -54,6 +96,7 @@ class AgentAdjudicationTools {
     required this.search,
     required this.matcher,
     required this.proofreadApplier,
+    this.activeProjectProvider,
     this.onActivity,
     this.onProjectUpdated,
     DateTime Function()? clock,
@@ -63,6 +106,9 @@ class AgentAdjudicationTools {
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
   final ProofreadProposalApplier proofreadApplier;
+
+  /// Returns the project currently open in the lyric editor, if any.
+  final ActiveMcpProjectContext? Function()? activeProjectProvider;
 
   /// Records what the agent did so the workbench can show it to the user
   /// (round 68): every write-side tool call becomes one journal line.
@@ -79,10 +125,22 @@ class AgentAdjudicationTools {
 
   List<McpTool> tools() => <McpTool>[
     McpTool(
+      name: 'get_active_project',
+      description:
+          'Return the project currently open in the lyric editor (with live '
+          'revision, song metadata, and audio filename), or null if no editor '
+          'is open. Always prefer this over guessing from list_projects.',
+      inputSchema: <String, dynamic>{
+        'type': 'object',
+        'properties': <String, dynamic>{},
+      },
+      handler: _getActiveProject,
+    ),
+    McpTool(
       name: 'list_projects',
       description:
-          'List every local project with stage, status, revision, and '
-          'whether a lyric draft exists.',
+          'List every local project with stage, status, revision, isActive, '
+          'and whether a lyric draft exists (active project sorted first).',
       inputSchema: <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{},
@@ -338,10 +396,36 @@ class AgentAdjudicationTools {
         ),
       ],
       handler: (arguments) async {
-        final projectId = arguments['projectId'] as String?;
-        final target = (projectId != null && projectId.trim().isNotEmpty)
-            ? '目标工程 ID：${projectId.trim()}。'
-            : '请先调用 list_projects 找到目标工程与当前 revision。';
+        final rawProjectId = arguments['projectId'] as String?;
+        final active = activeProjectProvider?.call();
+        if (active != null &&
+            rawProjectId != null &&
+            rawProjectId.trim().isNotEmpty &&
+            rawProjectId.trim() != active.projectId) {
+          throw StateError(
+            'scope-violation: active project is locked to ${active.projectId}; '
+            'refusing prompt for ${rawProjectId.trim()}',
+          );
+        }
+        final resolvedProjectId =
+            (rawProjectId != null && rawProjectId.trim().isNotEmpty)
+            ? rawProjectId.trim()
+            : active?.projectId;
+        final String target;
+        if (resolvedProjectId != null) {
+          final songDesc =
+              active != null && active.projectId == resolvedProjectId
+              ? '（歌曲：${active.name}'
+                    '${active.artist != null && active.artist!.trim().isNotEmpty ? ' - ${active.artist!.trim()}' : ''}'
+                    '${active.audioFileName != null ? '，文件：${active.audioFileName}' : ''}）'
+              : '';
+          target =
+              '唯一目标工程 ID：$resolvedProjectId$songDesc。'
+              '严禁读取或修改其他历史工程。';
+        } else {
+          target =
+              '请先调用 get_active_project（若无打开工程再调用 list_projects）锁定目标工程与当前 revision。';
+        }
         return <String, dynamic>{
           'description': 'ElysiumPlayer 歌词校对标准工作流',
           'messages': <Map<String, dynamic>>[
@@ -351,12 +435,11 @@ class AgentAdjudicationTools {
                 'type': 'text',
                 'text':
                     '$target\n'
-                    '按以下顺序完成校对（只改文字与行结构，不手写时间戳，不改手动编辑行）：\n'
-                    '1. 调用 get_draft 与 get_review_queue 查看草稿全貌、健康诊断与高风险待核对行。\n'
-                    '2. 调用 search_online_lyrics 检索在线参考歌词；如未命中或冲突，可自行联网核查官方歌词。\n'
-                    '3. 先用 evaluate_reference_lyrics 或 auto_proofread_project(apply: false) 预览变更。\n'
-                    '4. 确认无误后调用 auto_proofread_project(apply: true, expectedRevision: ...) 或 propose_corrections + apply_proposal 落盘。\n'
-                    '5. 核对 timelineIssueCount == 0；如发现误改，立即调用 undo_last_proofread 回滚并汇报改动摘要。',
+                    '按以下顺序全自主完成校对、决策并直接应用保存（只改文字与行结构，不手写时间戳，不改手动编辑行，无需中途询问我）：\n'
+                    '1. 调用 get_draft 与 get_review_queue 查看当前工程草稿全貌、最新 revision 与高风险待核对行。\n'
+                    '2. 调用 search_online_lyrics 检索在线参考歌词；如未命中或冲突，自行联网核查官方歌词。\n'
+                    '3. 自行评估并做出所有修改决策，直接调用 auto_proofread_project(apply: true, expectedRevision: ...) 或 propose_corrections + apply_proposal 应用更改并保存。\n'
+                    '4. 核对 timelineIssueCount == 0；如发现误改立即调用 undo_last_proofread 回滚，完成后汇报改动摘要。',
               },
             },
           ],
@@ -365,22 +448,122 @@ class AgentAdjudicationTools {
     ),
   ];
 
+  /// Validates and locks the request to the active project when one is bound
+  /// in the editor. Throws `StateError('scope-violation: ...')` if the caller
+  /// attempts to bypass isolation with a missing or mismatched `projectId`.
+  void _assertActiveScope(String targetProjectId) {
+    final active = activeProjectProvider?.call();
+    if (active != null && targetProjectId != active.projectId) {
+      throw StateError(
+        'scope-violation: active project is locked to ${active.projectId}; '
+        'refusing operation on $targetProjectId',
+      );
+    }
+  }
+
+  Future<ProjectManifest> _reverifyPersistedProject(
+    ProjectManifest saved,
+  ) async {
+    final verified = await repository.getProjectById(saved.id);
+    if (verified == null) {
+      throw StateError(
+        'persistence-verify-failed: project ${saved.id} missing after save',
+      );
+    }
+    if (verified.revision != saved.revision) {
+      throw StateError(
+        'persistence-verify-failed: expected revision ${saved.revision} '
+        'but repository holds ${verified.revision}',
+      );
+    }
+    return verified;
+  }
+
+  Future<Map<String, dynamic>> _getActiveProject(
+    Map<String, dynamic> arguments,
+  ) async {
+    final active = activeProjectProvider?.call();
+    if (active == null) {
+      return <String, dynamic>{
+        'hasActiveProject': false,
+        'locked': false,
+        'project': null,
+      };
+    }
+    final live = await repository.getProjectById(active.projectId);
+    if (live == null) {
+      return <String, dynamic>{
+        'hasActiveProject': false,
+        'locked': false,
+        'staleProjectId': active.projectId,
+        'project': null,
+      };
+    }
+    final audioFileName = ActiveMcpProjectContext.extractBaseName(
+      live.audioAsset?.originalPath,
+    );
+    final projectFolderName = ActiveMcpProjectContext.extractBaseName(
+      live.projectDirectory,
+    );
+    return <String, dynamic>{
+      'hasActiveProject': true,
+      'locked': true,
+      'project': <String, dynamic>{
+        'projectId': live.id,
+        'name': live.name,
+        if (live.artist != null && live.artist!.trim().isNotEmpty)
+          'artist': live.artist,
+        'audioFileName': ?audioFileName,
+        'projectFolderName': ?projectFolderName,
+        'revision': live.revision,
+        'hasDraft': live.lyricDocument != null,
+        'isActive': true,
+        'stage': live.currentStage.name,
+        'status': live.status.name,
+        'updatedAt': live.updatedAt.toUtc().toIso8601String(),
+      },
+    };
+  }
+
   Future<Map<String, dynamic>> _listProjects(
     Map<String, dynamic> arguments,
   ) async {
-    final projects = await repository.getAllProjects();
+    final projects = List<ProjectManifest>.of(
+      await repository.getAllProjects(),
+    );
+    final rawActiveId = activeProjectProvider?.call()?.projectId;
+    String? activeId;
+    if (rawActiveId != null) {
+      final activeIndex = projects.indexWhere((p) => p.id == rawActiveId);
+      if (activeIndex >= 0) {
+        activeId = rawActiveId;
+        if (activeIndex > 0) {
+          final activeProject = projects.removeAt(activeIndex);
+          projects.insert(0, activeProject);
+        }
+      }
+    }
     return <String, dynamic>{
+      'activeProjectId': ?activeId,
       'projects': [
         for (final project in projects)
           <String, dynamic>{
             'projectId': project.id,
             'name': project.name,
             if (project.artist != null) 'artist': project.artist,
+            if (ActiveMcpProjectContext.extractBaseName(
+                  project.audioAsset?.originalPath,
+                ) !=
+                null)
+              'audioFileName': ActiveMcpProjectContext.extractBaseName(
+                project.audioAsset?.originalPath,
+              ),
             'stage': project.currentStage.name,
             'status': project.status.name,
             'updatedAt': project.updatedAt.toUtc().toIso8601String(),
             'revision': project.revision,
             'hasDraft': project.lyricDocument != null,
+            'isActive': project.id == activeId,
           },
       ],
     };
@@ -440,8 +623,11 @@ class AgentAdjudicationTools {
     final titleOverride = arguments['title'];
     final artistOverride = arguments['artist'];
     final durationOverride = arguments['durationMs'];
-    if (projectRaw != null) {
+    final active = activeProjectProvider?.call();
+    ProjectManifest? scopedProject;
+    if (projectRaw != null || active != null) {
       final project = await _requireProject(projectRaw);
+      scopedProject = project;
       title = titleOverride is String && titleOverride.trim().isNotEmpty
           ? titleOverride.trim()
           : project.name;
@@ -479,7 +665,7 @@ class AgentAdjudicationTools {
       }
       deduped.add(candidate);
     }
-    final cacheKey = projectRaw is String ? projectRaw : '$_adhocKey$title';
+    final cacheKey = scopedProject?.id ?? '$_adhocKey$title';
     final cached = _SearchCache(
       query: query,
       candidates: deduped,
@@ -787,14 +973,24 @@ class AgentAdjudicationTools {
           'removedLines': pass.removedLines,
           'timelineFixes': pass.timelineFixes + extraTimelineFixes,
         };
-      final saved = await repository.updateProjectIfUnchanged(
-        project.copyWith(
-          lyricDocument: nextDoc.copyWith(metadata: nextMetadata),
-          updatedAt: appliedAt,
-        ),
-        expectedRevision: expected,
-      );
-      newRevision = saved.revision;
+      _assertActiveScope(project.id);
+      final ProjectManifest saved;
+      try {
+        saved = await repository.updateProjectIfUnchanged(
+          project.copyWith(
+            lyricDocument: nextDoc.copyWith(metadata: nextMetadata),
+            updatedAt: appliedAt,
+          ),
+          expectedRevision: expected,
+        );
+      } on ProjectUpdateConflictException catch (conflict) {
+        throw StateError(
+          'revision-conflict: the project moved to '
+          '${conflict.currentProject?.revision} before the auto proofread',
+        );
+      }
+      final verified = await _reverifyPersistedProject(saved);
+      newRevision = verified.revision;
       onActivity?.call(
         AgentActivityRecord(
           occurredAt: appliedAt,
@@ -802,10 +998,10 @@ class AgentAdjudicationTools {
           summary:
               '全自动校对：改正 ${pass.correctedLines} 行，补全 ${pass.insertedLines} 行，'
               '删除 ${pass.removedLines} 行，修时间轴 ${pass.timelineFixes + extraTimelineFixes} 处',
-          projectId: saved.id,
+          projectId: verified.id,
         ),
       );
-      onProjectUpdated?.call(saved.id);
+      onProjectUpdated?.call(verified.id);
     }
 
     final changesPreview = _diffDocuments(withIds, nextDoc);
@@ -895,7 +1091,7 @@ class AgentAdjudicationTools {
       throw StateError('project ${project.id} has no lyric draft');
     }
     final document = _ensureStableLineIds(rawDocument, project.id);
-    final cached = _requireSearch(arguments['projectId']);
+    final cached = _requireSearch(project.id);
     final index = _candidateIndexOf(arguments['candidateKey']);
     final candidate = cached.candidates[index];
     final match = matcher.evaluate(
@@ -943,7 +1139,7 @@ class AgentAdjudicationTools {
       throw StateError('project ${project.id} has no lyric draft');
     }
     final document = _ensureStableLineIds(rawDocument, project.id);
-    final cached = _requireSearch(arguments['projectId']);
+    final cached = _requireSearch(project.id);
     final index = _candidateIndexOf(arguments['candidateKey']);
     final match = matcher.evaluate(
       draft: document,
@@ -1176,24 +1372,26 @@ class AgentAdjudicationTools {
       updatedAt: _clock(),
     );
     try {
+      _assertActiveScope(project.id);
       final saved = await repository.updateProjectIfUnchanged(
         updated,
         expectedRevision: expected,
       );
+      final verified = await _reverifyPersistedProject(saved);
       _proposals.remove(proposalId);
       onActivity?.call(
         AgentActivityRecord(
           occurredAt: _clock(),
           tool: 'apply_proposal',
           summary: '已应用建议 $proposalId：改动 ${result.appliedCount} 行（撤销点已留）',
-          projectId: saved.id,
+          projectId: verified.id,
         ),
       );
-      onProjectUpdated?.call(saved.id);
+      onProjectUpdated?.call(verified.id);
       return <String, dynamic>{
         'changed': true,
-        'projectId': saved.id,
-        'newRevision': saved.revision,
+        'projectId': verified.id,
+        'newRevision': verified.revision,
         'appliedCount': result.appliedCount,
         'keptCount': result.outcomes
             .where((item) => item.status == ProofreadDecisionStatus.kept)
@@ -1279,6 +1477,12 @@ class AgentAdjudicationTools {
     if (expected is! int) {
       throw StateError('expectedRevision must be an integer');
     }
+    if (expected != project.revision) {
+      throw StateError(
+        'revision-conflict: expected $expected but the project is at '
+        '${project.revision}',
+      );
+    }
     final rawDocument = project.lyricDocument;
     if (rawDocument == null) {
       throw StateError('project ${project.id} has no lyric draft');
@@ -1296,23 +1500,25 @@ class AgentAdjudicationTools {
           updatedAt: _clock(),
         );
         try {
+          _assertActiveScope(project.id);
           final saved = await repository.updateProjectIfUnchanged(
             updated,
             expectedRevision: expected,
           );
+          final verified = await _reverifyPersistedProject(saved);
           onActivity?.call(
             AgentActivityRecord(
               occurredAt: _clock(),
               tool: 'undo_last_proofread',
               summary: '已回滚上次校对（恢复至 ${document.lines.length} 行快照）',
-              projectId: saved.id,
+              projectId: verified.id,
             ),
           );
-          onProjectUpdated?.call(saved.id);
+          onProjectUpdated?.call(verified.id);
           return <String, dynamic>{
             'restored': true,
-            'projectId': saved.id,
-            'newRevision': saved.revision,
+            'projectId': verified.id,
+            'newRevision': verified.revision,
             'lineCount': document.lines.length,
             'backupCreatedAt': summary.createdAt.toUtc().toIso8601String(),
             'backupReason': summary.reason,
@@ -1327,12 +1533,31 @@ class AgentAdjudicationTools {
   }
 
   Future<ProjectManifest> _requireProject(Object? id) async {
-    if (id is! String || id.isEmpty) {
+    final active = activeProjectProvider?.call();
+    if (id is! String || id.trim().isEmpty) {
+      if (active != null) {
+        throw StateError(
+          'scope-violation: active project is locked to ${active.projectId}; '
+          'projectId is required and must match',
+        );
+      }
       throw StateError('projectId is required');
     }
-    final project = await repository.getProjectById(id);
+    final normalizedId = id.trim();
+    if (active != null && normalizedId != active.projectId) {
+      throw StateError(
+        'scope-violation: active project is locked to ${active.projectId}; '
+        'refusing access to $normalizedId',
+      );
+    }
+    final project = await repository.getProjectById(normalizedId);
     if (project == null) {
-      throw StateError('unknown project: $id');
+      if (active != null && normalizedId == active.projectId) {
+        throw StateError(
+          'active-project-missing: locked project $normalizedId no longer exists',
+        );
+      }
+      throw StateError('unknown project: $normalizedId');
     }
     return project;
   }

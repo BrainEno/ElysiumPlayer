@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../domain/proofreading/agent_adjudication_tools.dart';
 import '../../domain/proofreading/agent_mcp_service.dart';
@@ -14,7 +14,8 @@ import '../../domain/proofreading/agent_mcp_service.dart';
 /// cannot do before connecting one.
 abstract final class AgentMcpToolCatalogue {
   static const List<(String, String)> tools = [
-    ('list_projects', '列出工程：找到要核对的那首歌与当前 revision'),
+    ('get_active_project', '获取当前编辑器打开的唯一目标工程（含最新 revision 与文件名）'),
+    ('list_projects', '列出工程：找到要核对的那首歌与当前 revision（当前打开工程置顶）'),
     ('get_draft', '读取草稿：逐行文本、时间戳、健康诊断与双引擎候选'),
     ('get_review_queue', '按风险排序返回高优先级待核对行（低置信度 / 双引擎分歧 / 时间轴异常）'),
     ('search_online_lyrics', '搜索网上候选歌词（LRCLIB / 网易云 / 酷狗）'),
@@ -42,35 +43,104 @@ abstract final class AgentMcpToolCatalogue {
   static String claudeCodeCliCommand(String endpoint, String token) =>
       AgentMcpService.claudeCodeCliCommand(endpoint, token);
 
-  /// A ready-to-paste brief that tells a local agent how to proofread a project end-to-end.
-  static String brief(String endpoint, String token) {
-    return '请连接 LyricForgeKTV MCP 服务 $endpoint，用令牌 Bearer $token 认证（仅本机 127.0.0.1）。'
-        '任务：全自动校对歌词并直接产出可用版本（每次写入自动留撤销备份，不改手动编辑行、不手写时间戳）。'
-        '步骤：1) list_projects 找到目标工程与 revision；'
-        '2) get_draft 与 get_review_queue 查看草稿全貌、健康诊断与高风险待核对行；'
-        '3) search_online_lyrics 找在线歌词；如未命中或在线版本疑似错词（如 LRCLIB 与识别结果冲突），请自行联网搜索该曲官方歌词原文；'
-        '4) 先调用 evaluate_reference_lyrics 或 auto_proofread_project(apply: false) 预览 changes[]，确认无误后再用 apply: true（传 referenceText 或 candidateKey 与 expectedRevision）完成清理、原位替换、拆分合并替换与时间轴修复；'
-        '5) 对 remainingUncertainRows 中拿得准的行（及明显的间奏幻觉），使用 propose_corrections（优先 replace / split_replace / merge_replace / delete，禁止传时间戳）+ apply_proposal 应用；'
-        '6) 确认返回结果 timelineIssueCount == 0；如发现误改可用 undo_last_proofread 回滚，最后向我汇报改动摘要。';
+  /// A single condensed, ready-to-paste prompt binding the currently open
+  /// project, MCP connection details, and full autonomous proofread-apply-save
+  /// instructions so the user only needs to click copy once.
+  static String brief(
+    String endpoint,
+    String token, {
+    ActiveMcpProjectContext? project,
+  }) {
+    final buffer = StringBuffer()
+      ..writeln(
+        '请通过 ElysiumPlayer 本地 MCP 服务（LyricForgeKTV）全自主完成歌词智能核对、应用更改并直接保存。',
+      )
+      ..writeln('MCP 连接方式（仅本机 127.0.0.1）：')
+      ..writeln('- URL: $endpoint')
+      ..writeln('- 认证头（Header）：Authorization: Bearer $token');
+
+    if (project != null) {
+      final titleParts = <String>[
+        project.name,
+        if (project.artist != null && project.artist!.trim().isNotEmpty)
+          project.artist!.trim(),
+      ];
+      buffer
+        ..writeln('当前锁定目标工程（严禁操作其他历史工程）：')
+        ..writeln('- 歌曲：${titleParts.join(' - ')}')
+        ..writeln('- 工程 ID：${project.projectId}')
+        ..writeln('- 当前 Revision：${project.revision}');
+      if (project.audioFileName != null &&
+          project.audioFileName!.trim().isNotEmpty) {
+        buffer.writeln('- 音频文件名：${project.audioFileName!.trim()}');
+      }
+      if (project.projectFolderName != null &&
+          project.projectFolderName!.trim().isNotEmpty) {
+        buffer.writeln('- 工程目录名：${project.projectFolderName!.trim()}');
+      }
+      buffer
+        ..writeln('执行要求（所有校对决策均由你直接做出，无需中途向我确认，直接落盘保存）：')
+        ..writeln(
+          '1) 仅针对 projectId="${project.projectId}" 调用 get_active_project / '
+          'get_draft 与 get_review_queue，确认最新 revision 与高风险待核对行。',
+        )
+        ..writeln(
+          '2) 调用 search_online_lyrics 检索在线参考歌词；若未命中或存在明显错词，请自行联网核查官方歌词原文。',
+        )
+        ..writeln(
+          '3) 自主判断每行应保留、替换、拆分还是合并，直接调用 auto_proofread_project('
+          'projectId: "${project.projectId}", apply: true, expectedRevision: <最新revision>, ...) '
+          '或 propose_corrections + apply_proposal 直接应用更改并保存（只改文字与行结构，禁止传时间戳，不覆盖手动编辑行，自动留撤销备份）。',
+        )
+        ..writeln(
+          '4) 确认返回结果 timelineIssueCount == 0；如发现误改立即调用 undo_last_proofread 回滚，完成后简明汇报本次修改摘要。',
+        );
+    } else {
+      buffer
+        ..writeln('执行要求（所有校对决策均由你直接做出，无需中途向我确认，直接落盘保存）：')
+        ..writeln(
+          '1) 先调用 get_active_project（若无打开工程再调用 list_projects）锁定目标工程 ID 与最新 revision。',
+        )
+        ..writeln('2) 调用 get_draft 与 get_review_queue 查看草稿全貌、健康诊断与高风险待核对行。')
+        ..writeln('3) 调用 search_online_lyrics 检索在线参考歌词；若未命中或冲突，自行联网核查官方歌词原文。')
+        ..writeln(
+          '4) 自主做出全部校对决策，直接调用 auto_proofread_project(apply: true, expectedRevision: <最新revision>, ...) '
+          '或 propose_corrections + apply_proposal 应用更改并保存（只改文字与行结构，禁止传时间戳，不覆盖手动编辑行，自动留撤销备份）。',
+        )
+        ..writeln(
+          '5) 确认返回结果 timelineIssueCount == 0；如发现误改立即调用 undo_last_proofread 回滚，完成后简明汇报修改摘要。',
+        );
+    }
+    return buffer.toString().trimRight();
   }
 }
 
-/// The 本地代理校对工作台 (round 68, ⑦): MCP made visible. It shows whether
-/// the in-app MCP server runs, where the local agent connects with which
-/// token, and a journal of everything the agent wrote — so the agent does
-/// the proofreading while the user supervises instead of guessing.
+/// The 本地代理校对工作台 (round 68, ⑦ / simplified in #605): binds the
+/// currently open lyric project and condenses song metadata, project ID, MCP
+/// connection info, and autonomous proofread-apply-save instructions into one
+/// single-click copyable prompt.
 class AgentMcpWorkbenchDialog extends StatefulWidget {
-  const AgentMcpWorkbenchDialog({super.key, required this.service});
+  const AgentMcpWorkbenchDialog({
+    super.key,
+    required this.service,
+    this.project,
+  });
 
   final AgentMcpService service;
+  final ActiveMcpProjectContext? project;
 
   static Future<void> show(
     BuildContext context, {
     required AgentMcpService service,
+    ActiveMcpProjectContext? project,
   }) {
+    if (project != null) {
+      service.setActiveProject(project);
+    }
     return showDialog<void>(
       context: context,
-      builder: (context) => AgentMcpWorkbenchDialog(service: service),
+      builder: (context) =>
+          AgentMcpWorkbenchDialog(service: service, project: project),
     );
   }
 
@@ -84,9 +154,26 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
   String? _error;
   Timer? _refresh;
 
+  ActiveMcpProjectContext? get _targetProject {
+    final serviceActive = widget.service.activeProject;
+    final explicit = widget.project;
+    if (explicit == null) return serviceActive;
+    if (serviceActive != null &&
+        serviceActive.projectId == explicit.projectId) {
+      return serviceActive;
+    }
+    return explicit;
+  }
+
   @override
   void initState() {
     super.initState();
+    if (widget.project != null) {
+      widget.service.setActiveProject(widget.project);
+    }
+    if (!widget.service.isRunning) {
+      unawaited(_ensureStarted());
+    }
     // The agent acts from outside; poll so the journal and the status stay
     // current while the dialog is open.
     _refresh = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -98,6 +185,24 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
   void dispose() {
     _refresh?.cancel();
     super.dispose();
+  }
+
+  Future<AgentMcpEndpoint?> _ensureStarted() async {
+    final existing = widget.service.endpoint;
+    if (existing != null) return existing;
+    if (_busy) return null;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      return await widget.service.start();
+    } catch (error) {
+      if (mounted) setState(() => _error = '启动 MCP 服务失败：$error');
+      return null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _toggle() async {
@@ -127,16 +232,29 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
     ).showSnackBar(SnackBar(content: Text('已复制$label')));
   }
 
+  Future<void> _copyPrimaryPrompt() async {
+    final live = widget.service.endpoint ?? await _ensureStarted();
+    if (live == null) return;
+    final prompt = AgentMcpToolCatalogue.brief(
+      live.endpoint.toString(),
+      live.token,
+      project: _targetProject,
+    );
+    await _copy('校对 Prompt（直接发给本地代理即可）', prompt);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final running = widget.service.isRunning;
     final endpoint = widget.service.endpoint;
+    final targetProject = _targetProject;
     final viewport = MediaQuery.sizeOf(context);
     final dialogWidth = (viewport.width - 64).clamp(280.0, 640.0);
     final maxDialogHeight = (viewport.height - 210).clamp(150.0, 620.0);
     final toolNameWidth = dialogWidth < 460 ? 128.0 : 168.0;
     final logEntries = widget.service.activityLog;
+
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       title: const Text('本地代理校对工作台'),
@@ -150,18 +268,115 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '本地 AI 代理通过 MCP 连接本应用，替你执行核对校对：读取工程与歌词、'
-                  '比对参考歌词、提交修改建议，并在应用时留下撤销点与来源记录。'
-                  '你在这里看它的状态和它做过的一切。',
+                  '已自动识别当前工程并浓缩为一段指令。复制后发给本地 AI 代理，'
+                  '代理将自主核对、应用更改并直接保存（自动保留撤销备份）。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: AppColors.textSecondary,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.md),
-                // Status and connection.
+                if (targetProject != null) ...[
+                  Container(
+                    key: const ValueKey('agent_mcp_active_project_card'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusMedium,
+                      ),
+                      border: Border.all(
+                        color: AppColors.accent.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.lock_outline_rounded,
+                              size: 16,
+                              color: AppColors.accent,
+                            ),
+                            Text(
+                              '已锁定当前工程',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '· rev ${targetProject.revision}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          targetProject.artist != null &&
+                                  targetProject.artist!.trim().isNotEmpty
+                              ? '${targetProject.name} — ${targetProject.artist!.trim()}'
+                              : targetProject.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            'ID: ${targetProject.projectId}',
+                            if (targetProject.audioFileName != null)
+                              '文件: ${targetProject.audioFileName}',
+                          ].join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.applyMonospace(
+                            theme.textTheme.labelSmall!.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
+                // Single primary CTA: copy condensed prompt.
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const ValueKey('agent_mcp_copy_prompt_primary'),
+                    onPressed: _busy ? null : _copyPrimaryPrompt,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.content_copy_rounded, size: 18),
+                    label: Text(
+                      targetProject != null
+                          ? '一键复制当前工程校对 Prompt'
+                          : '一键复制校对 Prompt',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                // Compact status strip.
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(AppSpacing.md),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.bgBase,
                     borderRadius: BorderRadius.circular(
@@ -185,7 +400,7 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                                 running
                                     ? Icons.check_circle_rounded
                                     : Icons.radio_button_unchecked_rounded,
-                                size: 18,
+                                size: 16,
                                 color: running
                                     ? AppColors.accent
                                     : AppColors.textTertiary,
@@ -193,33 +408,35 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                               const SizedBox(width: AppSpacing.xs),
                               Text(
                                 running ? 'MCP 服务运行中' : 'MCP 服务未启动',
-                                style: theme.textTheme.titleSmall?.copyWith(
+                                style: theme.textTheme.labelLarge?.copyWith(
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ],
                           ),
-                          FilledButton.tonalIcon(
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             onPressed: _busy ? null : _toggle,
-                            icon: _busy
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : Icon(
-                                    running
-                                        ? Icons.stop_rounded
-                                        : Icons.play_arrow_rounded,
-                                  ),
+                            icon: Icon(
+                              running
+                                  ? Icons.stop_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 16,
+                            ),
                             label: Text(running ? '停止' : '启动服务'),
                           ),
                         ],
                       ),
                       if (endpoint != null) ...[
-                        const SizedBox(height: AppSpacing.xs),
+                        const SizedBox(height: 2),
                         Text(
                           widget.service.activeSessionCount > 0
                               ? '已连接 ${widget.service.activeSessionCount} 个代理会话 · 仅本机 127.0.0.1'
@@ -231,28 +448,9 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                                 : AppColors.textTertiary,
                           ),
                         ),
-                        const SizedBox(height: AppSpacing.xs),
-                        _ConnectionRow(
-                          label: '连接地址',
-                          value: endpoint.endpoint.toString(),
-                          onCopy: () {
-                            final live = widget.service.endpoint;
-                            if (live == null) return;
-                            _copy('连接地址', live.endpoint.toString());
-                          },
-                        ),
-                        _ConnectionRow(
-                          label: '一次性令牌',
-                          value: endpoint.token,
-                          onCopy: () {
-                            final live = widget.service.endpoint;
-                            if (live == null) return;
-                            _copy('令牌', live.token);
-                          },
-                        ),
                       ],
                       if (_error != null) ...[
-                        const SizedBox(height: AppSpacing.sm),
+                        const SizedBox(height: AppSpacing.xs),
                         Text(
                           _error!,
                           style: TextStyle(color: AppColors.errorText),
@@ -261,8 +459,8 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                     ],
                   ),
                 ),
-                const SizedBox(height: AppSpacing.sm),
-                // How to hand the work to an agent, and exactly what it can do.
+                const SizedBox(height: AppSpacing.xs),
+                // Advanced / first-time client config & tool list (collapsed by default).
                 Theme(
                   data: theme.copyWith(
                     dividerColor: Colors.transparent,
@@ -284,12 +482,33 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                     ),
                     children: [
                       Text(
-                        '1) 点「启动服务」；2) 按你的客户端复制对应配置（OpenCode / Cursor / Claude Desktop / Claude Code）；'
-                        '3) 直接调用内置提示词 proofread_project_lyrics，或粘贴「复制任务说明」让代理自动核对校对。',
+                        '首次连接可展开复制客户端配置（OpenCode / Cursor / Claude Desktop / Claude Code）；'
+                        '配置完成后，每次只需点上方「一键复制校对 Prompt」发给代理即可。',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: AppColors.textSecondary,
                         ),
                       ),
+                      if (endpoint != null) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        _ConnectionRow(
+                          label: '连接地址',
+                          value: endpoint.endpoint.toString(),
+                          onCopy: () {
+                            final live = widget.service.endpoint;
+                            if (live == null) return;
+                            _copy('连接地址', live.endpoint.toString());
+                          },
+                        ),
+                        _ConnectionRow(
+                          label: '一次性令牌',
+                          value: endpoint.token,
+                          onCopy: () {
+                            final live = widget.service.endpoint;
+                            if (live == null) return;
+                            _copy('令牌', live.token);
+                          },
+                        ),
+                      ],
                       const SizedBox(height: AppSpacing.sm),
                       Wrap(
                         spacing: AppSpacing.sm,
@@ -357,8 +576,6 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                             onPressed: endpoint == null
                                 ? null
                                 : () {
-                                    // Re-read the live endpoint inside the callback:
-                                    // the copy must reflect what the server shows now.
                                     final live = widget.service.endpoint;
                                     if (live == null) return;
                                     _copy(
@@ -366,6 +583,7 @@ class _AgentMcpWorkbenchDialogState extends State<AgentMcpWorkbenchDialog> {
                                       AgentMcpToolCatalogue.brief(
                                         live.endpoint.toString(),
                                         live.token,
+                                        project: _targetProject,
                                       ),
                                     );
                                   },

@@ -13,6 +13,7 @@ import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/lyric_review_queue.dart';
+import '../../domain/proofreading/agent_mcp_service.dart';
 import '../../domain/proofreading/proofread_result.dart';
 import '../../domain/services/lyric_file_export_service.dart';
 import '../../domain/services/lyric_manual_edit_marker_service.dart';
@@ -237,6 +238,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       // A block, not an arrow: setState must not be handed a Future.
       onProjectChanged: (project) => setState(() {
         _projectFuture = Future.value(project);
+        widget.dependencies.agentMcp?.setActiveProjectFromManifest(project);
       }),
       onSavingChanged: () => setState(() {}),
     );
@@ -279,6 +281,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     setState(() {
       _save.projectRevision = reloaded.revision;
       _projectFuture = Future.value(reloaded);
+      widget.dependencies.agentMcp?.setActiveProjectFromManifest(reloaded);
       _editor.load(
         reloaded.lyricDocument ??
             const LyricDocument(language: 'zh', lines: <LyricLine>[]),
@@ -314,6 +317,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       if (!mounted) return project;
       if (project != null) {
         _save.projectRevision = project.revision;
+        widget.dependencies.agentMcp?.setActiveProjectFromManifest(project);
         unawaited(_sanitizeProjectStemsIfNeeded(project));
       }
       if (project == null || _editor.document != null) return project;
@@ -1031,9 +1035,15 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                           autoProofread: () => _runAutoProofread(project),
                           agentWorkbench: widget.dependencies.agentMcp == null
                               ? null
-                              : () => AgentMcpWorkbenchDialog.show(
-                                  context,
-                                  service: widget.dependencies.agentMcp!,
+                              : () => unawaited(
+                                  AgentMcpWorkbenchDialog.show(
+                                    context,
+                                    service: widget.dependencies.agentMcp!,
+                                    project:
+                                        ActiveMcpProjectContext.fromManifest(
+                                          project,
+                                        ),
+                                  ),
                                 ),
                           undoAlignment: _undoAlignmentApply,
                           viewComparison: () =>
@@ -1176,6 +1186,7 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
         ),
       );
     }
+    widget.dependencies.agentMcp?.clearActiveProject(_loadedProject?.id);
     unawaited(_agentProjectUpdatedSub?.cancel() ?? Future<void>.value());
     _agentProjectUpdatedSub = null;
     _audition.removeListener(_handleAuditionChanged);
