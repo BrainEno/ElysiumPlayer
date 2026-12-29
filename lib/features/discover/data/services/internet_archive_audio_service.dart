@@ -59,6 +59,10 @@ class InternetArchiveAudioService
   String get displayName => 'Internet Archive';
 
   @override
+  List<MusicResourceProvider> get downloadableProviders =>
+      <MusicResourceProvider>[this];
+
+  @override
   Set<MusicResourceKind> get supportedKinds => const <MusicResourceKind>{
     MusicResourceKind.album,
     MusicResourceKind.track,

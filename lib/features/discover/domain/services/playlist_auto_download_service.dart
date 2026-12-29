@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import '../../../../core/audio/audio_file_integrity_validator.dart';
 import '../../../player/domain/models/local_media_library_entry.dart';
+import '../../../player/domain/repositories/local_media_library_repository.dart';
 import '../models/collector_wishlist_models.dart';
 import '../models/open_audio_models.dart';
 import 'collector_wishlist_matcher.dart';
@@ -121,6 +123,9 @@ class PlaylistAutoDownloadReport {
 class PlaylistAutoDownloadService {
   final List<MusicResourceProvider> providers;
   final NicheMusicQueryExpander queryExpander;
+  final AudioFileIntegrityValidator? fileValidator;
+  final LocalMediaLibraryRepository? localLibraryRepository;
+  final Future<void> Function(String path)? deleteInvalidFile;
   final int maxConcurrency;
   final double autoDownloadMinScore;
   final double reviewMinScore;
@@ -129,6 +134,9 @@ class PlaylistAutoDownloadService {
   PlaylistAutoDownloadService({
     required List<MusicResourceProvider> providers,
     NicheMusicQueryExpander? queryExpander,
+    this.fileValidator,
+    this.localLibraryRepository,
+    this.deleteInvalidFile,
     this.maxConcurrency = 2,
     this.autoDownloadMinScore = 0.78,
     this.reviewMinScore = 0.50,
@@ -318,6 +326,38 @@ class PlaylistAutoDownloadService {
         final localPath = await candidate.provider
             .downloadTrack(track: candidate.track)
             .timeout(providerTimeout);
+        if (cancellationToken?.isCancelled == true) {
+          if (deleteInvalidFile != null) {
+            try {
+              await deleteInvalidFile!(localPath);
+            } catch (_) {
+              // Best-effort cleanup of late cancelled file.
+            }
+          }
+          return PlaylistDownloadItemResult(
+            spec: spec,
+            status: PlaylistDownloadItemStatus.cancelled,
+            candidates: downloadable,
+            failedProviders: failedProviders,
+            reason: '任务已取消，已放弃未校验的延迟写入',
+          );
+        }
+        if (fileValidator != null) {
+          final verification = await fileValidator!.verify(localPath);
+          if (!verification.isValid) {
+            if (deleteInvalidFile != null) {
+              try {
+                await deleteInvalidFile!(localPath);
+              } catch (_) {
+                // Best-effort cleanup of corrupt/HTML file.
+              }
+            }
+            throw StateError('音频校验失败：${verification.failureReason}');
+          }
+        }
+        if (localLibraryRepository != null) {
+          await localLibraryRepository!.addPaths(<String>[localPath]);
+        }
         return PlaylistDownloadItemResult(
           spec: spec,
           status: PlaylistDownloadItemStatus.downloaded,
@@ -367,7 +407,9 @@ class PlaylistAutoDownloadService {
                 .fetchReleaseTracks(release)
                 .timeout(providerTimeout);
             for (final track in tracks) {
-              if (!seenTrackIds.add(track.id)) continue;
+              if (!seenTrackIds.add('${provider.providerId}:${track.id}')) {
+                continue;
+              }
               final candidate = _scoreCandidate(
                 spec: spec,
                 provider: provider,

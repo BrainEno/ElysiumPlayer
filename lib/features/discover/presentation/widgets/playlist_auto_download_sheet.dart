@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/audio/audio_file_integrity_validator.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../player/domain/repositories/local_media_library_repository.dart';
@@ -61,7 +62,11 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
     final downloadableProviders = widget.providers
         .where((p) => p.providerId != 'radio_browser')
         .toList(growable: false);
-    return PlaylistAutoDownloadService(providers: downloadableProviders);
+    return PlaylistAutoDownloadService(
+      providers: downloadableProviders,
+      fileValidator: const AudioFileIntegrityValidator(),
+      localLibraryRepository: widget.localLibrary,
+    );
   }
 
   Future<void> _pickFile() async {
