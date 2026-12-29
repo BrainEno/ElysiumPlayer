@@ -10,6 +10,7 @@ import '../../../../core/widgets/app_loading_state.dart';
 import '../../../../core/widgets/undo_snack_bar.dart';
 import '../../domain/models/local_library_browse_item.dart';
 import '../../domain/models/local_media_metadata.dart';
+import '../../domain/models/watched_folder_models.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/repositories/local_media_library_repository.dart';
 import '../../domain/repositories/local_media_metadata_repository.dart';
@@ -30,8 +31,13 @@ import '../widgets/local_song_lyrics_import_action.dart';
 import '../widgets/local_store_integrity_banner.dart';
 import '../widgets/media_import_action.dart';
 import '../widgets/now_playing_listener.dart';
+import '../widgets/watched_folders_management_sheet.dart';
 
 class LocalLibraryExplorerScreen extends StatefulWidget {
+  static const Key watchedFoldersButtonKey = ValueKey(
+    'library-explorer:watched-folders',
+  );
+
   /// Supplied by `LocalMusicLibraryShell`, which gets it from the routing table
   /// (`lib/app/local_library_assembly.dart`).
   final LocalLibraryDependencies dependencies;
@@ -51,8 +57,8 @@ class LocalLibraryExplorerScreen extends StatefulWidget {
       _LocalLibraryExplorerScreenState();
 }
 
-class _LocalLibraryExplorerScreenState
-    extends State<LocalLibraryExplorerScreen> {
+class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
+    with WidgetsBindingObserver {
   late final LocalMediaLibraryRepository _library;
   late final LocalMediaMetadataRepository _metadata;
   late final LocalMediaCollectionRepository _collections;
@@ -90,17 +96,54 @@ class _LocalLibraryExplorerScreenState
     _relink = dependencies.relinkService;
     _session = dependencies.playbackSession;
     _searchController = TextEditingController();
+    WidgetsBinding.instance.addObserver(this);
     _collectionSubscription = _collections.changes.listen((_) {
       unawaited(_reload(showLoading: false));
     });
     unawaited(_reload(linkLyricFiles: true));
+    unawaited(_runBackgroundWatchedSync(LibrarySyncTrigger.appStartup));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_runBackgroundWatchedSync(LibrarySyncTrigger.appResume));
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     unawaited(_collectionSubscription?.cancel());
     super.dispose();
+  }
+
+  Future<void> _runBackgroundWatchedSync(LibrarySyncTrigger trigger) async {
+    final engine = widget.dependencies.watchedFolderSyncEngine;
+    if (engine == null) return;
+    try {
+      final report = await engine.sync(trigger: trigger);
+      if (mounted && report.hasChanges) {
+        await _reload(showLoading: false, linkLyricFiles: true);
+      }
+    } catch (_) {
+      // Background auto-sync failures stay silent so playback and browsing are
+      // never interrupted; users can inspect sync history in the sheet.
+    }
+  }
+
+  Future<void> _openWatchedFoldersSheet() async {
+    final engine = widget.dependencies.watchedFolderSyncEngine;
+    if (engine == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => WatchedFoldersManagementSheet(syncEngine: engine),
+    );
+    if (!mounted) return;
+    await _reload(showLoading: false, linkLyricFiles: true);
   }
 
   String _pathKey(String path) {
@@ -117,6 +160,13 @@ class _LocalLibraryExplorerScreenState
     if (mounted && showLoading) setState(() => _loading = true);
     try {
       if (rescan) {
+        final watchedEngine = widget.dependencies.watchedFolderSyncEngine;
+        if (watchedEngine != null) {
+          await watchedEngine.sync(
+            trigger: LibrarySyncTrigger.manual,
+            force: true,
+          );
+        }
         await _library.refreshFromRoots(_importer.supportedExtensions);
       }
       if (forceTags) {
@@ -457,6 +507,9 @@ class _LocalLibraryExplorerScreenState
       case 'folder':
         unawaited(_addFolder());
         return;
+      case 'watched_folders':
+        unawaited(_openWatchedFoldersSheet());
+        return;
     }
   }
 
@@ -489,6 +542,11 @@ class _LocalLibraryExplorerScreenState
               ),
               if (_offersFolder)
                 const PopupMenuItem(value: 'folder', child: Text('添加音乐文件夹')),
+              if (widget.dependencies.watchedFolderSyncEngine != null)
+                const PopupMenuItem(
+                  value: 'watched_folders',
+                  child: Text('自动同步文件夹'),
+                ),
             ],
             icon: Icon(Icons.more_vert_rounded, color: AppColors.textSecondary),
           )
@@ -534,6 +592,13 @@ class _LocalLibraryExplorerScreenState
                     tooltip: '添加音乐文件夹',
                     onPressed: _working ? null : _addFolder,
                     icon: const Icon(Icons.create_new_folder_rounded),
+                  ),
+                if (widget.dependencies.watchedFolderSyncEngine != null)
+                  IconButton(
+                    key: LocalLibraryExplorerScreen.watchedFoldersButtonKey,
+                    tooltip: '自动同步文件夹',
+                    onPressed: _working ? null : _openWatchedFoldersSheet,
+                    icon: const Icon(Icons.folder_copy_rounded),
                   ),
                 const SizedBox(width: AppSpacing.sm),
               ],

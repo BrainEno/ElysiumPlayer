@@ -197,6 +197,51 @@ class FileWatchedRootsStore implements WatchedRootsStore {
   }
 }
 
+/// Lazily resolves its storage file on first use so [AppServices.initialize]
+/// can construct [WatchedFolderSyncEngine] synchronously without awaiting
+/// `path_provider` before the first frame.
+class LazyFileWatchedRootsStore implements WatchedRootsStore {
+  final Future<File> Function() resolveFile;
+  Future<FileWatchedRootsStore>? _delegateFuture;
+
+  LazyFileWatchedRootsStore({required this.resolveFile});
+
+  Future<FileWatchedRootsStore> _delegate() => _delegateFuture ??= resolveFile()
+      .then((file) => FileWatchedRootsStore(file));
+
+  @override
+  Future<List<WatchedRootConfig>> loadRoots() async =>
+      (await _delegate()).loadRoots();
+
+  @override
+  Future<void> saveRoots(List<WatchedRootConfig> roots) async =>
+      (await _delegate()).saveRoots(roots);
+
+  @override
+  Future<WatchedRootConfig> upsertRoot(WatchedRootConfig root) async =>
+      (await _delegate()).upsertRoot(root);
+
+  @override
+  Future<void> removeRoot(String rootId) async =>
+      (await _delegate()).removeRoot(rootId);
+
+  @override
+  Future<WatchedRootSyncPolicy> loadPolicy() async =>
+      (await _delegate()).loadPolicy();
+
+  @override
+  Future<void> savePolicy(WatchedRootSyncPolicy policy) async =>
+      (await _delegate()).savePolicy(policy);
+
+  @override
+  Future<List<LibrarySyncReport>> loadSyncHistory({int limit = 20}) async =>
+      (await _delegate()).loadSyncHistory(limit: limit);
+
+  @override
+  Future<void> recordSyncReport(LibrarySyncReport report) async =>
+      (await _delegate()).recordSyncReport(report);
+}
+
 /// Real filesystem implementation of [WatchedFolderFileScanner] with depth
 /// bounding, excluded directory pruning, symlink-cycle prevention, and
 /// cooperative cancellation.

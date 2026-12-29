@@ -14,6 +14,7 @@ import '../domain/services/local_media_relink_service.dart';
 import '../domain/services/media_import_service.dart';
 import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
+import '../domain/services/watched_folder_sync_engine.dart';
 
 /// What "add lyrics to this local song" is made of.
 ///
@@ -91,6 +92,10 @@ class LocalLibraryDependencies {
   /// it.
   final GettingStartedStore? gettingStartedStore;
 
+  /// Manages watched music folders with startup/resume throttled auto-sync and
+  /// external-drive disconnect protection (#258); null hides the entry.
+  final WatchedFolderSyncEngine? watchedFolderSyncEngine;
+
   const LocalLibraryDependencies({
     required this.libraryRepository,
     required this.collectionRepository,
@@ -104,5 +109,6 @@ class LocalLibraryDependencies {
     this.lyricsAutoLinker,
     this.mediaImport,
     this.gettingStartedStore,
+    this.watchedFolderSyncEngine,
   });
 }

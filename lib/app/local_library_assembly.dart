@@ -26,6 +26,7 @@ LocalLibraryDependencies assembleLocalLibraryDependencies(
     lyricsAutoLinker: services.libraryLyricsAutoLinker,
     mediaImport: services.mediaImportService,
     gettingStartedStore: services.gettingStartedStore,
+    watchedFolderSyncEngine: services.watchedFolderSyncEngine,
   );
 }
 
