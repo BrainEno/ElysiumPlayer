@@ -21,6 +21,65 @@ enum VocalSeparationPreference {
       VocalSeparationPreference.automatic;
 }
 
+/// Model family used by the vocal separator backend.
+///
+/// Ordered from highest dry-vocal SDR (RoFormer family) to the legacy bundled
+/// default so callers can opt into BS-RoFormer / Mel-Band-RoFormer while
+/// keeping strict cache isolation and graceful fallback.
+enum VocalSeparationModelFamily {
+  /// Default model shipped in the current bundled separator release.
+  defaultBundled,
+
+  /// HTDemucs v4 baseline separator.
+  htdemucs,
+
+  /// Band-Split RoFormer (high dry-vocal clarity / SDR).
+  bsRoformer,
+
+  /// Mel-Band RoFormer (SOTA vocal SDR on dense pop/rock mixes).
+  melBandRoformer;
+
+  /// Unknown or missing values keep [defaultBundled] for backwards
+  /// compatibility with pre-upgrade markers and settings.
+  static VocalSeparationModelFamily fromName(Object? name) =>
+      VocalSeparationModelFamily.values.asNameMap()[name] ??
+      VocalSeparationModelFamily.defaultBundled;
+
+  /// Ordered fallback chain when the requested model weights are unavailable
+  /// locally or fail stem quality auditing.
+  List<VocalSeparationModelFamily> get fallbackChain => switch (this) {
+    VocalSeparationModelFamily.bsRoformer => const [
+      VocalSeparationModelFamily.bsRoformer,
+      VocalSeparationModelFamily.melBandRoformer,
+      VocalSeparationModelFamily.htdemucs,
+      VocalSeparationModelFamily.defaultBundled,
+    ],
+    VocalSeparationModelFamily.melBandRoformer => const [
+      VocalSeparationModelFamily.melBandRoformer,
+      VocalSeparationModelFamily.bsRoformer,
+      VocalSeparationModelFamily.htdemucs,
+      VocalSeparationModelFamily.defaultBundled,
+    ],
+    VocalSeparationModelFamily.htdemucs => const [
+      VocalSeparationModelFamily.htdemucs,
+      VocalSeparationModelFamily.defaultBundled,
+    ],
+    VocalSeparationModelFamily.defaultBundled => const [
+      VocalSeparationModelFamily.defaultBundled,
+    ],
+  };
+
+  /// Selects the first locally available model family in [fallbackChain].
+  VocalSeparationModelFamily resolveAvailable(
+    Set<VocalSeparationModelFamily> installedFamilies,
+  ) {
+    for (final candidate in fallbackChain) {
+      if (installedFamilies.contains(candidate)) return candidate;
+    }
+    return VocalSeparationModelFamily.defaultBundled;
+  }
+}
+
 /// Execution provider requested from `lyricforge-separator`.
 enum VocalSeparationProvider {
   /// Try DirectML first and fall back to CPU automatically when DirectML is
@@ -264,6 +323,7 @@ class VocalStemMarker {
   final String vocalPath;
   final String? accompanimentPath;
   final String? provider;
+  final VocalSeparationModelFamily modelFamily;
   final DateTime generatedAt;
 
   const VocalStemMarker({
@@ -272,6 +332,7 @@ class VocalStemMarker {
     required this.vocalPath,
     this.accompanimentPath,
     this.provider,
+    this.modelFamily = VocalSeparationModelFamily.defaultBundled,
     required this.generatedAt,
   });
 
@@ -282,6 +343,8 @@ class VocalStemMarker {
     'vocalPath': vocalPath,
     'accompanimentPath': accompanimentPath,
     'provider': provider,
+    if (modelFamily != VocalSeparationModelFamily.defaultBundled)
+      'modelFamily': modelFamily.name,
     'generatedAt': generatedAt.toUtc().toIso8601String(),
   };
 
@@ -302,12 +365,14 @@ class VocalStemMarker {
     }
     final accompaniment = raw['accompanimentPath'];
     final provider = raw['provider'];
+    final modelFamily = VocalSeparationModelFamily.fromName(raw['modelFamily']);
     return VocalStemMarker(
       separatorRevision: revision,
       sourceFingerprint: fingerprint,
       vocalPath: vocalPath,
       accompanimentPath: accompaniment is String ? accompaniment : null,
       provider: provider is String ? provider : null,
+      modelFamily: modelFamily,
       generatedAt: generatedAt,
     );
   }
