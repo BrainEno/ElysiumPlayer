@@ -3,6 +3,8 @@ import '../../../project/domain/models/lyric_document.dart';
 import '../models/reference_lyric_input.dart';
 import '../services/lyric_review_decision_service.dart';
 import 'asr_first_pipeline.dart';
+import 'chorus_and_phonetic_proofreader.dart';
+import 'dual_track_alignment_router.dart';
 import 'forced_alignment_language.dart';
 import 'forced_alignment_proofread_service.dart';
 import 'proofread_result.dart';
@@ -24,10 +26,23 @@ class ProofreadRunResult {
   final ProofreadReviewAssembly assembly;
   final LyricProofreadReviewSummary summary;
 
+  /// Dual-track routing diagnostics (Track 1 forced-alignment gate vs Track 2
+  /// ASR-first fallback, acoustic veto conflicts, honest reference gaps).
+  final DualTrackRoutingResult? dualTrackRouting;
+
+  /// Reversible cross-chorus repairs and suggestion-only phonetic candidates.
+  final List<AppliedLineCorrection> proofreadCorrections;
+
+  /// Prioritized P1..P4 focused human review queue keyed by stable `lineId`.
+  final List<FocusedReviewItem> focusedReviewQueue;
+
   const ProofreadRunResult({
     required this.decision,
     required this.assembly,
     required this.summary,
+    this.dualTrackRouting,
+    this.proofreadCorrections = const [],
+    this.focusedReviewQueue = const [],
   });
 }
 
@@ -39,7 +54,18 @@ class ProofreadRunResult {
 /// separate review evidence and never changes proposed or accepted timestamps.
 class RunProofreadUseCase {
   final ForcedAlignmentRunner runner;
-  const RunProofreadUseCase({required this.runner});
+  final DualTrackAlignmentRouter dualTrackRouter;
+  final CrossChorusConsistencyRepairer chorusRepairer;
+  final PhoneticConstrainedProofreader phoneticProofreader;
+  final FocusedConflictReviewQueueBuilder reviewQueueBuilder;
+
+  const RunProofreadUseCase({
+    required this.runner,
+    this.dualTrackRouter = const DualTrackAlignmentRouter(),
+    this.chorusRepairer = const CrossChorusConsistencyRepairer(),
+    this.phoneticProofreader = const PhoneticConstrainedProofreader(),
+    this.reviewQueueBuilder = const FocusedConflictReviewQueueBuilder(),
+  });
 
   Future<ProofreadRunResult> build({
     required LyricDocument draft,
@@ -142,6 +168,31 @@ class RunProofreadUseCase {
         alignmentOutcome: alignmentOutcome,
       );
     }
+
+    // Wire dual-track routing, cross-chorus repair, suggestion-only phonetic
+    // hints, and prioritized P1..P4 focused review queue into production
+    // proofreading without mutating the caller's draft.
+    final dualTrackRouting = dualTrackRouter.route(
+      asrDraft: draft,
+      reference: reference,
+    );
+    final chorusResult = chorusRepairer.repair(
+      dualTrackRouting.document,
+      protectedIndices: protectedIndices,
+    );
+    final phoneticResult = phoneticProofreader.repair(
+      chorusResult.document,
+      protectedIndices: protectedIndices,
+    );
+    final allCorrections = <AppliedLineCorrection>[
+      ...chorusResult.corrections,
+      ...phoneticResult.corrections,
+    ];
+    final focusedQueue = reviewQueueBuilder.build(
+      routing: dualTrackRouting,
+      corrections: allCorrections,
+    );
+
     return ProofreadRunResult(
       decision: decision,
       assembly: assembly,
@@ -151,6 +202,11 @@ class RunProofreadUseCase {
         droppedItems: assembly.droppedItems,
         referenceCoverage: coverage,
       ),
+      dualTrackRouting: dualTrackRouting,
+      proofreadCorrections: List<AppliedLineCorrection>.unmodifiable(
+        allCorrections,
+      ),
+      focusedReviewQueue: List<FocusedReviewItem>.unmodifiable(focusedQueue),
     );
   }
 }

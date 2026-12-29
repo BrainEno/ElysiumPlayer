@@ -3,6 +3,45 @@ import '../models/vocal_separation_models.dart';
 
 enum VocalSeparationAction { run, reuse, skip }
 
+/// Honest snapshot of which vocal separation model families are actually
+/// installed and runnable in the current local environment.
+class VocalSeparationBackendAvailability {
+  final Set<VocalSeparationModelFamily> installedFamilies;
+  final String backendLabel;
+
+  const VocalSeparationBackendAvailability({
+    required this.installedFamilies,
+    this.backendLabel = 'bundled-htdemucs',
+  });
+
+  /// Default honest probe when no external RoFormer (`audio-separator` / ONNX)
+  /// weights have been verified on disk.
+  static const VocalSeparationBackendAvailability bundledHtdemucsOnly =
+      VocalSeparationBackendAvailability(
+        installedFamilies: {
+          VocalSeparationModelFamily.htdemucs,
+          VocalSeparationModelFamily.defaultBundled,
+        },
+        backendLabel: 'bundled-htdemucs',
+      );
+}
+
+/// Resolution outcome mapping a requested [VocalSeparationModelFamily] onto an
+/// actually runnable family without falsely claiming an uninstalled model ran.
+class VocalSeparationModelResolution {
+  final VocalSeparationModelFamily requestedFamily;
+  final VocalSeparationModelFamily effectiveFamily;
+  final bool didFallback;
+  final String? fallbackReason;
+
+  const VocalSeparationModelResolution({
+    required this.requestedFamily,
+    required this.effectiveFamily,
+    required this.didFallback,
+    this.fallbackReason,
+  });
+}
+
 class VocalSeparationPlan {
   final VocalSeparationAction action;
   final VocalSeparationSkipReason? skipReason;
@@ -10,20 +49,27 @@ class VocalSeparationPlan {
   /// The automatic stem to reuse when [action] is [VocalSeparationAction.reuse].
   final VocalStemMarker? reusable;
 
-  const VocalSeparationPlan.run()
+  /// Honest resolution of requested vs. actually runnable model family.
+  final VocalSeparationModelResolution? modelResolution;
+
+  const VocalSeparationPlan.run({this.modelResolution})
     : action = VocalSeparationAction.run,
       skipReason = null,
       reusable = null;
 
-  const VocalSeparationPlan.reuse(VocalStemMarker marker)
-    : action = VocalSeparationAction.reuse,
-      skipReason = null,
-      reusable = marker;
+  const VocalSeparationPlan.reuse(
+    VocalStemMarker marker, {
+    this.modelResolution,
+  }) : action = VocalSeparationAction.reuse,
+       skipReason = null,
+       reusable = marker;
 
-  const VocalSeparationPlan.skip(VocalSeparationSkipReason reason)
-    : action = VocalSeparationAction.skip,
-      skipReason = reason,
-      reusable = null;
+  const VocalSeparationPlan.skip(
+    VocalSeparationSkipReason reason, {
+    this.modelResolution,
+  }) : action = VocalSeparationAction.skip,
+       skipReason = reason,
+       reusable = null;
 }
 
 /// Facts about the song file the planner needs; gathered by the caller so the
@@ -65,6 +111,29 @@ class VocalSeparationPlanner {
 
   const VocalSeparationPlanner();
 
+  /// Resolves [requestedFamily] honestly against [availability]. When RoFormer
+  /// weights are not installed, falls back cleanly to `htdemucs` or
+  /// `defaultBundled` with an explicit reason.
+  VocalSeparationModelResolution resolveModelFamily({
+    required VocalSeparationModelFamily requestedFamily,
+    VocalSeparationBackendAvailability availability =
+        VocalSeparationBackendAvailability.bundledHtdemucsOnly,
+  }) {
+    final effective = requestedFamily.resolveAvailable(
+      availability.installedFamilies,
+    );
+    final didFallback = effective != requestedFamily;
+    return VocalSeparationModelResolution(
+      requestedFamily: requestedFamily,
+      effectiveFamily: effective,
+      didFallback: didFallback,
+      fallbackReason: didFallback
+          ? 'Requested ${requestedFamily.name} is not installed in '
+                '${availability.backendLabel}; falling back to ${effective.name}.'
+          : null,
+    );
+  }
+
   VocalSeparationPlan plan({
     required AudioAsset audio,
     required VocalSeparationPreference preference,
@@ -75,37 +144,59 @@ class VocalSeparationPlanner {
     VocalSeparationProvider provider = VocalSeparationProvider.auto,
     VocalSeparationModelFamily modelFamily =
         VocalSeparationModelFamily.defaultBundled,
+    VocalSeparationBackendAvailability? backendAvailability,
   }) {
+    final modelResolution = backendAvailability == null
+        ? VocalSeparationModelResolution(
+            requestedFamily: modelFamily,
+            effectiveFamily: modelFamily,
+            didFallback: false,
+          )
+        : resolveModelFamily(
+            requestedFamily: modelFamily,
+            availability: backendAvailability,
+          );
+    final effectiveFamily = modelResolution.effectiveFamily;
+
     if (preference == VocalSeparationPreference.off) {
-      return const VocalSeparationPlan.skip(VocalSeparationSkipReason.disabled);
+      return VocalSeparationPlan.skip(
+        VocalSeparationSkipReason.disabled,
+        modelResolution: modelResolution,
+      );
     }
     final marker = VocalStemMarker.fromAudioMetadata(audio.metadata);
     final vocalPath = audio.vocalPath?.trim() ?? '';
     final automaticStem = marker != null && marker.vocalPath == vocalPath;
     if (vocalPath.isNotEmpty && facts.vocalFileExists && !automaticStem) {
-      return const VocalSeparationPlan.skip(
+      return VocalSeparationPlan.skip(
         VocalSeparationSkipReason.userProvidedVocal,
+        modelResolution: modelResolution,
       );
     }
     if (!platformSupported) {
-      return const VocalSeparationPlan.skip(
+      return VocalSeparationPlan.skip(
         VocalSeparationSkipReason.unsupportedPlatform,
+        modelResolution: modelResolution,
       );
     }
     if (!facts.sourceExists) {
-      return const VocalSeparationPlan.skip(
+      return VocalSeparationPlan.skip(
         VocalSeparationSkipReason.sourceMissing,
+        modelResolution: modelResolution,
       );
     }
     final duration = audio.duration;
     if (duration != null && duration > maxDuration) {
-      return const VocalSeparationPlan.skip(VocalSeparationSkipReason.tooLong);
+      return VocalSeparationPlan.skip(
+        VocalSeparationSkipReason.tooLong,
+        modelResolution: modelResolution,
+      );
     }
     final providerCompatible =
         provider == VocalSeparationProvider.auto ||
         (marker != null && marker.provider == provider.name);
     final modelFamilyCompatible =
-        marker != null && marker.modelFamily == modelFamily;
+        marker != null && marker.modelFamily == effectiveFamily;
     if (marker != null &&
         automaticStem &&
         facts.vocalFileExists &&
@@ -114,9 +205,12 @@ class VocalSeparationPlanner {
         modelFamilyCompatible &&
         marker.separatorRevision == separatorRevision &&
         marker.sourceFingerprint == fingerprintOf(audio.originalPath, facts)) {
-      return VocalSeparationPlan.reuse(marker);
+      return VocalSeparationPlan.reuse(
+        marker,
+        modelResolution: modelResolution,
+      );
     }
-    return const VocalSeparationPlan.run();
+    return VocalSeparationPlan.run(modelResolution: modelResolution);
   }
 
   /// Identity of the song file a stem was made from. Size plus modification

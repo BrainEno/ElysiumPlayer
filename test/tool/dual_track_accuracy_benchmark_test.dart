@@ -232,7 +232,9 @@ void main() {
         () {
           const router = DualTrackAlignmentRouter();
           const chorusRepairer = CrossChorusConsistencyRepairer();
-          const phoneticProofreader = PhoneticConstrainedProofreader();
+          const phoneticProofreader = PhoneticConstrainedProofreader(
+            autoApply: true,
+          );
 
           // 5-song deterministic benchmark suite covering:
           // 1) Track 1 Mandarin pop (dirty credits + ASR homophones + drifted timing -> FA)
