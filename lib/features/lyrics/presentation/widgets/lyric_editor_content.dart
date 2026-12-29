@@ -79,6 +79,13 @@ class LyricEditorContent extends StatelessWidget {
   /// A save is in flight: save actions are disabled and leaving waits.
   final bool isSaving;
 
+  /// Links this project's lyrics directly to its audio track (#606); null
+  /// hides the action.
+  final Future<void> Function()? onApplyToSong;
+  final bool isApplyingToSong;
+
+  static const applyToSongKey = ValueKey('lyric_editor_apply_to_song_action');
+
   // Grouped inputs, see lyric_editor_actions.dart and
   // lyric_editor_review_controls.dart (audit E-04).
   final LyricPlaybackControls player;
@@ -110,6 +117,8 @@ class LyricEditorContent extends StatelessWidget {
     required this.hasChanges,
     required this.onSave,
     this.isSaving = false,
+    this.onApplyToSong,
+    this.isApplyingToSong = false,
     required this.player,
     required this.review,
     required this.history,
@@ -580,6 +589,47 @@ class LyricEditorContent extends StatelessWidget {
                       )
                     : null,
               ),
+              if (onApplyToSong != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.xs),
+                  child: spec.isCompact
+                      ? IconButton.filledTonal(
+                          key: applyToSongKey,
+                          tooltip: isApplyingToSong
+                              ? '正在应用到歌曲…'
+                              : '应用到歌曲：播放时自动滚动显示该版本歌词',
+                          onPressed:
+                              document.lines.isEmpty ||
+                                  project.audioAsset == null ||
+                                  isSaving ||
+                                  isApplyingToSong
+                              ? null
+                              : () => unawaited(onApplyToSong!()),
+                          icon: isApplyingToSong
+                              ? const _SavingIndicator()
+                              : const Icon(Icons.check_circle_outline_rounded),
+                        )
+                      : Tooltip(
+                          message: '将该版本歌词直接应用到对应歌曲，播放时自动滚动显示',
+                          child: FilledButton.tonalIcon(
+                            key: applyToSongKey,
+                            onPressed:
+                                document.lines.isEmpty ||
+                                    project.audioAsset == null ||
+                                    isSaving ||
+                                    isApplyingToSong
+                                ? null
+                                : () => unawaited(onApplyToSong!()),
+                            icon: isApplyingToSong
+                                ? const _SavingIndicator()
+                                : const Icon(
+                                    Icons.check_circle_outline_rounded,
+                                    size: 18,
+                                  ),
+                            label: Text(isApplyingToSong ? '正在应用…' : '应用到歌曲'),
+                          ),
+                        ),
+                ),
               Padding(
                 padding: const EdgeInsets.only(right: AppSpacing.sm),
                 child: spec.isCompact
@@ -632,6 +682,8 @@ class LyricEditorContent extends StatelessWidget {
                   onUpdateOffset: edits.onUpdateOffset,
                   audition: audition,
                   proofread: proofread,
+                  showWaveformTimeline: showWaveformTimeline,
+                  onToggleWaveformTimeline: onToggleWaveformTimeline,
                 ),
                 ?waveformPanel,
                 Expanded(

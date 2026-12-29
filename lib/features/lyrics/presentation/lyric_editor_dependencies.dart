@@ -58,6 +58,11 @@ typedef OnlineLyricsReplacementPicker =
       required bool canFallbackToLocalAsr,
     });
 
+/// Links [project]'s current lyrics to its backing audio song so the player
+/// automatically scrolls this version when playing the song (#606).
+typedef ProjectLyricsSongApplier =
+    Future<void> Function(ProjectManifest project);
+
 /// Everything `LyricEditorScreen` needs, decided outside of it.
 ///
 /// The screen used to reach into `AppServices.instance` for five services and
@@ -129,6 +134,10 @@ class LyricEditorDependencies {
   /// timeline canvas (PR #576).
   final AudioWaveformLoader? waveformLoader;
 
+  /// Links this project's lyrics directly to its audio track in the library
+  /// and active playback session (#606); null hides the action.
+  final ProjectLyricsSongApplier? applyLyricsToSong;
+
   const LyricEditorDependencies({
     required this.projectRepository,
     required this.playbackSession,
@@ -149,5 +158,6 @@ class LyricEditorDependencies {
     this.pickOnlineLyrics,
     this.multiformatLyricExport,
     this.waveformLoader,
+    this.applyLyricsToSong,
   });
 }

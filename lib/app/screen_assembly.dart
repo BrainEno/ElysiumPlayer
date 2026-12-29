@@ -2,6 +2,7 @@ import '../features/import/presentation/transcription_import_dependencies.dart';
 import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
 import '../features/lyrics/domain/models/lyric_review_queue.dart';
 import '../features/lyrics/presentation/controllers/lyric_export_coordinator.dart';
+import '../features/player/domain/services/playback_lyrics_project_linker.dart';
 import '../features/player/domain/services/playback_session_service.dart';
 import '../features/player/presentation/widgets/lyrics_source_sheet.dart';
 import '../features/player/presentation/widgets/song_lyrics_acquisition.dart';
@@ -90,6 +91,19 @@ ProjectDetailDependencies assembleProjectDetailDependencies(
           choice: LyricsSourceChoice.file,
           tagReader: readAudioFileSongTags,
         ),
+    applyLyricsToSong: (project) async {
+      final audioPath = project.audioAsset?.originalPath.trim() ?? '';
+      if (audioPath.isEmpty) {
+        throw StateError('当前工程缺少音频文件，无法应用到歌曲');
+      }
+      await linkPlaybackLyricsProject(
+        audioPath: audioPath,
+        projectId: project.id,
+        metadataRepository: services.localMediaMetadataRepository,
+        playbackSession: services.playbackSessionService,
+        pathCanonicalizer: services.audioPathCanonicalizer,
+      );
+    },
   );
 }
 

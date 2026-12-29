@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/navigation/routes.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../domain/proofreading/project_proofread_evidence.dart';
+import '../../domain/workbench/audio_waveform_loader.dart';
 import '../../domain/workbench/dual_asr_diff_workbench.dart';
 import '../../domain/workbench/waveform_timeline_model.dart';
 import '../widgets/dual_asr_diff_workbench_panel.dart';
@@ -22,6 +25,134 @@ String? resolveWaveformAudioPath(ProjectManifest project) {
     }
   }
   return project.audioAsset?.originalPath;
+}
+
+/// Whether the waveform timeline should open automatically on first load (#609).
+///
+/// Desktop workspaces default to showing the waveform timeline whenever a
+/// waveform loader and audio file are available so users can immediately verify
+/// vocal boundaries against lyric timings.
+bool shouldDefaultWaveformTimelineOpen({
+  required ProjectManifest project,
+  required bool hasWaveformLoader,
+}) {
+  final isDesktop =
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
+  return isDesktop &&
+      hasWaveformLoader &&
+      resolveWaveformAudioPath(project) != null;
+}
+
+/// Manages the waveform timeline visibility and lazy PCM envelope loading
+/// for [LyricEditorScreen] (#609).
+class LyricWaveformController {
+  bool visible = false;
+  bool loading = false;
+  bool _toggledByUser = false;
+  WaveformEnvelope? envelope;
+  String? _loadedPath;
+
+  /// Automatically opens the waveform panel on desktop the first time a
+  /// project with audio loads, unless the user already toggled it manually.
+  void maybeAutoOpen(
+    ProjectManifest project,
+    AudioWaveformLoader? loader, {
+    required VoidCallback onChanged,
+  }) {
+    if (_toggledByUser || visible) return;
+    if (!shouldDefaultWaveformTimelineOpen(
+      project: project,
+      hasWaveformLoader: loader != null,
+    )) {
+      return;
+    }
+    visible = true;
+    onChanged();
+    unawaited(_loadIfNeeded(project, loader, onChanged: onChanged));
+  }
+
+  /// Toggles visibility in response to a user click and loads the envelope
+  /// when opening.
+  Future<void> toggle(
+    ProjectManifest project,
+    AudioWaveformLoader? loader, {
+    required VoidCallback onChanged,
+  }) async {
+    _toggledByUser = true;
+    visible = !visible;
+    onChanged();
+    if (!visible) return;
+    await _loadIfNeeded(project, loader, onChanged: onChanged);
+  }
+
+  Future<void> _loadIfNeeded(
+    ProjectManifest project,
+    AudioWaveformLoader? loader, {
+    required VoidCallback onChanged,
+  }) async {
+    final path = resolveWaveformAudioPath(project);
+    if (loader == null || path == null || path == _loadedPath) return;
+    loading = true;
+    onChanged();
+    try {
+      final loaded = await loader(path);
+      envelope = loaded;
+      _loadedPath = path;
+      loading = false;
+      onChanged();
+    } catch (_) {
+      envelope = WaveformEnvelope.empty;
+      _loadedPath = path;
+      loading = false;
+      onChanged();
+    }
+  }
+}
+
+/// Saves dirty edits (if any), links [project]'s lyrics to its backing audio
+/// track, and shows confirmation feedback with a quick link to the scrolling
+/// player (#606).
+Future<bool> applyLyricEditorProjectToSong({
+  required BuildContext context,
+  required ProjectManifest project,
+  required bool hasChanges,
+  required Future<bool> Function() onSave,
+  required Future<void> Function(ProjectManifest project) applyLyricsToSong,
+}) async {
+  if (hasChanges) {
+    final saved = await onSave();
+    if (!saved || !context.mounted) return false;
+  }
+  try {
+    await applyLyricsToSong(project);
+    if (!context.mounted) return true;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('已将该版本歌词应用到歌曲，播放时将自动滚动显示'),
+        action: project.canPlay
+            ? SnackBarAction(
+                label: '去播放',
+                onPressed: () {
+                  if (!context.mounted) return;
+                  Navigator.pushNamed(context, Routes.playerPath(project.id));
+                },
+              )
+            : null,
+      ),
+    );
+    return true;
+  } on Object catch (error) {
+    if (!context.mounted) return false;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('应用到歌曲失败：$error')));
+    return false;
+  }
 }
 
 /// Builds the collapsible waveform timeline panel for the lyric editor.

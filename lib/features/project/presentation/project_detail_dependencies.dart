@@ -30,6 +30,10 @@ typedef ProjectOnlineLyricsFetcher =
       VoidCallback? onFallbackToLocalAsr,
     });
 
+/// Links [project]'s lyrics directly to its backing song so the player scrolls
+/// this confirmed version automatically (#606).
+typedef ProjectLyricsApplier = Future<void> Function(ProjectManifest project);
+
 /// Services required by the project detail and local transcription actions.
 class ProjectDetailDependencies {
   final ProjectRepository projectRepository;
@@ -60,6 +64,10 @@ class ProjectDetailDependencies {
   /// (round 68); null hides the engine buttons.
   final IndependentRerunReview? independentRerun;
 
+  /// Links this project's lyrics directly to its audio track (#606); null
+  /// hides the action.
+  final ProjectLyricsApplier? applyLyricsToSong;
+
   TranscriptionSettingsStore get transcriptionSettingsStore =>
       asrRuntimeSetupDependencies.transcriptionSettingsStore;
   AsrRuntimeManager get asrRuntimeManager =>
@@ -78,5 +86,6 @@ class ProjectDetailDependencies {
     this.fetchOnlineLyrics,
     this.importLyricsFile,
     this.independentRerun,
+    this.applyLyricsToSong,
   });
 }

@@ -65,6 +65,10 @@ class ProjectDetailContent extends StatelessWidget {
   /// Null hides 导出歌词 (D-089).
   final VoidCallback? onExport;
 
+  /// Null hides 应用到歌曲 (#606).
+  final VoidCallback? onApplyToSong;
+  final bool isApplyingToSong;
+
   /// Primary online-lyrics match & preview when the project has no lyrics.
   final VoidCallback? onFetchOnlineLyrics;
 
@@ -105,6 +109,8 @@ class ProjectDetailContent extends StatelessWidget {
     required this.onConfigureTranscription,
     required this.onOpenEditor,
     this.onExport,
+    this.onApplyToSong,
+    this.isApplyingToSong = false,
     this.onFetchOnlineLyrics,
     this.onImportLyricsFile,
     this.onRerunQwen,
@@ -230,6 +236,8 @@ class ProjectDetailContent extends StatelessWidget {
                                   onConfigureTranscription,
                               onOpenEditor: onOpenEditor,
                               onExport: onExport,
+                              onApplyToSong: onApplyToSong,
+                              isApplyingToSong: isApplyingToSong,
                               onFetchOnlineLyrics: onFetchOnlineLyrics,
                               onImportLyricsFile: onImportLyricsFile,
                               onRerunQwen: onRerunQwen,
