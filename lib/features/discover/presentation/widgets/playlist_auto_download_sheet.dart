@@ -273,13 +273,10 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
                     color: AppColors.accent,
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       '导入歌单自动下载（冷门/跨语种增强）',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
                   IconButton(
@@ -292,7 +289,9 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
               const SizedBox(height: AppSpacing.xs),
               Text(
                 '支持 MusicFree JSON、M3U/M3U8、CSV/TSV 或纯文本（艺人 - 歌名）。自动执行日文/罗马音别名扩展、本地曲库去重、多开放源换源下载及冷门曲目 Wishlist 兜底。',
-                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
               ),
               const SizedBox(height: AppSpacing.sm),
               TextField(
@@ -347,8 +346,7 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
                 Text(
                   '进度：$completed/$total'
                   '${progress != null ? ' · ${progress.latestItem.spec.displayLabel}' : ''}',
-                  style: TextStyle(
-                    fontSize: 12,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: AppColors.textSecondary,
                   ),
                 ),
@@ -357,14 +355,18 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   _statusMessage!,
-                  style: TextStyle(fontSize: 12, color: AppColors.accent),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: AppColors.accent),
                 ),
               ],
               if (_errorMessage != null) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   _errorMessage!,
-                  style: const TextStyle(fontSize: 12, color: Colors.redAccent),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: AppColors.errorText),
                 ),
               ],
               const SizedBox(height: AppSpacing.sm),
@@ -376,7 +378,7 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final item = report.items[index];
-                      return _buildResultTile(index, item);
+                      return _buildResultTile(context, index, item);
                     },
                   ),
                 ),
@@ -387,36 +389,40 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
     );
   }
 
-  Widget _buildResultTile(int index, PlaylistDownloadItemResult item) {
+  Widget _buildResultTile(
+    BuildContext context,
+    int index,
+    PlaylistDownloadItemResult item,
+  ) {
     final (IconData icon, Color color, String badge) = switch (item.status) {
       PlaylistDownloadItemStatus.downloaded => (
         Icons.check_circle_rounded,
-        Colors.greenAccent,
+        AppColors.success,
         '已下载',
       ),
       PlaylistDownloadItemStatus.alreadyOwned => (
         Icons.library_music_rounded,
-        Colors.lightBlueAccent,
+        AppColors.info,
         '本地已有',
       ),
       PlaylistDownloadItemStatus.needsReview => (
         Icons.help_outline_rounded,
-        Colors.amberAccent,
+        AppColors.warning,
         '待确认',
       ),
       PlaylistDownloadItemStatus.unmatchedWishlist => (
         Icons.bookmark_add_outlined,
-        Colors.purpleAccent,
+        AppColors.accent,
         '待补源',
       ),
       PlaylistDownloadItemStatus.failed => (
         Icons.error_outline_rounded,
-        Colors.redAccent,
+        AppColors.errorText,
         '失败',
       ),
       PlaylistDownloadItemStatus.cancelled => (
         Icons.cancel_outlined,
-        Colors.grey,
+        AppColors.textTertiary,
         '已取消',
       ),
     };
@@ -441,7 +447,9 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
             : (item.reason ?? badge),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+        style: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
       ),
       trailing:
           item.status == PlaylistDownloadItemStatus.needsReview &&
@@ -456,7 +464,12 @@ class _PlaylistAutoDownloadSheetState extends State<PlaylistAutoDownloadSheet> {
                     : '确认下载 (${(topCandidate.score * 100).round()}%)',
               ),
             )
-          : Text(badge, style: TextStyle(fontSize: 11, color: color)),
+          : Text(
+              badge,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: color),
+            ),
     );
   }
 }

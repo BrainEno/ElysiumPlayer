@@ -7,7 +7,6 @@ import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_artwork.dart';
 import '../../../transfer/domain/models/unified_download_task.dart';
-import '../../data/services/composite_music_discovery_service.dart';
 import '../../domain/models/open_audio_models.dart';
 import '../../domain/services/music_resource_provider.dart';
 import '../discover_dependencies.dart';
@@ -298,15 +297,8 @@ class _MobileOpenAudioDiscoverScreenState
     );
   }
 
-  List<MusicResourceProvider> get _downloadableProviders {
-    final service = widget.dependencies.discoveryService;
-    if (service is CompositeMusicDiscoveryService) {
-      return service.providers
-          .where((p) => p.providerId != 'radio_browser')
-          .toList(growable: false);
-    }
-    return const <MusicResourceProvider>[];
-  }
+  List<MusicResourceProvider> get _downloadableProviders =>
+      widget.dependencies.discoveryService.downloadableProviders;
 
   Future<void> _openPlaylistAutoDownload() async {
     final downloadableProviders = _downloadableProviders;
