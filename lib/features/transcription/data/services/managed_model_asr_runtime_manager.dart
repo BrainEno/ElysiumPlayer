@@ -9,9 +9,9 @@ import '../../domain/services/asr_runtime_manager.dart';
 import '../../domain/services/transcription_profile_resolver.dart';
 import 'asr_download_http_client_factory.dart';
 import 'asr_endpoints.dart';
+import 'asr_model_file_downloader.dart';
 import 'asr_model_integrity_verifier.dart';
 import 'asr_model_metadata_client.dart';
-import 'hugging_face_file_metadata.dart';
 import 'resumable_file_download.dart';
 
 export 'asr_model_metadata_client.dart' show AsrModelDownloadEndpoints;
@@ -86,6 +86,13 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     timeout: _downloadTimeout,
     transientRetries: 3,
     retryDelay: downloadRetryDelay,
+  );
+  late final AsrModelFileDownloader _fileDownloader = AsrModelFileDownloader(
+    metadataClient: _metadataClient,
+    integrityVerifier: _integrityVerifier,
+    downloader: _downloader,
+    transfer: _transfer,
+    downloadEndpoints: downloadEndpoints,
   );
 
   /// Base wait before a dropped model transfer reconnects from its part
@@ -524,123 +531,80 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
         );
       } else {
         downloadedAnyFile = true;
-        metadata = await _preferSourceWithLongerPartial(
+        metadata = await _fileDownloader.preferSourceWithLongerPartial(
           target: target,
           modelId: modelId,
           fileName: fileName,
           metadata: metadata,
           proxyOverride: proxyOverride,
-          component: component,
-          progress: _mapProgress(fileStart, startProgress, endProgress),
-        );
-        Future<void> downloadWithMetadata(
-          HuggingFaceFileMetadata fileMetadata,
-        ) {
-          return _downloadModelFile(
-            modelId: modelId,
-            fileName: fileName,
-            target: target,
-            metadata: fileMetadata,
-            proxyOverride: proxyOverride,
-            onRetry: (retry) => _emit(
-              component,
-              _mapProgress(fileStart, startProgress, endProgress),
-              describeDownloadRetry(
-                '${_modelLabel(modelId)} · $fileName',
-                retry,
-              ),
-              phase: AsrRuntimeInstallPhase.downloading,
-              downloadedBytes: retry.keptBytes,
-              totalBytes: retry.totalBytes,
-            ),
-            onProgress: (progress) {
-              final modelFraction =
-                  fileStart + (fileEnd - fileStart) * (progress.fraction ?? 0);
-              _emit(
+          onMessage:
+              (
+                message, {
+                phase,
+                downloadedBytes,
+                totalBytes,
+                bytesPerSecond,
+                estimatedRemaining,
+              }) => _emit(
                 component,
-                _mapProgress(modelFraction, startProgress, endProgress),
-                '正在下载 ${_modelLabel(modelId)} · ${index + 1}/${files.length} · ${_percent(modelFraction)}',
-                phase: AsrRuntimeInstallPhase.downloading,
-                downloadedBytes: progress.receivedBytes,
-                totalBytes: progress.totalBytes,
-                bytesPerSecond: progress.bytesPerSecond,
-                estimatedRemaining: progress.estimatedRemaining,
-              );
-            },
-          );
-        }
-
-        try {
-          await downloadWithMetadata(metadata);
-        } catch (downloadError) {
-          _throwIfCancelled();
-          if (metadata.source != AsrModelDownloadSource.huggingFace) {
-            throw TranscriptionException(
-              'ModelScope 官方备用源下载 ${_modelLabel(modelId)} 失败',
-              details: '$fileName: $downloadError',
-            );
-          }
-
-          try {
-            _emit(
-              component,
-              _mapProgress(fileStart, startProgress, endProgress),
-              'Hugging Face 下载失败，正在查询官方 ModelScope 备用源：$downloadError',
-            );
-            final fallbackMetadata = await _metadataClient
-                .fetchModelScopeFileMetadata(
-                  modelId: modelId,
-                  fileName: fileName,
-                  proxyOverride: proxyOverride,
-                );
-            final contentCompatible = metadata.isContentCompatibleWith(
-              fallbackMetadata,
-            );
-            final huggingFacePartial = File(
-              _integrityVerifier.partialDownloadPath(
-                target,
-                AsrModelDownloadSource.huggingFace,
+                _mapProgress(fileStart, startProgress, endProgress),
+                message,
+                phase: phase ?? AsrRuntimeInstallPhase.downloading,
+                downloadedBytes: downloadedBytes,
+                totalBytes: totalBytes,
+                bytesPerSecond: bytesPerSecond,
+                estimatedRemaining: estimatedRemaining,
               ),
-            );
-            String message;
-            if (!contentCompatible) {
-              // Different content: the Hugging Face bytes can never finish
-              // the ModelScope file, and they are stale for Hugging Face too.
-              if (await huggingFacePartial.exists()) {
-                await huggingFacePartial.delete();
-              }
-              message =
-                  'Hugging Face 与 ModelScope 的 $fileName 元数据不同；已清理 Hugging Face 临时分片，将从 ModelScope 完整下载并按 SHA-256 校验';
-            } else {
-              final carried = await _integrityVerifier
-                  .carryPartialAcrossSources(
-                    target: target,
-                    from: metadata,
-                    to: fallbackMetadata,
-                  );
-              message = carried > 0
-                  ? 'Hugging Face 下载中断，已保留 ${formatDownloadBytes(carried)}，'
-                        '将通过官方 ModelScope 备用源从断点继续：$downloadError'
-                  : 'Hugging Face 下载失败，已保留其断点文件，正在通过官方 ModelScope 备用源重试：$downloadError';
-            }
+        );
+        metadata = await _fileDownloader.downloadWithMirrorFallback(
+          modelId: modelId,
+          modelLabel: _modelLabel(modelId),
+          fileName: fileName,
+          target: target,
+          initialMetadata: metadata,
+          proxyOverride: proxyOverride,
+          onRetry: (retry) => _emit(
+            component,
+            _mapProgress(fileStart, startProgress, endProgress),
+            describeDownloadRetry('${_modelLabel(modelId)} · $fileName', retry),
+            phase: AsrRuntimeInstallPhase.downloading,
+            downloadedBytes: retry.keptBytes,
+            totalBytes: retry.totalBytes,
+          ),
+          onProgress: (progress) {
+            final modelFraction =
+                fileStart + (fileEnd - fileStart) * (progress.fraction ?? 0);
             _emit(
               component,
-              _mapProgress(fileStart, startProgress, endProgress),
-              message,
+              _mapProgress(modelFraction, startProgress, endProgress),
+              '正在下载 ${_modelLabel(modelId)} · ${index + 1}/${files.length} · ${_percent(modelFraction)}',
+              phase: AsrRuntimeInstallPhase.downloading,
+              downloadedBytes: progress.receivedBytes,
+              totalBytes: progress.totalBytes,
+              bytesPerSecond: progress.bytesPerSecond,
+              estimatedRemaining: progress.estimatedRemaining,
             );
-            await downloadWithMetadata(fallbackMetadata);
-            metadata = fallbackMetadata;
-          } catch (fallbackError) {
-            _throwIfCancelled();
-            throw TranscriptionException(
-              'Hugging Face 下载失败，ModelScope 官方备用源也未能完成 ${_modelLabel(modelId)} 下载',
-              details:
-                  'Hugging Face: $downloadError\nModelScope: $fallbackError',
-            );
-          }
-        }
+          },
+          onMessage:
+              (
+                message, {
+                phase,
+                downloadedBytes,
+                totalBytes,
+                bytesPerSecond,
+                estimatedRemaining,
+              }) => _emit(
+                component,
+                _mapProgress(fileStart, startProgress, endProgress),
+                message,
+                phase: phase ?? AsrRuntimeInstallPhase.downloading,
+                downloadedBytes: downloadedBytes,
+                totalBytes: totalBytes,
+                bytesPerSecond: bytesPerSecond,
+                estimatedRemaining: estimatedRemaining,
+              ),
+        );
       }
-
       if (metadata.sha256 == null) {
         missingSha256Files.add(fileName);
       }
@@ -682,167 +646,13 @@ class ManagedModelAsrRuntimeManager implements AsrRuntimeManager {
     return directory.path;
   }
 
-  Future<void> _downloadModelFile({
-    required String modelId,
-    required String fileName,
-    required File target,
-    required HuggingFaceFileMetadata metadata,
-    required String proxyOverride,
-    required void Function(DownloadProgress progress) onProgress,
-    void Function(DownloadRetry retry)? onRetry,
-  }) async {
-    final size = metadata.sizeBytes;
-    final done = DownloadProgress(
-      receivedBytes: size,
-      totalBytes: size,
-      estimatedRemaining: Duration.zero,
-    );
-    final part = File(
-      _integrityVerifier.partialDownloadPath(target, metadata.source),
-    );
-    // A part file that already holds every byte is checked, not fetched
-    // again: a range request past the end would only get a 416.
-    if (await part.exists() && await part.length() == size && size > 0) {
-      if (await _integrityVerifier.verifyLocalModelFile(part, metadata)) {
-        await ResumableFileDownload.promote(part, target);
-        onProgress(done);
-        return;
-      }
-      await part.delete();
-    }
-
-    final uri = metadata.source == AsrModelDownloadSource.modelScope
-        ? downloadEndpoints.modelScopeFileUri(modelId, fileName)
-        : downloadEndpoints.huggingFaceFileUri(modelId, fileName);
-    final label = _modelLabel(modelId);
-    try {
-      await _downloader.fetch(
-        uri,
-        part,
-        cancellation: _transfer,
-        proxy: proxyOverride,
-        expectedBytes: size,
-        onProgress: onProgress,
-        onRetry: onRetry,
-      );
-    } on ResumableDownloadException catch (error) {
-      final diagnostics = _metadataClient.downloadResponseDiagnostics(
-        uri,
-        error.response,
-      );
-      throw switch (error.failure) {
-        DownloadFailure.httpStatus => TranscriptionException(
-          '无法下载 $label',
-          details: '$fileName: $diagnostics',
-        ),
-        DownloadFailure.inconsistentResume => TranscriptionException(
-          '$label 断点续传响应不一致，已清理临时文件',
-          details:
-              '$fileName: content-range=${error.contentRange}; $diagnostics',
-        ),
-        DownloadFailure.incomplete => TranscriptionException(
-          '$label 下载未完成，下次将从断点继续',
-          details: '$fileName: ${error.sizeDetails}; $diagnostics',
-        ),
-        DownloadFailure.oversized => TranscriptionException(
-          '$label 文件大小异常，已清理损坏的临时文件',
-          details: '$fileName: ${error.sizeDetails}; $diagnostics',
-        ),
-      };
-    } on TranscriptionException {
-      rethrow;
-    } catch (error) {
-      throw TranscriptionException(
-        '下载 $label 失败',
-        details:
-            '$fileName: requested=${_metadataClient.redactDownloadUri(uri)}; $error',
-      );
-    }
-
-    if (!await _integrityVerifier.verifyLocalModelFile(part, metadata)) {
-      await part.delete();
-      if (await target.exists()) await target.delete();
-      throw TranscriptionException(
-        '$label 完整性校验失败，已删除损坏文件',
-        details:
-            '$fileName: etag=${metadata.etag}; ${_metadataClient.redactDownloadUri(uri)}',
-      );
-    }
-    await ResumableFileDownload.promote(part, target);
-    onProgress(done);
-  }
-
-  /// Starts on the mirror that already holds the longer part file.
-  ///
-  /// Every attempt reads Hugging Face metadata first, so after a fall back
-  /// to ModelScope the next attempt used to begin again on Hugging Face and
-  /// ignore the ModelScope bytes. When ModelScope's part file is longer and
-  /// both mirrors publish the same digest, those bytes are continued.
-  Future<HuggingFaceFileMetadata> _preferSourceWithLongerPartial({
-    required File target,
-    required String modelId,
-    required String fileName,
-    required HuggingFaceFileMetadata metadata,
-    required String proxyOverride,
-    required AsrRuntimeComponent component,
-    required double progress,
-  }) async {
-    if (metadata.source != AsrModelDownloadSource.huggingFace ||
-        metadata.sha256 == null) {
-      return metadata;
-    }
-    final own = await AsrModelIntegrityVerifier.partLength(
-      File(_integrityVerifier.partialDownloadPath(target, metadata.source)),
-    );
-    final other = await AsrModelIntegrityVerifier.partLength(
-      File(
-        _integrityVerifier.partialDownloadPath(
-          target,
-          AsrModelDownloadSource.modelScope,
-        ),
-      ),
-    );
-    if (other <= own || other > metadata.sizeBytes) return metadata;
-    try {
-      final mirror = await _metadataClient.fetchModelScopeFileMetadata(
-        modelId: modelId,
-        fileName: fileName,
-        proxyOverride: proxyOverride,
-      );
-      if (!AsrModelIntegrityVerifier.sameDigest(metadata, mirror)) {
-        return metadata;
-      }
-      _emit(
-        component,
-        progress,
-        '发现 ModelScope 备用源的 $fileName 断点（${formatDownloadBytes(other)}），'
-        '将从断点继续下载',
-        phase: AsrRuntimeInstallPhase.downloading,
-        downloadedBytes: other,
-        totalBytes: metadata.sizeBytes,
-      );
-      return mirror;
-    } catch (_) {
-      _throwIfCancelled();
-      return metadata;
-    }
-  }
-
   String _describeVerifiedReuse(
     String modelId,
     ModelMarkerVerificationResult verification,
-  ) {
-    final label = _modelLabel(modelId);
-    if (verification.allFilesSha256Verified) {
-      return '$label 已通过本地 SHA-256 校验，将直接复用，不会下载';
-    }
-    if (verification.hasIntegrityMarker) {
-      final missing = verification.missingSha256Files.join('、');
-      return '$label 已通过文件大小校验（$missing 缺少可信 SHA-256，未宣称 SHA-256 通过），将复用本地文件';
-    }
-    return '$label 已在本机找到（无完整性标记，未执行 SHA-256 校验），无需重复下载';
-  }
-
+  ) => AsrModelFileDownloader.describeVerifiedReuse(
+    _modelLabel(modelId),
+    verification,
+  );
   Future<ModelMarkerVerificationResult> _verifyModelMarkerHashes({
     required String path,
     required String modelId,

@@ -86,12 +86,13 @@ void main() {
     }
     final managed = read('managed_asr_runtime_manager.dart');
     final models = read('managed_model_asr_runtime_manager.dart');
+    final modelDownloader = read('asr_model_file_downloader.dart');
     expect(managed, contains('describeDownloadRetry(label, retry)'));
     expect(models, contains('describeDownloadRetry('));
     expect(
-      models,
-      matches(RegExp(r'_integrityVerifier\s*\.carryPartialAcrossSources\(')),
+      modelDownloader,
+      matches(RegExp(r'integrityVerifier\s*\.carryPartialAcrossSources\(')),
     );
-    expect(models, contains('_preferSourceWithLongerPartial('));
+    expect(modelDownloader, contains('preferSourceWithLongerPartial('));
   });
 }
