@@ -14,6 +14,7 @@ import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/services/media_file_names.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../../domain/services/song_info_update.dart';
+import 'album_cover_search_dialog.dart';
 
 Future<void> showLocalMediaMetadataDialog(
   BuildContext context,
@@ -121,6 +122,22 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
       allowMultiple: false,
     );
     final path = result?.files.single.path;
+    if (path == null || path.isEmpty || !mounted) return;
+    setState(() {
+      _newArtworkSource = path;
+      _previewArtworkPath = path;
+      _removeArtwork = false;
+      _error = null;
+    });
+  }
+
+  Future<void> _searchCoverOnline() async {
+    final path = await showAlbumCoverSearchDialog(
+      context,
+      albumTitle: _albumController.text,
+      artistName: _artistController.text,
+      songTitle: _titleController.text,
+    );
     if (path == null || path.isEmpty || !mounted) return;
     setState(() {
       _newArtworkSource = path;
@@ -280,6 +297,7 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
                       compact: compact,
                       saving: _saving,
                       onPick: _pickArtwork,
+                      onSearchOnline: _searchCoverOnline,
                       onClear: _previewArtworkPath == null
                           ? null
                           : _clearArtwork,
@@ -372,6 +390,7 @@ class _ArtworkEditor extends StatelessWidget {
   final bool compact;
   final bool saving;
   final VoidCallback onPick;
+  final VoidCallback onSearchOnline;
   final VoidCallback? onClear;
 
   const _ArtworkEditor({
@@ -379,6 +398,7 @@ class _ArtworkEditor extends StatelessWidget {
     required this.compact,
     required this.saving,
     required this.onPick,
+    required this.onSearchOnline,
     required this.onClear,
   });
 
@@ -414,6 +434,15 @@ class _ArtworkEditor extends StatelessWidget {
               ),
               icon: const Icon(Icons.image_outlined),
               label: Text(path == null ? '选择封面' : '更换封面'),
+            ),
+            OutlinedButton.icon(
+              key: const ValueKey('metadata-dialog-search-cover-online'),
+              onPressed: saving ? null : onSearchOnline,
+              style: OutlinedButton.styleFrom(
+                minimumSize: Size(0, spec.minimumInteractiveExtent),
+              ),
+              icon: const Icon(Icons.travel_explore_rounded),
+              label: const Text('在线搜索封面'),
             ),
             if (onClear != null)
               TextButton.icon(
