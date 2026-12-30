@@ -83,8 +83,12 @@ class LyricEditorContent extends StatelessWidget {
   /// hides the action.
   final Future<void> Function()? onApplyToSong;
   final bool isApplyingToSong;
+  final Future<void> Function()? onDeleteProject;
 
   static const applyToSongKey = ValueKey('lyric_editor_apply_to_song_action');
+  static const deleteProjectKey = ValueKey(
+    'lyric_editor_delete_project_action',
+  );
 
   // Grouped inputs, see lyric_editor_actions.dart and
   // lyric_editor_review_controls.dart (audit E-04).
@@ -119,6 +123,7 @@ class LyricEditorContent extends StatelessWidget {
     this.isSaving = false,
     this.onApplyToSong,
     this.isApplyingToSong = false,
+    this.onDeleteProject,
     required this.player,
     required this.review,
     required this.history,
@@ -589,6 +594,18 @@ class LyricEditorContent extends StatelessWidget {
                       )
                     : null,
               ),
+              if (onDeleteProject != null)
+                IconButton(
+                  key: deleteProjectKey,
+                  tooltip: '删除此校对工程（识别不准确时可直接删除）',
+                  onPressed: isSaving || isApplyingToSong
+                      ? null
+                      : () => unawaited(onDeleteProject!()),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: AppColors.errorText,
+                  ),
+                ),
               if (onApplyToSong != null)
                 Padding(
                   padding: const EdgeInsets.only(right: AppSpacing.xs),

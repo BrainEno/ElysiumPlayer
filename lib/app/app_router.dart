@@ -172,8 +172,15 @@ class AppRouter {
         );
 
       case Routes.review:
+        final deletionService = assembleProjectDeletionService(services);
         return _fadeRoute(
-          ReviewInboxScreen(projectRepository: services.projectRepository),
+          ReviewInboxScreen(
+            projectRepository: services.projectRepository,
+            onDeleteProject: (project) async {
+              await deletionService.delete(project);
+              return true;
+            },
+          ),
           settings,
         );
 

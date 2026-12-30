@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/navigation/routes.dart';
+import '../../../../core/theme/color_tokens.dart';
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../domain/proofreading/project_proofread_evidence.dart';
@@ -121,6 +122,8 @@ Future<bool> applyLyricEditorProjectToSong({
   required bool hasChanges,
   required Future<bool> Function() onSave,
   required Future<void> Function(ProjectManifest project) applyLyricsToSong,
+  Future<bool> Function(ProjectManifest project)? deleteProject,
+  Future<String?> Function(ProjectManifest project)? exportSidecarLrcForSong,
 }) async {
   if (hasChanges) {
     final saved = await onSave();
@@ -129,6 +132,48 @@ Future<bool> applyLyricEditorProjectToSong({
   try {
     await applyLyricsToSong(project);
     if (!context.mounted) return true;
+
+    if (deleteProject != null) {
+      final shouldCleanup = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('歌词已应用到歌曲'),
+          content: const Text(
+            '这首歌播放时将自动滚动显示该版本歌词。是否顺手将临时校对工程移入回收站，保持校对列表整洁？\n\n'
+            '若选择清理，将先在音频同目录保存独立 .lrc 歌词文件，不会删除原音乐文件。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('保留工程'),
+            ),
+            FilledButton(
+              key: const ValueKey('lyric-editor-cleanup-after-apply'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('保存 LRC 并清理工程'),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted) return true;
+      if (shouldCleanup == true) {
+        if (exportSidecarLrcForSong != null) {
+          await exportSidecarLrcForSong(project);
+        }
+        final deleted = await deleteProject(project);
+        if (!context.mounted) return true;
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        if (deleted) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('已保存 .lrc 歌词并将临时校对工程移入回收站')),
+          );
+          Navigator.of(context).maybePop();
+          return true;
+        }
+      }
+    }
+
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
@@ -151,6 +196,62 @@ Future<bool> applyLyricEditorProjectToSong({
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('应用到歌曲失败：$error')));
+    return false;
+  }
+}
+
+/// Confirms and deletes an inaccurate or unwanted proofreading project from
+/// inside the lyric editor without deleting the original music file.
+Future<bool> confirmDeleteLyricEditorProject({
+  required BuildContext context,
+  required ProjectManifest project,
+  required Future<bool> Function(ProjectManifest project) deleteProject,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('删除此校对工程？'),
+      content: Text(
+        '将把「${project.name}」的校对工程移入回收站（不会删除原始音乐文件）。'
+        '如果校对结果不准确，可直接删除后重新获取或识别。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const ValueKey('lyric-editor-confirm-delete-project'),
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.error,
+            foregroundColor: AppColors.bgBase,
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('删除校对工程'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+  try {
+    final deleted = await deleteProject(project);
+    if (!context.mounted) return deleted;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (deleted) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('已删除校对工程「${project.name}」（原音频文件不受影响）')),
+      );
+      Navigator.of(context).maybePop();
+      return true;
+    }
+    messenger.showSnackBar(const SnackBar(content: Text('删除校对工程失败，请稍后再试')));
+    return false;
+  } on Object catch (error) {
+    if (!context.mounted) return false;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('删除校对工程失败：$error')));
     return false;
   }
 }

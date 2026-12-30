@@ -41,6 +41,10 @@ class SettingsScreenDependencies {
   /// The one-line teaser under that entry; null hides the line.
   final Future<String> Function()? onlineLyricDiagnosticsSummary;
 
+  /// Opens the desktop keyboard shortcuts reference panel from Settings; null
+  /// hides the card on platforms without a keyboard.
+  final Future<void> Function(BuildContext context)? openKeyboardShortcuts;
+
   const SettingsScreenDependencies({
     required this.asrRuntimeSetupDependencies,
     required this.smokeTestService,
@@ -53,5 +57,6 @@ class SettingsScreenDependencies {
     this.showGettingStarted,
     this.openOnlineLyricDiagnostics,
     this.onlineLyricDiagnosticsSummary,
+    this.openKeyboardShortcuts,
   });
 }

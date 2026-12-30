@@ -109,7 +109,9 @@ class _FakeProjectRepository implements ProjectRepository {
   }
 
   @override
-  Future<void> deleteProject(String id) async {}
+  Future<void> deleteProject(String id) async {
+    projects.removeWhere((project) => project.id == id);
+  }
 }
 
 void main() {
@@ -415,7 +417,7 @@ void main() {
       ],
     );
 
-    testWidgets('只有还有待复核行的工程才有这个菜单', (tester) async {
+    testWidgets('已复核工程仅提供删除操作，不显示全部标为已复核', (tester) async {
       repository = _FakeProjectRepository([
         pendingProject(),
         _project(id: 'done', name: '已完成', lines: [_line('星星')]),
@@ -426,11 +428,30 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(menuOf('p'), findsOneWidget);
-      expect(menuOf('done'), findsNothing);
-      expect(
-        find.byTooltip(ReviewInboxScreen.moreActionsTooltip),
-        findsOneWidget,
-      );
+      expect(menuOf('done'), findsOneWidget);
+
+      await tester.tap(menuOf('done'));
+      await tester.pumpAndSettle();
+      expect(find.text(ReviewInboxScreen.markAllReviewedLabel), findsNothing);
+      expect(find.text(ReviewInboxScreen.deleteProjectLabel), findsOneWidget);
+    });
+
+    testWidgets('可以直接删除不准确的校对工程并刷新列表', (tester) async {
+      repository = _FakeProjectRepository([pendingProject()]);
+      await tester.pumpWidget(buildScreen());
+      await tester.pumpAndSettle();
+
+      await tester.tap(menuOf('p'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('review-inbox:delete:p')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('删除此校对工程？'), findsOneWidget);
+      await tester.tap(find.text('删除校对工程'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('待处理'), findsNothing);
+      expect(find.textContaining('已删除校对工程「待处理」'), findsOneWidget);
     });
 
     testWidgets('确认前说明会改多少行', (tester) async {

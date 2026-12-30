@@ -364,6 +364,8 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
         hasChanges: _editor.hasChanges,
         onSave: () => _save.save(project),
         applyLyricsToSong: apply,
+        deleteProject: widget.dependencies.deleteProject,
+        exportSidecarLrcForSong: widget.dependencies.exportSidecarLrcForSong,
       );
     } finally {
       if (mounted) setState(() => _isApplyingToSong = false);
@@ -983,6 +985,15 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
                             ? null
                             : () => _applyToSong(project),
                         isApplyingToSong: _isApplyingToSong,
+                        onDeleteProject:
+                            widget.dependencies.deleteProject == null
+                            ? null
+                            : () => confirmDeleteLyricEditorProject(
+                                context: context,
+                                project: project,
+                                deleteProject:
+                                    widget.dependencies.deleteProject!,
+                              ),
                         player: LyricPlaybackControls(
                           state: playback,
                           belongsToProject: playbackBelongsToProject,
