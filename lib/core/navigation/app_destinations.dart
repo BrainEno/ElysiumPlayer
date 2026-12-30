@@ -13,42 +13,51 @@ import 'routes.dart';
 /// Device transfer did not become a destination: it is something you do from
 /// inside the library, not a place you live. It stays reachable from both the
 /// library shell and the dashboard header.
-enum AppDestination { projects, library, review, settings }
+/// The five top-level places on desktop, ordered player-first:
+/// 音乐库 (default home) and 发现 sit at the top for everyday listening and
+/// music acquisition, followed by 工程 and 校对 for lyric workbench workflows,
+/// and 设置 at the bottom.
+enum AppDestination { library, discover, projects, review, settings }
 
 extension AppDestinationX on AppDestination {
   String get label => switch (this) {
-    AppDestination.projects => '工程',
     AppDestination.library => '音乐库',
+    AppDestination.discover => '发现',
+    AppDestination.projects => '工程',
     AppDestination.review => '校对',
     AppDestination.settings => '设置',
   };
 
   IconData get icon => switch (this) {
-    AppDestination.projects => Icons.library_books_outlined,
     AppDestination.library => Icons.library_music_outlined,
+    AppDestination.discover => Icons.explore_outlined,
+    AppDestination.projects => Icons.library_books_outlined,
     AppDestination.review => Icons.spellcheck_rounded,
     AppDestination.settings => Icons.settings_outlined,
   };
 
   IconData get selectedIcon => switch (this) {
-    AppDestination.projects => Icons.library_books_rounded,
     AppDestination.library => Icons.library_music_rounded,
+    AppDestination.discover => Icons.explore_rounded,
+    AppDestination.projects => Icons.library_books_rounded,
     AppDestination.review => Icons.fact_check_rounded,
     AppDestination.settings => Icons.settings_rounded,
   };
 
   /// Route to open when the destination is chosen.
   String get route => switch (this) {
-    AppDestination.projects => Routes.home,
-    AppDestination.library => Routes.library,
+    AppDestination.library => Routes.home,
+    AppDestination.discover => Routes.discover,
+    AppDestination.projects => Routes.dashboard,
     AppDestination.review => Routes.review,
     AppDestination.settings => Routes.settings,
   };
 
   /// One-sentence explanation for tooltips and accessibility labels.
   String get description => switch (this) {
-    AppDestination.projects => '导入歌曲、继续识别、打开工程',
     AppDestination.library => '本机的歌曲、艺人、专辑与歌单',
+    AppDestination.discover => '多源音频发现、歌单导入与自动下载',
+    AppDestination.projects => '歌词工程、导入歌曲与识别任务',
     AppDestination.review => '挑选需要校对的歌词',
     AppDestination.settings => '外观主题、识别环境、诊断与试识别',
   };
@@ -65,8 +74,10 @@ AppDestination? destinationForRoute(String? routeName) {
 
   if (path == Routes.review) return AppDestination.review;
   if (path == Routes.settings) return AppDestination.settings;
+  if (path == Routes.discover) return AppDestination.discover;
 
-  if (path == Routes.library ||
+  if (path == Routes.home ||
+      path == Routes.library ||
       path.startsWith('${Routes.library}/') ||
       path == Routes.collections ||
       path == Routes.playlists ||
@@ -75,8 +86,7 @@ AppDestination? destinationForRoute(String? routeName) {
     return AppDestination.library;
   }
 
-  if (path == Routes.home ||
-      path == Routes.dashboard ||
+  if (path == Routes.dashboard ||
       path == Routes.import ||
       path == Routes.projects ||
       path == Routes.projectTrash) {

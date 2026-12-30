@@ -29,6 +29,11 @@ class LocalMusicLibraryShell extends StatefulWidget {
   /// The 跨设备传输 button at the end of the section strip.
   static const transferButtonKey = ValueKey('library-transfer');
 
+  /// The 歌单自动下载 quick entry shown on desktop wide layouts.
+  static const discoverDownloadButtonKey = ValueKey(
+    'library-discover-download',
+  );
+
   final int initialIndex;
 
   /// The smart view the songs section opens with; null opens 全部.
@@ -156,6 +161,12 @@ class _LocalMusicLibraryShellState extends State<LocalMusicLibraryShell> {
 
   void _openTransfer() => TransferEntry.open(context);
 
+  void _openPlaylistAutoDownload() {
+    Navigator.of(
+      context,
+    ).pushNamed('${Routes.discover}?action=playlist-download');
+  }
+
   /// A section press answers even when it is the open section: the chip icon
   /// pulses and the platform gives a selection click.
   void _select(int index) {
@@ -211,6 +222,7 @@ class _LocalMusicLibraryShellState extends State<LocalMusicLibraryShell> {
               presses: _presses,
               onSelected: _select,
               onOpenTransfer: _openTransfer,
+              onOpenPlaylistDownload: _openPlaylistAutoDownload,
             ),
             // The strip above already takes the status bar; without this each
             // section's own app bar padded for it again (an empty band under
@@ -255,6 +267,7 @@ class _SectionStrip extends StatefulWidget {
   final Map<int, int> presses;
   final ValueChanged<int> onSelected;
   final VoidCallback onOpenTransfer;
+  final VoidCallback onOpenPlaylistDownload;
 
   const _SectionStrip({
     required this.sections,
@@ -262,6 +275,7 @@ class _SectionStrip extends StatefulWidget {
     required this.presses,
     required this.onSelected,
     required this.onOpenTransfer,
+    required this.onOpenPlaylistDownload,
   });
 
   @override
@@ -353,6 +367,15 @@ class _SectionStripState extends State<_SectionStrip> {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
+            if (!layout.isCompactOrMedium) ...[
+              FilledButton.tonalIcon(
+                key: LocalMusicLibraryShell.discoverDownloadButtonKey,
+                onPressed: widget.onOpenPlaylistDownload,
+                icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                label: const Text('歌单下载'),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+            ],
             // Shown only where the app offers the global search (D-065).
             AppSearchButton(
               filledTonal: true,

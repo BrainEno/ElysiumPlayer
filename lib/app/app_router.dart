@@ -100,6 +100,8 @@ class AppRouter {
         return _mobileLyrics(settings);
 
       case Routes.home:
+        return _fadeRoute(_libraryShell(const LibraryShellTarget(0)), settings);
+
       case Routes.dashboard:
         return _fadeRoute(
           DashboardScreen(
@@ -214,6 +216,8 @@ class AppRouter {
         return _fadeRoute(
           MobileOpenAudioDiscoverScreen(
             dependencies: assembleOpenAudioDiscoverDependencies(services),
+            initialOpenPlaylistDownload:
+                uri.queryParameters['action'] == 'playlist-download',
           ),
           settings,
         );

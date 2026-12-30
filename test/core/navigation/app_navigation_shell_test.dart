@@ -70,7 +70,7 @@ void main() {
       expect(find.byTooltip('Elysium Player'), findsNothing);
       expect(find.byIcon(Icons.graphic_eq_rounded), findsNothing);
       final first = tester.getTopLeft(
-        find.byIcon(AppDestination.projects.selectedIcon),
+        find.byIcon(AppDestination.library.selectedIcon),
       );
       expect(first.dy, greaterThanOrEqualTo(AppNavigationRail.topInset));
       expect(first.dy, lessThan(200));

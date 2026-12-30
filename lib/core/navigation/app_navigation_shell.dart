@@ -118,7 +118,7 @@ class AppNavigationRail extends StatefulWidget {
   });
 
   static const double collapsedWidth = 88;
-  static const double extendedWidth = 200;
+  static const double extendedWidth = 212;
 
   /// Space above the first destination.
   static const double topInset = 12;
@@ -159,6 +159,18 @@ class _AppNavigationRailState extends State<AppNavigationRail>
           child: Column(
             children: [
               Expanded(child: _rail(selected, extended, search, platform)),
+              if (shortcuts != null || appearance != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  child: Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: AppColors.borderSubtle,
+                  ),
+                ),
               if (shortcuts != null)
                 IconButton(
                   key: AppNavigationRail.shortcutsKey,
