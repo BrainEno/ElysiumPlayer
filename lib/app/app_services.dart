@@ -57,6 +57,7 @@ import '../features/player/data/services/file_ktv_microphone_preference_store.da
 import '../features/player/data/services/file_ktv_take_history_store.dart';
 import '../features/player/data/services/file_library_folder_store.dart';
 import '../features/player/data/services/file_local_media_relink_service.dart';
+import '../features/player/data/services/file_watched_roots_store.dart';
 import '../features/player/data/services/record_soloud_ktv_microphone_service.dart';
 import '../features/player/data/services/just_audio_player_service.dart';
 import '../features/player/data/services/library_metadata_playback_session_service.dart';
@@ -84,6 +85,8 @@ import '../features/player/domain/services/playback_session_service.dart';
 import '../features/discover/domain/services/playback_source_failover_service.dart';
 import '../features/player/domain/services/ab_loop_service.dart';
 import '../features/player/domain/services/sleep_timer_service.dart';
+import '../features/player/domain/services/watched_folder_sync_engine.dart';
+import '../features/player/domain/services/watched_roots_store.dart';
 import '../features/project/data/repositories/file_project_repository.dart';
 import '../features/project/data/services/local_project_deletion_service.dart';
 import '../features/project/domain/repositories/project_repository.dart';
@@ -211,6 +214,8 @@ class AppServices {
   late final AudioLibraryImportService audioLibraryImportService;
   late final EmbeddedAudioMetadataReader embeddedAudioMetadataReader;
   late final LocalMediaLibraryRepository localMediaLibraryRepository;
+  late final WatchedRootsStore watchedRootsStore;
+  late final WatchedFolderSyncEngine watchedFolderSyncEngine;
   late final LocalMediaCollectionRepository localMediaCollectionRepository;
   late final LocalMediaMetadataRepository localMediaMetadataRepository;
   late final LocalMediaRelinkService localMediaRelinkService;
@@ -315,6 +320,18 @@ class AppServices {
     embeddedAudioMetadataReader = const PureDartEmbeddedAudioMetadataReader();
     localMediaLibraryRepository = FileLocalMediaLibraryRepository(
       metadataReader: embeddedAudioMetadataReader,
+    );
+    watchedRootsStore = LazyFileWatchedRootsStore(
+      resolveFile: () async {
+        final dir = await getApplicationSupportDirectory();
+        await dir.create(recursive: true);
+        return File('${dir.path}${Platform.pathSeparator}watched_roots.json');
+      },
+    );
+    watchedFolderSyncEngine = WatchedFolderSyncEngine(
+      store: watchedRootsStore,
+      localLibrary: localMediaLibraryRepository,
+      scanner: const IoWatchedFolderFileScanner(),
     );
     localMediaCollectionRepository = FileLocalMediaCollectionRepository();
     audioLibraryImportService = LocalAudioLibraryImportService(

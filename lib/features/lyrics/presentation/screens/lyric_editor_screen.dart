@@ -257,15 +257,9 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
   Future<void> _handleAgentProjectUpdated(String updatedProjectId) async {
     if (!mounted || updatedProjectId != widget.projectId) return;
     if (_editor.hasChanges || _save.isSaving) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('AI 代理已更新工程歌词，当前有未保存修改。'),
-          duration: const Duration(seconds: 6),
-          action: SnackBarAction(
-            label: '载入代理版本',
-            onPressed: () => unawaited(_reloadFromAgent()),
-          ),
-        ),
+      showAgentProjectUpdatedSnackBar(
+        context,
+        onReload: () => unawaited(_reloadFromAgent()),
       );
       return;
     }
@@ -579,18 +573,11 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
       _filter = LyricReviewFilter.all;
     });
     if (shouldPauseAudition) unawaited(_audioService.pause());
-    ScaffoldMessenger.of(context)
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          duration: const Duration(seconds: 3),
-          persist: false,
-          behavior: SnackBarBehavior.floating,
-          showCloseIcon: true,
-          action: SnackBarAction(label: '撤销', onPressed: _undoAlignmentApply),
-        ),
-      );
+    showLyricEditorUndoSnackBar(
+      context,
+      message: message,
+      onUndo: _undoAlignmentApply,
+    );
   }
 
   Future<void> _showAlignmentComparison(ProjectManifest project) async {
@@ -911,26 +898,13 @@ class _LyricEditorScreenState extends State<LyricEditorScreen>
     }
     _audition.clear();
     final capturedRevision = _editor.documentRevision;
-    ScaffoldMessenger.of(context)
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: const Text('已清空当前歌词（尚未写入磁盘）'),
-          duration: const Duration(seconds: 3),
-          persist: false,
-          behavior: SnackBarBehavior.floating,
-          showCloseIcon: true,
-          action: SnackBarAction(
-            label: '撤销',
-            onPressed: () {
-              if (!mounted || _editor.documentRevision != capturedRevision) {
-                return;
-              }
-              _undo();
-            },
-          ),
-        ),
-      );
+    showLyricEditorUndoSnackBar(
+      context,
+      message: '已清空当前歌词（尚未写入磁盘）',
+      onUndo: () {
+        if (mounted && _editor.documentRevision == capturedRevision) _undo();
+      },
+    );
   }
 
   @override

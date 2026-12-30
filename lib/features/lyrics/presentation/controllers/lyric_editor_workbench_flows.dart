@@ -256,3 +256,37 @@ Future<LyricDocument?> openDualAsrDiffWorkbenchDialog({
     ),
   );
 }
+
+/// Shows a floating undoable SnackBar for non-persisted lyric editor mutations.
+void showLyricEditorUndoSnackBar(
+  BuildContext context, {
+  required String message,
+  required VoidCallback onUndo,
+}) {
+  ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 3),
+        persist: false,
+        behavior: SnackBarBehavior.floating,
+        showCloseIcon: true,
+        action: SnackBarAction(label: '撤销', onPressed: onUndo),
+      ),
+    );
+}
+
+/// Prompts the user to reload agent-updated lyrics when local edits are dirty.
+void showAgentProjectUpdatedSnackBar(
+  BuildContext context, {
+  required VoidCallback onReload,
+}) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: const Text('AI 代理已更新工程歌词，当前有未保存修改。'),
+      duration: const Duration(seconds: 6),
+      action: SnackBarAction(label: '载入代理版本', onPressed: onReload),
+    ),
+  );
+}
