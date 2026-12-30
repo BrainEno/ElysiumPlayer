@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/discover/data/services/default_user_resource_import_service.dart';
 import 'package:lyric_forge_ktv/features/discover/domain/models/open_audio_models.dart';
+import 'package:lyric_forge_ktv/features/discover/domain/services/music_resource_provider.dart';
 import 'package:lyric_forge_ktv/features/discover/domain/services/open_audio_discovery_service.dart';
 import 'package:lyric_forge_ktv/features/discover/presentation/discover_dependencies.dart';
 import 'package:lyric_forge_ktv/features/discover/presentation/screens/mobile_open_audio_discover_screen.dart';
@@ -168,6 +169,43 @@ void main() {
       expect(find.textContaining('BitTorrent 引擎状态'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Desktop wide layout exposes playlist auto-download CTA and grid view',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final fakeService = _FakeDownloadableDiscoveryService();
+      final fakeLibrary = _FakeLocalLibraryRepository();
+      final fakePlayback = _FakePlaybackSessionService();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MobileOpenAudioDiscoverScreen(
+            dependencies: OpenAudioDiscoverDependencies(
+              discoveryService: fakeService,
+              localLibrary: fakeLibrary,
+              playbackSession: fakePlayback,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final cta = find.byKey(
+        const ValueKey('discover-playlist-auto-download-cta'),
+      );
+      expect(cta, findsOneWidget);
+      expect(find.byType(SliverGrid), findsOneWidget);
+
+      await tester.tap(cta);
+      await tester.pumpAndSettle();
+      expect(find.text('导入歌单并自动下载'), findsWidgets);
+    },
+  );
 }
 
 class _FakeDiscoveryService extends OpenAudioDiscoveryService {
@@ -304,4 +342,56 @@ class _FakePlaybackSessionService implements PlaybackSessionService {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDownloadableDiscoveryService extends _FakeDiscoveryService {
+  @override
+  List<MusicResourceProvider> get downloadableProviders => [
+    _FakeMusicResourceProvider(this),
+  ];
+}
+
+class _FakeMusicResourceProvider extends MusicResourceProvider {
+  final _FakeDiscoveryService _delegate;
+
+  _FakeMusicResourceProvider(this._delegate);
+
+  @override
+  String get providerId => 'fake_archive';
+
+  @override
+  String get displayName => 'Fake Archive';
+
+  @override
+  Set<MusicResourceKind> get supportedKinds => const {MusicResourceKind.album};
+
+  @override
+  Future<MusicSearchPage> searchResources(
+    MusicResourceSearchQuery query,
+  ) async {
+    final releases = await _delegate.search(
+      query: query.keyword,
+      preset: query.preset,
+      page: query.page,
+      pageSize: query.pageSize,
+    );
+    return MusicSearchPage(
+      releases: releases,
+      page: query.page,
+      hasMore: false,
+    );
+  }
+
+  @override
+  Future<List<OpenAudioTrack>> fetchReleaseTracks(OpenAudioRelease release) =>
+      _delegate.fetchReleaseTracks(release);
+
+  @override
+  Future<String> downloadTrack({
+    required OpenAudioTrack track,
+    OpenAudioDownloadProgress? onProgress,
+  }) => _delegate.downloadTrack(track: track, onProgress: onProgress);
+
+  @override
+  Future<void> dispose() async {}
 }

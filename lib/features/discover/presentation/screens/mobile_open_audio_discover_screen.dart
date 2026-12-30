@@ -21,8 +21,13 @@ import '../widgets/unified_downloads_sheet.dart';
 /// unified download queue access.
 class MobileOpenAudioDiscoverScreen extends StatefulWidget {
   final OpenAudioDiscoverDependencies dependencies;
+  final bool initialOpenPlaylistDownload;
 
-  const MobileOpenAudioDiscoverScreen({super.key, required this.dependencies});
+  const MobileOpenAudioDiscoverScreen({
+    super.key,
+    required this.dependencies,
+    this.initialOpenPlaylistDownload = false,
+  });
 
   @override
   State<MobileOpenAudioDiscoverScreen> createState() =>
@@ -71,6 +76,13 @@ class _MobileOpenAudioDiscoverScreenState
     _scrollController.addListener(_onScroll);
     unawaited(_loadHistoryAndSaved());
     unawaited(_search());
+    if (widget.initialOpenPlaylistDownload) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _downloadableProviders.isNotEmpty) {
+          unawaited(_openPlaylistAutoDownload());
+        }
+      });
+    }
   }
 
   @override
@@ -243,11 +255,18 @@ class _MobileOpenAudioDiscoverScreenState
     unawaited(_search());
   }
 
+  BoxConstraints? _sheetConstraints() {
+    return AppResponsive.of(context).isCompactOrMedium
+        ? null
+        : const BoxConstraints(maxWidth: 760);
+  }
+
   Future<void> _openRelease(OpenAudioRelease release) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      constraints: _sheetConstraints(),
       backgroundColor: AppColors.bgSurface,
       builder: (_) => OpenAudioReleaseSheet(
         release: release,
@@ -265,6 +284,7 @@ class _MobileOpenAudioDiscoverScreenState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      constraints: _sheetConstraints(),
       backgroundColor: AppColors.bgSurface,
       builder: (_) => ResourceImportSheet(
         importService: importService,
@@ -284,6 +304,7 @@ class _MobileOpenAudioDiscoverScreenState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      constraints: _sheetConstraints(),
       backgroundColor: AppColors.bgSurface,
       builder: (_) => CollectorWishlistSheet(
         store: wishlistStore,
@@ -307,6 +328,7 @@ class _MobileOpenAudioDiscoverScreenState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      constraints: _sheetConstraints(),
       backgroundColor: AppColors.bgSurface,
       builder: (_) => PlaylistAutoDownloadSheet(
         providers: downloadableProviders,
@@ -323,6 +345,7 @@ class _MobileOpenAudioDiscoverScreenState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      constraints: _sheetConstraints(),
       backgroundColor: AppColors.bgSurface,
       builder: (_) => UnifiedDownloadsSheet(manager: manager),
     );
@@ -449,6 +472,8 @@ class _MobileOpenAudioDiscoverScreenState
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
+                if (!layout.isCompactOrMedium)
+                  _buildDesktopQuickActions(layout.pageGutter),
                 if (_showAdvancedFilters)
                   _buildAdvancedFilters(layout.pageGutter),
                 if (providers.length > 1)
@@ -586,58 +611,148 @@ class _MobileOpenAudioDiscoverScreenState
                         )
                       : RefreshIndicator(
                           onRefresh: _search,
-                          child: ListView.separated(
-                            controller: _scrollController,
-                            padding: EdgeInsets.fromLTRB(
-                              layout.pageGutter,
-                              AppSpacing.xs,
-                              layout.pageGutter,
-                              AppSpacing.xl,
-                            ),
-                            itemCount: _releases.length + (_hasMore ? 1 : 0),
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: AppSpacing.sm),
-                            itemBuilder: (context, index) {
-                              if (index >= _releases.length) {
-                                return Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: AppSpacing.sm,
-                                  ),
-                                  child: Center(
-                                    child: OutlinedButton.icon(
-                                      onPressed: _loadingMore
-                                          ? null
-                                          : _loadMore,
-                                      icon: _loadingMore
-                                          ? const SizedBox(
-                                              width: 16,
-                                              height: 16,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(
-                                              Icons.expand_more_rounded,
-                                            ),
-                                      label: Text(
-                                        _loadingMore ? '正在加载更多...' : '加载更多',
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }
-                              final release = _releases[index];
-                              return _ReleaseCard(
-                                release: release,
-                                onTap: () => unawaited(_openRelease(release)),
-                              );
-                            },
-                          ),
+                          child: _buildReleaseResults(context, layout),
                         ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopQuickActions(double gutter) {
+    final downloadManager = widget.dependencies.downloadManager;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        gutter,
+        AppSpacing.xs,
+        gutter,
+        AppSpacing.xs,
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (_downloadableProviders.isNotEmpty)
+            FilledButton.icon(
+              key: const ValueKey('discover-playlist-auto-download-cta'),
+              onPressed: _openPlaylistAutoDownload,
+              icon: const Icon(Icons.playlist_add_rounded, size: 18),
+              label: const Text('导入歌单并自动下载'),
+            ),
+          if (widget.dependencies.resourceImportService != null)
+            OutlinedButton.icon(
+              key: const ValueKey('discover-resource-import-cta'),
+              onPressed: _openResourceImport,
+              icon: const Icon(Icons.add_link_rounded, size: 18),
+              label: const Text('导入链接 / 种子'),
+            ),
+          if (widget.dependencies.collectorWishlistStore != null)
+            OutlinedButton.icon(
+              key: const ValueKey('discover-wishlist-cta'),
+              onPressed: _openCollectorWishlist,
+              icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
+              label: const Text('收藏心愿单'),
+            ),
+          if (downloadManager != null)
+            StreamBuilder<List<UnifiedDownloadTask>>(
+              stream: downloadManager.tasksStream,
+              initialData: downloadManager.tasks,
+              builder: (context, snapshot) {
+                final activeCount = (snapshot.data ?? downloadManager.tasks)
+                    .where((t) => t.status.isActive)
+                    .length;
+                return OutlinedButton.icon(
+                  key: const ValueKey('discover-downloads-cta'),
+                  onPressed: _openDownloads,
+                  icon: const Icon(Icons.downloading_rounded, size: 18),
+                  label: Text(activeCount > 0 ? '下载队列 ($activeCount)' : '下载队列'),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReleaseResults(BuildContext context, AppLayoutSpec layout) {
+    final useGrid = MediaQuery.sizeOf(context).width >= 900;
+    if (!useGrid) {
+      return ListView.separated(
+        controller: _scrollController,
+        padding: EdgeInsets.fromLTRB(
+          layout.pageGutter,
+          AppSpacing.xs,
+          layout.pageGutter,
+          AppSpacing.xl,
+        ),
+        itemCount: _releases.length + (_hasMore ? 1 : 0),
+        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+        itemBuilder: (context, index) {
+          if (index >= _releases.length) return _buildLoadMoreButton();
+          final release = _releases[index];
+          return _ReleaseCard(
+            release: release,
+            onTap: () => unawaited(_openRelease(release)),
+          );
+        },
+      );
+    }
+
+    return CustomScrollView(
+      controller: _scrollController,
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            layout.pageGutter,
+            AppSpacing.xs,
+            layout.pageGutter,
+            AppSpacing.sm,
+          ),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisExtent: 98,
+              crossAxisSpacing: AppSpacing.sm,
+              mainAxisSpacing: AppSpacing.sm,
+            ),
+            delegate: SliverChildBuilderDelegate((context, index) {
+              final release = _releases[index];
+              return _ReleaseCard(
+                release: release,
+                onTap: () => unawaited(_openRelease(release)),
+              );
+            }, childCount: _releases.length),
+          ),
+        ),
+        if (_hasMore)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+              child: _buildLoadMoreButton(),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildLoadMoreButton() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      child: Center(
+        child: OutlinedButton.icon(
+          onPressed: _loadingMore ? null : _loadMore,
+          icon: _loadingMore
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.expand_more_rounded),
+          label: Text(_loadingMore ? '正在加载更多...' : '加载更多'),
         ),
       ),
     );

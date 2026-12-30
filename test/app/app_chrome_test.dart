@@ -96,13 +96,19 @@ void main() {
 
       NavigationRail rail() =>
           tester.widget<NavigationRail>(find.byType(NavigationRail));
-      expect(rail().selectedIndex, _index(AppDestination.projects));
+      expect(rail().selectedIndex, _index(AppDestination.library));
 
-      await tester.tap(find.text('音乐库').first);
+      await tester.tap(find.text('发现').first);
       await tester.pumpAndSettle();
 
-      expect(find.text('页面 ${Routes.library}'), findsOneWidget);
-      expect(rail().selectedIndex, _index(AppDestination.library));
+      expect(find.text('页面 ${Routes.discover}'), findsOneWidget);
+      expect(rail().selectedIndex, _index(AppDestination.discover));
+
+      await tester.tap(find.text('工程').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('页面 ${Routes.dashboard}'), findsOneWidget);
+      expect(rail().selectedIndex, _index(AppDestination.projects));
 
       await tester.tap(find.text('设置').first);
       await tester.pumpAndSettle();

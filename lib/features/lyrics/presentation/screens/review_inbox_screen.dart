@@ -46,13 +46,22 @@ class ReviewInboxScreen extends StatefulWidget {
   /// service locator together with the lyric editor (Phase 4.2).
   final ProjectRepository projectRepository;
 
-  const ReviewInboxScreen({super.key, required this.projectRepository});
+  /// Moves a proofreading project to trash (or deletes it when no trash
+  /// service is supplied) without touching the user's original music file.
+  final Future<bool> Function(ProjectManifest project)? onDeleteProject;
+
+  const ReviewInboxScreen({
+    super.key,
+    required this.projectRepository,
+    this.onDeleteProject,
+  });
 
   /// Title of the desktop inbox. The phone's 歌词 page is a screen of its
   /// own since D-058: a phone cannot run recognition.
   static const String inboxTitle = '校对';
 
   static const String markAllReviewedLabel = '全部标为已复核';
+  static const String deleteProjectLabel = '删除此校对工程';
   static const String moreActionsTooltip = '更多操作';
   static const String openEditorHint = '打开歌词校对';
   static const String savingLabel = '正在保存复核标记';
@@ -215,6 +224,39 @@ class _ReviewInboxScreenState extends State<ReviewInboxScreen> {
     }
   }
 
+  Future<void> _deleteProject(ReviewInboxEntry entry) async {
+    final project = entry.project;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _DeleteReviewProjectDialog(project: project),
+    );
+    if (confirmed != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _savingProjectId = project.id);
+    var deleted = false;
+    try {
+      final deleter = widget.onDeleteProject;
+      if (deleter != null) {
+        deleted = await deleter(project);
+      } else {
+        await _projects.deleteProject(project.id);
+        deleted = true;
+      }
+    } catch (_) {
+      deleted = false;
+    }
+    if (!mounted) return;
+    setState(() => _savingProjectId = null);
+    if (deleted) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('已删除校对工程「${project.name}」（原音频文件不受影响）')),
+      );
+      _reload();
+    } else {
+      messenger.showSnackBar(const SnackBar(content: Text('删除校对工程失败，请稍后再试')));
+    }
+  }
+
   SnackBar _resultSnackBar(ProjectManifest project, BulkReviewResult? result) {
     if (result == null) {
       return const SnackBar(content: Text(ReviewInboxScreen.saveFailedMessage));
@@ -341,6 +383,7 @@ class _ReviewInboxScreenState extends State<ReviewInboxScreen> {
         onTap: () => _openEditor(entry.project),
         saving: _savingProjectId == entry.project.id,
         onMarkAllReviewed: _busy ? null : () => _markAllReviewed(entry),
+        onDelete: _busy ? null : () => _deleteProject(entry),
       ),
     );
 
@@ -453,8 +496,11 @@ class _ReviewInboxTile extends StatelessWidget {
     required this.entry,
     required this.onTap,
     required this.onMarkAllReviewed,
+    required this.onDelete,
     required this.saving,
   });
+
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -563,12 +609,14 @@ class _ReviewInboxTile extends StatelessWidget {
                   const SizedBox(width: AppSpacing.xs),
                   _Badge(label: '未评分 $unscored', color: AppColors.textTertiary),
                 ],
-                if (pending > 0) ...[
+                if (pending > 0 || onDelete != null) ...[
                   const SizedBox(width: AppSpacing.xs),
                   _TileMenu(
                     key: ValueKey('review-inbox:actions:${project.id}'),
+                    projectId: project.id,
                     saving: saving,
-                    onMarkAllReviewed: onMarkAllReviewed,
+                    onMarkAllReviewed: pending > 0 ? onMarkAllReviewed : null,
+                    onDelete: onDelete,
                   ),
                 ],
                 const SizedBox(width: AppSpacing.xs),
@@ -662,15 +710,19 @@ class _ReviewedToggle extends StatelessWidget {
 
 /// The per-project 更多操作 menu, or a spinner while its save runs.
 class _TileMenu extends StatelessWidget {
+  final String projectId;
   final bool saving;
   final VoidCallback? onMarkAllReviewed;
+  final VoidCallback? onDelete;
 
   static const double spinnerSize = 20;
 
   const _TileMenu({
     super.key,
+    required this.projectId,
     required this.saving,
     required this.onMarkAllReviewed,
+    required this.onDelete,
   });
 
   @override
@@ -690,20 +742,37 @@ class _TileMenu extends StatelessWidget {
         ),
       );
     }
-    final onSelected = onMarkAllReviewed;
+    final onMark = onMarkAllReviewed;
+    final onRemove = onDelete;
     return PopupMenuButton<VoidCallback>(
       tooltip: ReviewInboxScreen.moreActionsTooltip,
-      enabled: onSelected != null,
+      enabled: onMark != null || onRemove != null,
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: (action) => action(),
       itemBuilder: (context) => [
-        if (onSelected != null)
+        if (onMark != null)
           PopupMenuItem<VoidCallback>(
-            value: onSelected,
+            value: onMark,
             child: const ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.done_all_rounded),
               title: Text(ReviewInboxScreen.markAllReviewedLabel),
+            ),
+          ),
+        if (onRemove != null)
+          PopupMenuItem<VoidCallback>(
+            key: ValueKey('review-inbox:delete:$projectId'),
+            value: onRemove,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: AppColors.errorText,
+              ),
+              title: Text(
+                ReviewInboxScreen.deleteProjectLabel,
+                style: TextStyle(color: AppColors.errorText),
+              ),
             ),
           ),
       ],
@@ -747,6 +816,37 @@ class _MarkAllReviewedDialog extends StatelessWidget {
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
           child: const Text(ReviewInboxScreen.markAllReviewedLabel),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteReviewProjectDialog extends StatelessWidget {
+  final ProjectManifest project;
+
+  const _DeleteReviewProjectDialog({required this.project});
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('删除此校对工程？'),
+      content: Text(
+        '将把「${project.name}」的校对工程移入回收站（不会删除原始音乐文件）。'
+        '若识别结果不准确，可直接删除后重新获取或识别。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.error,
+            foregroundColor: AppColors.bgBase,
+          ),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('删除校对工程'),
         ),
       ],
     );

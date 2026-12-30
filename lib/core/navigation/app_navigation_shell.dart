@@ -118,7 +118,7 @@ class AppNavigationRail extends StatefulWidget {
   });
 
   static const double collapsedWidth = 88;
-  static const double extendedWidth = 200;
+  static const double extendedWidth = 212;
 
   /// Space above the first destination.
   static const double topInset = 12;
@@ -143,10 +143,9 @@ class _AppNavigationRailState extends State<AppNavigationRail>
     // places (decision D-042). Absent when the app has no appearance
     // controller, as in most widget tests.
     final appearance = AppAppearanceScope.maybeOf(context);
-    // The global search sits above the places and the shortcut panel by the
-    // theme button (D-065); both only where the app shell offers them.
+    // The global search sits above the places; keyboard shortcuts live in
+    // Settings so the left sidebar stays focused on listening and navigation.
     final search = AppChromeScope.searchOf(context);
-    final shortcuts = AppChromeScope.shortcutsOf(context);
     final platform = Theme.of(context).platform;
     return SizedBox(
       width: extended
@@ -159,15 +158,17 @@ class _AppNavigationRailState extends State<AppNavigationRail>
           child: Column(
             children: [
               Expanded(child: _rail(selected, extended, search, platform)),
-              if (shortcuts != null)
-                IconButton(
-                  key: AppNavigationRail.shortcutsKey,
-                  tooltip: AppCommandKeys.hint(
-                    '快捷键',
-                    AppCommandKeys.withCommand('/', platform),
+              if (appearance != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
                   ),
-                  onPressed: shortcuts,
-                  icon: const Icon(Icons.keyboard_outlined),
+                  child: Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: AppColors.borderSubtle,
+                  ),
                 ),
               if (appearance != null)
                 Padding(

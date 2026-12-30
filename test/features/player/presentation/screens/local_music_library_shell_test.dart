@@ -392,4 +392,44 @@ void main() {
       expect(LocalMusicLibraryShell.targetFor(Routes.home), isNull);
     });
   });
+
+  testWidgets('desktop wide library strip shows 歌单下载 quick entry', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    String? pushedRoute;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LocalMusicLibraryShell(
+          sections: const [
+            Text('歌曲页'),
+            Text('艺人页'),
+            Text('专辑页'),
+            Text('收藏页'),
+            Text('歌单页'),
+          ],
+        ),
+        onGenerateRoute: (settings) {
+          pushedRoute = settings.name;
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const Scaffold(body: Text('发现页')),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(LocalMusicLibraryShell.discoverDownloadButtonKey);
+    expect(button, findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(pushedRoute, '${Routes.discover}?action=playlist-download');
+  });
 }

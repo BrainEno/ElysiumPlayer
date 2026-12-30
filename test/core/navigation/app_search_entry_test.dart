@@ -83,17 +83,18 @@ void main() {
       shortcuts: shortcuts,
     );
 
-    testWidgets('a collapsed rail has a search icon above the places', (
-      tester,
-    ) async {
-      await pumpAt(tester, rail(), const Size(1000, 900));
-      final search = find.byKey(AppNavigationRail.searchKey);
-      expect(search, findsOneWidget);
-      expect(find.byTooltip('搜索（Ctrl+K）'), findsOneWidget);
-      await tester.tap(search);
-      await tester.tap(find.byKey(AppNavigationRail.shortcutsKey));
-      expect(calls, ['search', 'shortcuts']);
-    });
+    testWidgets(
+      'a collapsed rail has a search icon and keeps shortcuts in settings',
+      (tester) async {
+        await pumpAt(tester, rail(), const Size(1000, 900));
+        final search = find.byKey(AppNavigationRail.searchKey);
+        expect(search, findsOneWidget);
+        expect(find.byTooltip('搜索（Ctrl+K）'), findsOneWidget);
+        expect(find.byKey(AppNavigationRail.shortcutsKey), findsNothing);
+        await tester.tap(search);
+        expect(calls, ['search']);
+      },
+    );
 
     testWidgets('an extended rail has a search field with its keys', (
       tester,

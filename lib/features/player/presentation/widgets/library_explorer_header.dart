@@ -279,7 +279,7 @@ class LibraryExplorerHeader extends StatelessWidget {
         return Padding(
           padding: EdgeInsets.fromLTRB(
             layout.pageGutter,
-            AppSpacing.md,
+            wide ? AppSpacing.sm : AppSpacing.md,
             layout.pageGutter,
             AppSpacing.xs,
           ),
@@ -289,9 +289,9 @@ class LibraryExplorerHeader extends StatelessWidget {
               if (wide)
                 Row(
                   children: [
-                    Expanded(child: search),
-                    const SizedBox(width: AppSpacing.lg),
-                    Expanded(child: toolbar),
+                    Expanded(flex: 5, child: search),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(flex: 4, child: toolbar),
                   ],
                 )
               else ...[
@@ -299,7 +299,7 @@ class LibraryExplorerHeader extends StatelessWidget {
                 const SizedBox(height: AppSpacing.md),
                 toolbar,
               ],
-              const SizedBox(height: AppSpacing.md),
+              SizedBox(height: wide ? AppSpacing.sm : AppSpacing.md),
               chips,
               const SizedBox(height: AppSpacing.sm),
               counts,

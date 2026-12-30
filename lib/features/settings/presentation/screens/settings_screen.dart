@@ -157,6 +157,34 @@ class SettingsScreen extends StatelessWidget {
                             smokeTestService: dependencies.smokeTestService,
                           ),
                         ],
+                        if (recognition &&
+                            dependencies.openKeyboardShortcuts != null) ...[
+                          const SizedBox(height: AppSpacing.xl),
+                          const SettingsGroupLabel(
+                            key: ValueKey('settings-group:shortcuts'),
+                            label: '键盘与效率',
+                          ),
+                          SettingsSectionCard(
+                            icon: Icons.keyboard_outlined,
+                            title: '键盘快捷键',
+                            subtitle: '查看播放控制、全局搜索与歌词校对快捷键（也可随时按 Ctrl+/ 或 ⌘/）',
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                key: const ValueKey('settings-open-shortcuts'),
+                                onPressed: () =>
+                                    dependencies.openKeyboardShortcuts!(
+                                      context,
+                                    ),
+                                icon: const Icon(
+                                  Icons.keyboard_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('查看快捷键'),
+                              ),
+                            ),
+                          ),
+                        ],
                         // The checklist of the desktop dashboard (D-070) or
                         // of the phone's 听歌 page (D-071).
                         if (showGettingStarted != null) ...[
