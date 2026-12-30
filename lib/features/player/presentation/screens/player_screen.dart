@@ -135,6 +135,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       playback: _previewPlayback(project),
       choice: choice,
       tagReader: widget.dependencies.songTagReader,
+      onFallbackToLocalAsr: AppCapabilities.lyricWorkbench
+          ? () => _openLyricEditor(project)
+          : null,
     );
     if (!mounted || saved == null || _activeProjectId != project.id) return;
     setState(() => _loadProject(project.id));
@@ -622,6 +625,7 @@ class _PlayerWorkspace extends StatelessWidget {
       onLyricTap: onLyricTap,
       onOpenFullScreenKtv: onOpenFullScreenKtv,
       onOpenLyricEditor: onOpenLyricEditor,
+      onRecognizeLocally: onOpenLyricEditor,
       onAddLyrics: onAddLyrics,
       onlineLyricsAvailable: onlineLyricsAvailable,
     );
