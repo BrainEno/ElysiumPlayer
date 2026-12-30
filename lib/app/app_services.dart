@@ -62,6 +62,7 @@ import '../features/player/data/services/record_soloud_ktv_microphone_service.da
 import '../features/player/data/services/just_audio_player_service.dart';
 import '../features/player/data/services/library_metadata_playback_session_service.dart';
 import '../features/player/data/services/local_audio_library_import_service.dart';
+import '../features/player/data/services/playlist_cover_storage.dart';
 import '../features/player/data/services/pure_dart_embedded_audio_metadata_reader.dart';
 import '../features/player/data/services/remote_rebinding_playback_session_service.dart';
 import '../features/player/domain/repositories/local_media_collection_repository.dart';
@@ -73,6 +74,7 @@ import '../features/player/domain/services/audio_library_import_service.dart';
 import '../features/player/domain/services/audio_path_canonicalizer.dart';
 import '../features/player/domain/services/audio_preview_service.dart';
 import '../features/player/domain/services/media_import_service.dart';
+import '../features/player/domain/services/playlist_cover_storage.dart';
 import '../features/player/domain/services/audio_player_service.dart';
 import '../features/player/domain/services/ktv_microphone_service.dart';
 import '../features/player/domain/services/ktv_recording_service.dart';
@@ -217,6 +219,8 @@ class AppServices {
   late final WatchedRootsStore watchedRootsStore;
   late final WatchedFolderSyncEngine watchedFolderSyncEngine;
   late final LocalMediaCollectionRepository localMediaCollectionRepository;
+  final PlaylistCoverStorage playlistCoverStorage =
+      const FilePlaylistCoverStorage();
   late final LocalMediaMetadataRepository localMediaMetadataRepository;
   late final LocalMediaRelinkService localMediaRelinkService;
   late final LyricFileImportService lyricFileImportService;

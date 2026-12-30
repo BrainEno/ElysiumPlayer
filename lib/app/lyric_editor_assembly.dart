@@ -80,9 +80,7 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     songTagReader: readAudioFileSongTags,
     outcomeJournal: buildOnlineLyricDiagnostics().outcomeJournal,
     agentMcp: buildAgentMcpService(services),
-    retranscriber: (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
-        ? _AppProjectLyricRetranscriber(services)
-        : null,
+    retranscriber: buildProjectLyricRetranscriber(services),
     isCorruptedStemFile: isCorruptedStemWavSync,
     pickOnlineLyrics: _buildOnlineLyricsReplacementPicker(services),
     multiformatLyricExport: services.multiformatLyricExportService,
@@ -220,6 +218,17 @@ OnlineLyricsReplacementPicker _buildOnlineLyricsReplacementPicker(
       document: picked.result.document,
     );
   };
+}
+
+/// Builds the desktop-only full-song local ASR retranscriber shared by the
+/// lyric editor and the player's no-lyrics / online-fallback flows (#614).
+ProjectLyricRetranscriber? buildProjectLyricRetranscriber(
+  AppServices services,
+) {
+  if (!(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+    return null;
+  }
+  return _AppProjectLyricRetranscriber(services);
 }
 
 class _AppProjectLyricRetranscriber implements ProjectLyricRetranscriber {

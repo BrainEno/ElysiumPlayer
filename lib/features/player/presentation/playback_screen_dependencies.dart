@@ -1,6 +1,7 @@
 import '../../lyrics/domain/online/song_lyrics_lookup.dart';
 import '../../lyrics/domain/online/song_tags.dart';
 import '../../lyrics/domain/services/lyric_file_import_service.dart';
+import '../../lyrics/domain/services/project_lyric_retranscription.dart';
 import '../../project/domain/repositories/project_repository.dart';
 import '../domain/repositories/local_media_collection_repository.dart';
 import '../domain/repositories/local_media_metadata_repository.dart';
@@ -45,6 +46,10 @@ class PlayerScreenDependencies {
   /// project is named after a recording (D-055).
   final SongTagReader? songTagReader;
 
+  /// Runs desktop local ASR recognition directly on the current project when
+  /// the song has no lyrics or online lookup fails (#614); null on mobile.
+  final ProjectLyricRetranscriber? lyricRetranscriber;
+
   const PlayerScreenDependencies({
     required this.projectRepository,
     required this.audioPlayer,
@@ -53,6 +58,7 @@ class PlayerScreenDependencies {
     this.lyricFileImport,
     this.songLyricsLookup,
     this.songTagReader,
+    this.lyricRetranscriber,
   });
 
   /// The importer for pasted text and files, from either field.

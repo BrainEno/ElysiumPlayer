@@ -190,7 +190,7 @@ void main() {
         );
         await externalFile.writeAsBytes([0xFF, 0xD8, 0xFF, 0xD9]);
 
-        final storage = PlaylistCoverStorage(rootDirectory: directory);
+        final storage = FilePlaylistCoverStorage(rootDirectory: directory);
         final importedPath = await storage.importCover(
           playlistId: 'pl_test_1',
           sourcePath: externalFile.path,

@@ -22,6 +22,7 @@ import '../playback_screen_dependencies.dart';
 import '../widgets/ktv_entry_sheet.dart';
 import '../widgets/lyrics_source_sheet.dart';
 import '../widgets/project_player_transport.dart';
+import '../widgets/player_local_asr_flow.dart';
 import '../widgets/player_lyrics_pane.dart';
 import '../widgets/reference_lyrics_view.dart';
 import '../widgets/song_lyrics_acquisition.dart';
@@ -55,6 +56,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// What the queue said about this project's song when it was last read:
   /// title, artist and lyric flag.
   String? _itemLabel;
+  bool _openingLyricEditor = false;
+  bool _recognizingLocally = false;
 
   @override
   void initState() {
@@ -113,9 +116,50 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ].join('\u0000');
 
   Future<void> _openLyricEditor(ProjectManifest project) async {
-    await Navigator.pushNamed(context, Routes.lyricEditorPath(project.id));
+    if (!mounted || _openingLyricEditor || _activeProjectId != project.id) {
+      return;
+    }
+    _openingLyricEditor = true;
+    try {
+      await Navigator.pushNamed(context, Routes.lyricEditorPath(project.id));
+    } finally {
+      _openingLyricEditor = false;
+    }
     if (!mounted || _activeProjectId != project.id) return;
     setState(() => _loadProject(project.id));
+  }
+
+  /// Runs local ASR directly on [project] without creating a duplicate project
+  /// or disturbing playback state, then refreshes the player if the user is
+  /// still on the same song (#614).
+  Future<void> _recognizeLyricsLocally(ProjectManifest project) async {
+    final retranscriber = widget.dependencies.lyricRetranscriber;
+    if (!mounted ||
+        retranscriber == null ||
+        _recognizingLocally ||
+        _activeProjectId != project.id) {
+      return;
+    }
+    _recognizingLocally = true;
+    try {
+      await runPlayerLocalAsrRecognition(
+        context: context,
+        project: project,
+        hasLines: project.hasLyrics,
+        retranscriber: retranscriber,
+        pauseAudio: () async {
+          if (_audioService.currentState.isPlaying) {
+            await _audioService.pause();
+          }
+        },
+        onCompleted: () async {
+          if (!mounted || _activeProjectId != project.id) return;
+          setState(() => _loadProject(project.id));
+        },
+      );
+    } finally {
+      _recognizingLocally = false;
+    }
   }
 
   /// 添加歌词 for a project without timed lyrics (D-054): fetch, paste or
@@ -126,6 +170,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   ) async {
     final importer = widget.dependencies.lyricsImporter;
     if (importer == null) return;
+    final canRecognizeLocally =
+        AppCapabilities.lyricWorkbench &&
+        widget.dependencies.lyricRetranscriber != null &&
+        project.audioAsset != null;
     final saved = await addLyricsToProject(
       context,
       project: project,
@@ -135,8 +183,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       playback: _previewPlayback(project),
       choice: choice,
       tagReader: widget.dependencies.songTagReader,
-      onFallbackToLocalAsr: AppCapabilities.lyricWorkbench
-          ? () => _openLyricEditor(project)
+      onFallbackToLocalAsr: canRecognizeLocally
+          ? () => unawaited(_recognizeLyricsLocally(project))
           : null,
     );
     if (!mounted || saved == null || _activeProjectId != project.id) return;
@@ -244,6 +292,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onOpenLyricEditor: AppCapabilities.lyricWorkbench
               ? () => _openLyricEditor(project)
               : null,
+          onRecognizeLocally:
+              AppCapabilities.lyricWorkbench &&
+                  widget.dependencies.lyricRetranscriber != null &&
+                  project.audioAsset != null
+              ? () => _recognizeLyricsLocally(project)
+              : null,
           onAddLyrics: canAddLyrics
               ? (choice) => _addLyrics(project, choice)
               : null,
@@ -297,6 +351,7 @@ class _PlayerContent extends StatefulWidget {
   final ImmersiveKtvDependencies immersiveKtv;
   final VoidCallback onInitialize;
   final Future<void> Function()? onOpenLyricEditor;
+  final Future<void> Function()? onRecognizeLocally;
 
   /// Opens 添加歌词; null when the project already has timed lyrics or the
   /// app has no importer. A null choice asks the user where from.
@@ -317,6 +372,7 @@ class _PlayerContent extends StatefulWidget {
     required this.immersiveKtv,
     required this.onInitialize,
     required this.onOpenLyricEditor,
+    required this.onRecognizeLocally,
     required this.onAddLyrics,
     required this.onlineLyricsAvailable,
     required this.onPlayPause,
@@ -550,6 +606,7 @@ class _PlayerContentState extends State<_PlayerContent> {
                       setState(() => _ktvMode = ktvMode && timedLyrics),
                   onOpenFullScreenKtv: timedLyrics ? _openFullScreenKtv : null,
                   onOpenLyricEditor: widget.onOpenLyricEditor,
+                  onRecognizeLocally: widget.onRecognizeLocally,
                   onAddLyrics: widget.onAddLyrics,
                   onlineLyricsAvailable: widget.onlineLyricsAvailable,
                 );
@@ -588,6 +645,7 @@ class _PlayerWorkspace extends StatelessWidget {
   final ValueChanged<bool> onModeChanged;
   final VoidCallback? onOpenFullScreenKtv;
   final Future<void> Function()? onOpenLyricEditor;
+  final Future<void> Function()? onRecognizeLocally;
   final ValueChanged<LyricsSourceChoice?>? onAddLyrics;
   final bool onlineLyricsAvailable;
 
@@ -607,6 +665,7 @@ class _PlayerWorkspace extends StatelessWidget {
     required this.onModeChanged,
     required this.onOpenFullScreenKtv,
     required this.onOpenLyricEditor,
+    required this.onRecognizeLocally,
     required this.onAddLyrics,
     required this.onlineLyricsAvailable,
   });
@@ -625,7 +684,7 @@ class _PlayerWorkspace extends StatelessWidget {
       onLyricTap: onLyricTap,
       onOpenFullScreenKtv: onOpenFullScreenKtv,
       onOpenLyricEditor: onOpenLyricEditor,
-      onRecognizeLocally: onOpenLyricEditor,
+      onRecognizeLocally: onRecognizeLocally,
       onAddLyrics: onAddLyrics,
       onlineLyricsAvailable: onlineLyricsAvailable,
     );
