@@ -27,6 +27,8 @@ LocalLibraryDependencies assembleLocalLibraryDependencies(
     mediaImport: services.mediaImportService,
     gettingStartedStore: services.gettingStartedStore,
     watchedFolderSyncEngine: services.watchedFolderSyncEngine,
+    playlistCoverStorage: services.playlistCoverStorage,
+    albumCoverSearchService: services.albumCoverSearchService,
   );
 }
 

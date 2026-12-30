@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../../core/layout/app_responsive.dart';
@@ -8,16 +10,16 @@ import '../../../../core/widgets/app_button_spinner.dart';
 import '../../domain/services/album_cover_search_service.dart';
 
 /// Opens the multi-source album cover search dialog (Douban Music, iTunes,
-/// MusicBrainz). Downloads the selected cover into a local file and returns
-/// that file path, or null when cancelled.
+/// MusicBrainz). Downloads the selected cover into a local temporary file and
+/// returns that file path, or null when cancelled.
 Future<String?> showAlbumCoverSearchDialog(
   BuildContext context, {
+  required AlbumCoverSearchService searchService,
   String? albumTitle,
   String? artistName,
   String? songTitle,
-  AlbumCoverSearchService? searchService,
 }) {
-  final initialQuery = AlbumCoverSearchService.buildInitialQuery(
+  final initialQuery = AlbumCoverSearchPolicy.buildInitialQuery(
     album: albumTitle,
     artist: artistName,
     title: songTitle,
@@ -26,6 +28,8 @@ Future<String?> showAlbumCoverSearchDialog(
     context: context,
     builder: (_) => AlbumCoverSearchDialog(
       initialQuery: initialQuery,
+      albumHint: albumTitle,
+      artistHint: artistName,
       searchService: searchService,
     ),
   );
@@ -34,12 +38,16 @@ Future<String?> showAlbumCoverSearchDialog(
 /// Dialog for searching, filtering, previewing, and downloading album cover art.
 class AlbumCoverSearchDialog extends StatefulWidget {
   final String initialQuery;
-  final AlbumCoverSearchService? searchService;
+  final String? albumHint;
+  final String? artistHint;
+  final AlbumCoverSearchService searchService;
 
   const AlbumCoverSearchDialog({
     super.key,
     required this.initialQuery,
-    this.searchService,
+    required this.searchService,
+    this.albumHint,
+    this.artistHint,
   });
 
   @override
@@ -47,7 +55,6 @@ class AlbumCoverSearchDialog extends StatefulWidget {
 }
 
 class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
-  late final AlbumCoverSearchService _service;
   late final TextEditingController _queryController;
   AlbumCoverSource? _selectedSource;
   AlbumCoverSearchResult? _result;
@@ -55,18 +62,27 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
   String? _downloadingId;
   String? _error;
 
+  /// Monotonic tokens to discard stale async search/download completions.
+  int _searchGeneration = 0;
+  int _downloadGeneration = 0;
+  bool _disposed = false;
+
   @override
   void initState() {
     super.initState();
-    _service = widget.searchService ?? AlbumCoverSearchService();
     _queryController = TextEditingController(text: widget.initialQuery);
     if (widget.initialQuery.trim().isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_search());
+      });
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _searchGeneration++;
+    _downloadGeneration++;
     _queryController.dispose();
     super.dispose();
   }
@@ -74,16 +90,26 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
   Future<void> _search() async {
     final query = _queryController.text.trim();
     if (query.isEmpty) {
-      setState(() => _error = '请输入专辑名或艺人名');
+      _searchGeneration++;
+      setState(() {
+        _loading = false;
+        _error = '请输入专辑名或艺人名';
+      });
       return;
     }
+
+    final requestId = ++_searchGeneration;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final result = await _service.search(query);
-      if (!mounted) return;
+      final result = await widget.searchService.search(
+        query,
+        artistHint: widget.artistHint,
+        albumHint: widget.albumHint,
+      );
+      if (_disposed || !mounted || requestId != _searchGeneration) return;
       setState(() {
         _result = result;
         _loading = false;
@@ -92,7 +118,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
         }
       });
     } catch (error) {
-      if (!mounted) return;
+      if (_disposed || !mounted || requestId != _searchGeneration) return;
       setState(() {
         _loading = false;
         _error = '搜索封面失败：$error';
@@ -102,21 +128,32 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
 
   Future<void> _selectCandidate(AlbumCoverCandidate candidate) async {
     if (_downloadingId != null) return;
+    final downloadId = ++_downloadGeneration;
     setState(() {
       _downloadingId = candidate.id;
       _error = null;
     });
     try {
-      final localPath = await _service.downloadCover(candidate);
-      if (!mounted) return;
+      final localPath = await widget.searchService.downloadCover(candidate);
+      if (_disposed || !mounted || downloadId != _downloadGeneration) {
+        // Dialog was closed or cancelled while downloading: clean up orphan.
+        unawaited(widget.searchService.deleteTemporaryCover(localPath));
+        return;
+      }
       Navigator.of(context).pop(localPath);
     } catch (error) {
-      if (!mounted) return;
+      if (_disposed || !mounted || downloadId != _downloadGeneration) return;
       setState(() {
         _downloadingId = null;
         _error = '下载封面失败：$error';
       });
     }
+  }
+
+  void _cancel() {
+    _searchGeneration++;
+    _downloadGeneration++;
+    Navigator.of(context).pop();
   }
 
   List<AlbumCoverCandidate> get _filteredCandidates {
@@ -156,7 +193,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                     key: const ValueKey('album-cover-search-field'),
                     controller: _queryController,
                     textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _search(),
+                    onSubmitted: (_) => unawaited(_search()),
                     decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search_rounded),
                       hintText: '输入专辑名 + 艺人名（如：范特西 周杰伦）',
@@ -167,7 +204,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                 const SizedBox(width: AppSpacing.sm),
                 FilledButton(
                   key: const ValueKey('album-cover-search-submit'),
-                  onPressed: _loading ? null : _search,
+                  onPressed: () => unawaited(_search()),
                   child: _loading
                       ? const AppButtonSpinner(size: 16)
                       : const Text('搜索'),
@@ -208,13 +245,13 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                 _error!,
                 style: Theme.of(
                   context,
-                ).textTheme.bodySmall?.copyWith(color: AppColors.error),
+                ).textTheme.bodySmall?.copyWith(color: AppColors.errorText),
               ),
             ],
             const SizedBox(height: AppSpacing.sm),
             SizedBox(
               height: bodyHeight,
-              child: _loading
+              child: _loading && filtered.isEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : filtered.isEmpty
                   ? Center(
@@ -243,7 +280,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                           candidate: candidate,
                           downloading: busy,
                           disabled: _downloadingId != null && !busy,
-                          onTap: () => _selectCandidate(candidate),
+                          onTap: () => unawaited(_selectCandidate(candidate)),
                         );
                       },
                     ),
@@ -253,9 +290,8 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _downloadingId != null
-              ? null
-              : () => Navigator.of(context).pop(),
+          key: const ValueKey('album-cover-search-cancel'),
+          onPressed: _cancel,
           child: const Text('取消'),
         ),
       ],
@@ -279,6 +315,13 @@ class _CoverCandidateTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final previewUri = AlbumCoverSearchPolicy.tryParseAllowedImageUri(
+      candidate.previewUrl,
+    );
+    final previewHeaders = previewUri == null
+        ? null
+        : AlbumCoverSearchPolicy.headersForUri(previewUri);
+
     return Material(
       color: AppColors.bgSurface,
       borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
@@ -296,8 +339,8 @@ class _CoverCandidateTile extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     AppArtwork(
-                      remoteUri: Uri.tryParse(candidate.previewUrl),
-                      remoteHeaders: candidate.headers,
+                      remoteUri: previewUri,
+                      remoteHeaders: previewHeaders,
                       borderRadius: AppSpacing.radiusSmall,
                     ),
                     Positioned(
@@ -342,7 +385,7 @@ class _CoverCandidateTile extends StatelessWidget {
                 ),
               ),
               Text(
-                candidate.artist.isEmpty ? '未知艺人' : candidate.artist,
+                candidate.subtitleLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.labelSmall?.copyWith(

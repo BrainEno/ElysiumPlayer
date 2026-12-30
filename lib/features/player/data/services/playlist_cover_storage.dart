@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../domain/services/playlist_cover_storage.dart';
+
 /// Persists user-picked playlist cover images inside app storage so moving or
 /// deleting the original download never breaks a playlist's custom artwork.
-class PlaylistCoverStorage {
+class FilePlaylistCoverStorage extends PlaylistCoverStorage {
   final Directory? rootDirectory;
 
-  const PlaylistCoverStorage({this.rootDirectory});
+  const FilePlaylistCoverStorage({this.rootDirectory});
 
   static String _join(List<String> parts) {
     final sep = Platform.pathSeparator;
@@ -51,6 +53,7 @@ class PlaylistCoverStorage {
   }
 
   /// Copies [sourcePath] into managed cover storage and returns the saved path.
+  @override
   Future<String> importCover({
     required String playlistId,
     required String sourcePath,
@@ -75,6 +78,7 @@ class PlaylistCoverStorage {
   }
 
   /// Deletes a previously imported cover if it lives inside managed storage.
+  @override
   Future<void> deleteManagedCoverIfOwned(String? coverPath) async {
     final trimmed = coverPath?.trim();
     if (trimmed == null || trimmed.isEmpty) return;

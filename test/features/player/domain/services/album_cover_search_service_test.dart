@@ -1,14 +1,62 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/player/domain/services/album_cover_search_service.dart';
 
+/// Minimal valid 1x1 PNG (67 bytes: signature + IHDR + IDAT + IEND).
+List<int> validPngBytes() => const [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // signature
+  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR len + type
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1x1
+  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, // IHDR rest + CRC
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+/// Minimal structurally valid JPEG (SOI + APP0 JFIF + payload + EOI).
+List<int> validJpegBytes() => const [
+  0xFF,
+  0xD8,
+  0xFF,
+  0xE0,
+  0x00,
+  0x10,
+  0x4A,
+  0x46,
+  0x49,
+  0x46,
+  0x00,
+  0x01,
+  0x01,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0xFF,
+  0xD9,
+];
+
+/// Minimal structurally valid WebP (RIFF + size + WEBP + VP8 ).
+List<int> validWebpBytes() => const [
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, // RIFF + size 16
+  0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20, // WEBP + VP8
+  0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// Minimal structurally valid GIF89a (1x1 + trailer).
+List<int> validGifBytes() => const [
+  0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+  0x01, 0x00, 0x01, 0x00, // 1x1
+  0x80, 0x00, 0x00, 0x3B, // flags + trailer
+];
+
 void main() {
-  group('AlbumCoverSearchService.buildInitialQuery', () {
+  group('AlbumCoverSearchPolicy.buildInitialQuery', () {
     test('prefers album plus artist when both exist', () {
       expect(
-        AlbumCoverSearchService.buildInitialQuery(
+        AlbumCoverSearchPolicy.buildInitialQuery(
           album: '范特西',
           artist: '周杰伦',
           title: '爱在西元前',
@@ -19,7 +67,7 @@ void main() {
 
     test('falls back to title when album is blank', () {
       expect(
-        AlbumCoverSearchService.buildInitialQuery(
+        AlbumCoverSearchPolicy.buildInitialQuery(
           album: '  ',
           artist: '周杰伦',
           title: '七里香',
@@ -30,7 +78,7 @@ void main() {
 
     test('avoids duplicating artist already present in title', () {
       expect(
-        AlbumCoverSearchService.buildInitialQuery(
+        AlbumCoverSearchPolicy.buildInitialQuery(
           album: '',
           artist: 'The Doors',
           title: 'The Doors - Roadhouse Blues',
@@ -40,16 +88,194 @@ void main() {
     });
   });
 
-  group('AlbumCoverSearchService URL & parsers', () {
+  group('AlbumCoverSearchPolicy URL & header security', () {
+    test('accepts allowlisted HTTPS search and image hosts on port 443', () {
+      expect(
+        AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('https://music.douban.com/j/subject_suggest?q=test'),
+          isImageRequest: false,
+        ).host,
+        'music.douban.com',
+      );
+      expect(
+        AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('https://img1.doubanio.com/view/subject/l/public/s1.jpg'),
+          isImageRequest: true,
+        ).host,
+        'img1.doubanio.com',
+      );
+      expect(
+        AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('https://ia801.us.archive.org/12/items/mbid/cover.jpg'),
+          isImageRequest: true,
+        ).host,
+        'ia801.us.archive.org',
+      );
+    });
+
+    test('rejects non-HTTPS, non-443 ports, userinfo, and unknown hosts', () {
+      expect(
+        () => AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('http://img1.doubanio.com/s1.jpg'),
+          isImageRequest: true,
+        ),
+        throwsA(
+          isA<AlbumCoverSearchException>().having(
+            (e) => e.kind,
+            'kind',
+            AlbumCoverErrorKind.invalidUrl,
+          ),
+        ),
+      );
+      expect(
+        () => AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('https://img1.doubanio.com:8443/s1.jpg'),
+          isImageRequest: true,
+        ),
+        throwsA(
+          isA<AlbumCoverSearchException>().having(
+            (e) => e.kind,
+            'kind',
+            AlbumCoverErrorKind.invalidUrl,
+          ),
+        ),
+      );
+      expect(
+        () => AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('https://evil.example.com/cover.jpg'),
+          isImageRequest: true,
+        ),
+        throwsA(
+          isA<AlbumCoverSearchException>().having(
+            (e) => e.kind,
+            'kind',
+            AlbumCoverErrorKind.disallowedHost,
+          ),
+        ),
+      );
+      expect(
+        () => AlbumCoverSearchPolicy.validateUri(
+          Uri.parse('https://127.0.0.1/cover.jpg'),
+          isImageRequest: true,
+        ),
+        throwsA(
+          isA<AlbumCoverSearchException>().having(
+            (e) => e.kind,
+            'kind',
+            AlbumCoverErrorKind.disallowedHost,
+          ),
+        ),
+      );
+    });
+
+    test('scopes Douban Referer strictly to Douban hosts', () {
+      final douban = AlbumCoverSearchPolicy.headersForUri(
+        Uri.parse('https://img1.doubanio.com/lpic/s1.jpg'),
+      );
+      final itunes = AlbumCoverSearchPolicy.headersForUri(
+        Uri.parse('https://is1-ssl.mzstatic.com/image/1000x1000bb.jpg'),
+      );
+      final archive = AlbumCoverSearchPolicy.headersForUri(
+        Uri.parse('https://ia801.us.archive.org/items/cover.jpg'),
+      );
+
+      expect(douban['Referer'], 'https://music.douban.com/');
+      expect(itunes.containsKey('Referer'), isFalse);
+      expect(archive.containsKey('Referer'), isFalse);
+    });
+  });
+
+  group('AlbumCoverSearchPolicy image validation', () {
+    test('accepts valid PNG, JPEG, WebP, and GIF payloads', () {
+      expect(
+        AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          validPngBytes(),
+          contentType: 'image/png',
+        ),
+        ValidatedImageFormat.png,
+      );
+      expect(
+        AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          validJpegBytes(),
+          contentType: 'image/jpeg; charset=binary',
+        ),
+        ValidatedImageFormat.jpeg,
+      );
+      expect(
+        AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          validWebpBytes(),
+          contentType: 'image/webp',
+        ),
+        ValidatedImageFormat.webp,
+      );
+      expect(
+        AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          validGifBytes(),
+          contentType: 'image/gif',
+        ),
+        ValidatedImageFormat.gif,
+      );
+    });
+
+    test('rejects HTML, wrong Content-Type, SVG, and truncated images', () {
+      expect(
+        () => AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          utf8.encode('<html><body>404 Not Found</body></html>'),
+          contentType: 'text/html',
+        ),
+        throwsA(
+          isA<AlbumCoverSearchException>().having(
+            (e) => e.kind,
+            'kind',
+            AlbumCoverErrorKind.invalidImage,
+          ),
+        ),
+      );
+      expect(
+        () => AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          validPngBytes(),
+          contentType: 'text/html',
+        ),
+        throwsA(isA<AlbumCoverSearchException>()),
+      );
+      expect(
+        () => AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+          contentType: 'image/svg+xml',
+        ),
+        throwsA(isA<AlbumCoverSearchException>()),
+      );
+      // Truncated PNG (only 4 bytes) must fail.
+      expect(
+        () => AlbumCoverSearchPolicy.detectValidatedImageFormat(const [
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+        ], contentType: 'image/png'),
+        throwsA(isA<AlbumCoverSearchException>()),
+      );
+      // Truncated JPEG without EOI must fail.
+      expect(
+        () => AlbumCoverSearchPolicy.detectValidatedImageFormat(
+          List<int>.filled(32, 0x00)..setRange(0, 4, [0xFF, 0xD8, 0xFF, 0xE0]),
+          contentType: 'image/jpeg',
+        ),
+        throwsA(isA<AlbumCoverSearchException>()),
+      );
+    });
+  });
+
+  group('AlbumCoverSearchPolicy parsers, dedup & ranking', () {
     test('upgradeDoubanImageUrl promotes thumbnail paths to large cover', () {
       expect(
-        AlbumCoverSearchService.upgradeDoubanImageUrl(
+        AlbumCoverSearchPolicy.upgradeDoubanImageUrl(
           'https://img1.doubanio.com/view/subject/s/public/s12345.jpg',
         ),
         'https://img1.doubanio.com/view/subject/l/public/s12345.jpg',
       );
       expect(
-        AlbumCoverSearchService.upgradeDoubanImageUrl(
+        AlbumCoverSearchPolicy.upgradeDoubanImageUrl(
           'https://img1.doubanio.com/spic/s12345.jpg',
         ),
         'https://img1.doubanio.com/lpic/s12345.jpg',
@@ -57,158 +283,122 @@ void main() {
     });
 
     test(
-      'parseDoubanResponse extracts candidates with anti-hotlink headers',
+      'parsers filter disallowed URLs and extract year/edition metadata',
       () {
-        final raw = jsonEncode([
+        final doubanRaw = jsonEncode([
           {
             'id': '1401967',
             'title': '范特西',
             'sub_title': '周杰伦',
+            'year': '2001',
             'img':
                 'https://img1.doubanio.com/view/subject/s/public/s1401967.jpg',
           },
-          {'id': 'skip', 'title': '无封面', 'img': ''},
+          {
+            'id': 'bad-host',
+            'title': '恶意封面',
+            'img': 'https://evil.example.com/bad.jpg',
+          },
         ]);
+        final douban = AlbumCoverSearchPolicy.parseDoubanResponse(doubanRaw);
+        expect(douban, hasLength(1));
+        expect(douban.single.year, '2001');
+        expect(douban.single.subtitleLabel, '周杰伦 · 2001');
 
-        final items = AlbumCoverSearchService.parseDoubanResponse(raw);
-        expect(items, hasLength(1));
-        final first = items.single;
-        expect(first.id, 'douban:1401967');
-        expect(first.source, AlbumCoverSource.douban);
-        expect(first.title, '范特西');
-        expect(first.artist, '周杰伦');
-        expect(first.imageUrl, contains('/view/subject/l/public/'));
-        expect(first.headers['Referer'], 'https://music.douban.com/');
+        final itunesRaw = jsonEncode({
+          'results': [
+            {
+              'collectionId': 123456,
+              'collectionName': 'OK Computer',
+              'artistName': 'Radiohead',
+              'releaseDate': '1997-05-21T07:00:00Z',
+              'country': 'USA',
+              'artworkUrl100':
+                  'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
+            },
+          ],
+        });
+        final itunes = AlbumCoverSearchPolicy.parseItunesResponse(itunesRaw);
+        expect(itunes, hasLength(1));
+        expect(itunes.single.year, '1997');
+        expect(itunes.single.edition, 'USA');
+        expect(itunes.single.imageUrl, endsWith('1000x1000bb.jpg'));
+
+        final mbRaw = jsonEncode({
+          'releases': [
+            {
+              'id': 'abcd-1234',
+              'title': 'Loveless',
+              'date': '1991-11-04',
+              'country': 'GB',
+              'disambiguation': 'Remastered',
+              'artist-credit': [
+                {'name': 'my bloody valentine'},
+              ],
+            },
+            {'id': '../traversal', 'title': 'Invalid Release'},
+          ],
+        });
+        final mb = AlbumCoverSearchPolicy.parseMusicBrainzResponse(mbRaw);
+        expect(mb, hasLength(1));
+        expect(
+          mb.single.subtitleLabel,
+          'my bloody valentine · 1991 · GB · Remastered',
+        );
       },
     );
 
-    test('parseItunesResponse upgrades artwork to 1000x1000', () {
-      final raw = jsonEncode({
-        'results': [
-          {
-            'collectionId': 123456,
-            'collectionName': 'OK Computer',
-            'artistName': 'Radiohead',
-            'artworkUrl100': 'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
-          },
-        ],
-      });
-
-      final items = AlbumCoverSearchService.parseItunesResponse(raw);
-      expect(items, hasLength(1));
-      expect(items.single.id, 'itunes:123456');
-      expect(items.single.source, AlbumCoverSource.itunes);
-      expect(items.single.imageUrl, endsWith('1000x1000bb.jpg'));
-      expect(items.single.previewUrl, endsWith('400x400bb.jpg'));
-      expect(items.single.resolutionLabel, '1000×1000');
-    });
-
-    test('parseMusicBrainzResponse builds Cover Art Archive URLs', () {
-      final raw = jsonEncode({
-        'releases': [
-          {
-            'id': 'abcd-1234',
-            'title': 'Loveless',
-            'artist-credit': [
-              {'name': 'my bloody valentine'},
-            ],
-          },
-        ],
-      });
-
-      final items = AlbumCoverSearchService.parseMusicBrainzResponse(raw);
-      expect(items, hasLength(1));
-      expect(items.single.id, 'mb:abcd-1234');
-      expect(items.single.source, AlbumCoverSource.musicBrainz);
-      expect(items.single.artist, 'my bloody valentine');
-      expect(
-        items.single.imageUrl,
-        'https://coverartarchive.org/release/abcd-1234/front-500',
-      );
-      expect(items.single.resolutionLabel, '500×500');
-    });
-  });
-
-  group('AlbumCoverSearchService search & download', () {
-    test('keeps results from healthy sources when one source fails', () async {
-      final service = AlbumCoverSearchService(
-        httpGet: (uri, headers) async {
-          if (uri.host == 'music.douban.com') {
-            return const AlbumCoverHttpResponse(statusCode: 403, bodyBytes: []);
-          }
-          if (uri.host == 'itunes.apple.com') {
-            return AlbumCoverHttpResponse(
-              statusCode: 200,
-              bodyBytes: utf8.encode(
-                jsonEncode({
-                  'results': [
-                    {
-                      'collectionId': 7,
-                      'collectionName': '范特西',
-                      'artistName': '周杰伦',
-                      'artworkUrl100':
-                          'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
-                    },
-                  ],
-                }),
-              ),
-            );
-          }
-          return AlbumCoverHttpResponse(
-            statusCode: 200,
-            bodyBytes: utf8.encode(jsonEncode({'releases': []})),
-          );
-        },
-      );
-
-      final result = await service.search('范特西 周杰伦');
-
-      expect(result.candidates, hasLength(1));
-      expect(result.candidates.single.source, AlbumCoverSource.itunes);
-      expect(result.failedSources.keys, contains(AlbumCoverSource.douban));
-    });
-
-    test('downloadCover sends Douban Referer header and writes file', () async {
-      final tempDir = await Directory.systemTemp.createTemp('cover_dl_test_');
-      addTearDown(() async {
-        if (await tempDir.exists()) {
-          await tempDir.delete(recursive: true);
-        }
-      });
-
-      String? capturedReferer;
-      final service = AlbumCoverSearchService(
-        httpGet: (uri, headers) async {
-          capturedReferer = headers['Referer'];
-          return const AlbumCoverHttpResponse(
-            statusCode: 200,
-            bodyBytes: [0x89, 0x50, 0x4E, 0x47],
-            contentType: 'image/png',
-          );
-        },
-      );
-
-      final savedPath = await service.downloadCover(
-        const AlbumCoverCandidate(
-          id: 'douban:42',
-          source: AlbumCoverSource.douban,
+    test(
+      'deduplicates identical candidates and ranks exact album/artist first',
+      () {
+        const exact = AlbumCoverCandidate(
+          id: 'itunes:1',
+          source: AlbumCoverSource.itunes,
           title: '范特西',
           artist: '周杰伦',
-          imageUrl: 'https://img1.doubanio.com/view/subject/l/public/s42.jpg',
-          previewUrl: 'https://img1.doubanio.com/view/subject/s/public/s42.jpg',
-          headers: AlbumCoverSearchService.doubanHeaders,
-        ),
-        targetDirectory: tempDir,
-      );
+          imageUrl: 'https://is1-ssl.mzstatic.com/image/1000x1000bb.jpg',
+          previewUrl: 'https://is1-ssl.mzstatic.com/image/400x400bb.jpg',
+          width: 1000,
+          height: 1000,
+        );
+        const duplicateUrl = AlbumCoverCandidate(
+          id: 'itunes:1-dup',
+          source: AlbumCoverSource.itunes,
+          title: '范特西',
+          artist: '周杰伦',
+          imageUrl: 'https://is1-ssl.mzstatic.com/image/1000x1000bb.jpg',
+          previewUrl: 'https://is1-ssl.mzstatic.com/image/400x400bb.jpg',
+        );
+        const differentEdition = AlbumCoverCandidate(
+          id: 'mb:2',
+          source: AlbumCoverSource.musicBrainz,
+          title: '范特西',
+          artist: '周杰伦',
+          year: '2001',
+          edition: 'TW · Deluxe',
+          imageUrl: 'https://coverartarchive.org/release/abcd-1234/front-500',
+          previewUrl: 'https://coverartarchive.org/release/abcd-1234/front-250',
+        );
+        const unrelated = AlbumCoverCandidate(
+          id: 'douban:3',
+          source: AlbumCoverSource.douban,
+          title: 'Other Album',
+          artist: 'Someone Else',
+          imageUrl: 'https://img1.doubanio.com/lpic/s3.jpg',
+          previewUrl: 'https://img1.doubanio.com/spic/s3.jpg',
+        );
 
-      expect(capturedReferer, 'https://music.douban.com/');
-      expect(savedPath, endsWith('.png'));
-      expect(await File(savedPath).readAsBytes(), const [
-        0x89,
-        0x50,
-        0x4E,
-        0x47,
-      ]);
-    });
+        final ranked = AlbumCoverSearchPolicy.deduplicateAndRankCandidates(
+          const [unrelated, exact, duplicateUrl, differentEdition],
+          query: '范特西 周杰伦',
+          albumHint: '范特西',
+          artistHint: '周杰伦',
+        );
+
+        expect(ranked, hasLength(3));
+        expect(ranked.first.id, 'itunes:1');
+        expect(ranked.last.id, 'douban:3');
+      },
+    );
   });
 }

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/core/navigation/routes.dart';
 import 'package:lyric_forge_ktv/core/theme/app_theme.dart';
-import 'package:lyric_forge_ktv/features/player/data/services/playlist_cover_storage.dart';
+import 'package:lyric_forge_ktv/features/player/domain/services/playlist_cover_storage.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/local_media_library_entry.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/local_playlist.dart';
 import 'package:lyric_forge_ktv/features/player/domain/repositories/local_media_collection_repository.dart';

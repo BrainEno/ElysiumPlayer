@@ -125,6 +125,7 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
       session: widget.dependencies.playbackSession,
       projectRepository:
           widget.dependencies.lyricsImport.lyricsResolver.projectRepository,
+      albumCoverSearchService: widget.dependencies.albumCoverSearchService,
     );
   }
 

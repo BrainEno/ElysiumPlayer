@@ -9,7 +9,6 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_catalog_card.dart';
 import '../../../../core/widgets/app_loading_state.dart';
 import '../../../../core/widgets/undo_snack_bar.dart';
-import '../../data/services/playlist_cover_storage.dart';
 import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/models/local_playlist.dart';
@@ -266,6 +265,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     final playlist = await showCreateLocalPlaylistDialog(
       context,
       repository: _collections,
+      coverStorage: widget.dependencies.playlistCoverStorage,
     );
     if (playlist == null || !mounted) return;
     await _reload();
@@ -282,6 +282,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
       playlist,
       repository: _collections,
       firstTrackArtworkPath: firstArtwork,
+      coverStorage: widget.dependencies.playlistCoverStorage,
     );
     if (updated == null) return;
     await _reload();
@@ -289,10 +290,10 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
 
   Future<void> _clearPlaylistCover(LocalPlaylist playlist) async {
     await _withWork(() async {
-      await const PlaylistCoverStorage().deleteManagedCoverIfOwned(
+      await _collections.updatePlaylist(playlist.id, clearCoverImage: true);
+      await widget.dependencies.playlistCoverStorage?.deleteManagedCoverIfOwned(
         playlist.coverImagePath,
       );
-      await _collections.updatePlaylist(playlist.id, clearCoverImage: true);
       await _reload();
     });
   }

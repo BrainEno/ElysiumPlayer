@@ -445,6 +445,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
       session: widget.dependencies.playbackSession,
       projectRepository:
           widget.dependencies.lyricsImport.lyricsResolver.projectRepository,
+      albumCoverSearchService: widget.dependencies.albumCoverSearchService,
     );
     await _reload(showLoading: false);
   }

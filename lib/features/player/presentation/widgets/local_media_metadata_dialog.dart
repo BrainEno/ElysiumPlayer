@@ -11,6 +11,7 @@ import '../../../../core/widgets/app_button_spinner.dart';
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/repositories/local_media_metadata_repository.dart';
 import '../../../project/domain/repositories/project_repository.dart';
+import '../../domain/services/album_cover_search_service.dart';
 import '../../domain/services/media_file_names.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../../domain/services/song_info_update.dart';
@@ -22,6 +23,7 @@ Future<void> showLocalMediaMetadataDialog(
   required LocalMediaMetadataRepository repository,
   required PlaybackSessionService session,
   ProjectRepository? projectRepository,
+  AlbumCoverSearchService? albumCoverSearchService,
 }) {
   return showDialog<void>(
     context: context,
@@ -31,6 +33,7 @@ Future<void> showLocalMediaMetadataDialog(
       repository: repository,
       session: session,
       projectRepository: projectRepository,
+      albumCoverSearchService: albumCoverSearchService,
     ),
   );
 }
@@ -47,12 +50,17 @@ class LocalMediaMetadataDialog extends StatefulWidget {
   /// the new name (D-059); null leaves projects alone.
   final ProjectRepository? projectRepository;
 
+  /// Optional online album cover search service (#617); null hides the online
+  /// search button.
+  final AlbumCoverSearchService? albumCoverSearchService;
+
   const LocalMediaMetadataDialog({
     super.key,
     required this.item,
     required this.repository,
     required this.session,
     this.projectRepository,
+    this.albumCoverSearchService,
   });
 
   @override
@@ -70,6 +78,7 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
   LocalMediaMetadata? _stored;
   String? _previewArtworkPath;
   String? _newArtworkSource;
+  final Set<String> _downloadedTempCovers = <String>{};
   bool _removeArtwork = false;
   bool _loading = true;
   bool _saving = false;
@@ -132,13 +141,21 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
   }
 
   Future<void> _searchCoverOnline() async {
+    final service = widget.albumCoverSearchService;
+    if (service == null) return;
     final path = await showAlbumCoverSearchDialog(
       context,
+      searchService: service,
       albumTitle: _albumController.text,
       artistName: _artistController.text,
       songTitle: _titleController.text,
     );
-    if (path == null || path.isEmpty || !mounted) return;
+    if (path == null || path.isEmpty) return;
+    if (!mounted) {
+      unawaited(service.deleteTemporaryCover(path));
+      return;
+    }
+    _downloadedTempCovers.add(path);
     setState(() {
       _newArtworkSource = path;
       _previewArtworkPath = path;
@@ -155,6 +172,16 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
     });
   }
 
+  Future<void> _cleanupDownloadedTempCovers() async {
+    final service = widget.albumCoverSearchService;
+    if (service == null || _downloadedTempCovers.isEmpty) return;
+    final paths = _downloadedTempCovers.toList(growable: false);
+    _downloadedTempCovers.clear();
+    for (final path in paths) {
+      await service.deleteTemporaryCover(path);
+    }
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     final title = _nullable(_titleController.text);
@@ -168,20 +195,19 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
       _error = null;
     });
 
+    final previousArtwork = _stored?.artworkPath;
+    String? newlyImportedArtwork;
+
     try {
-      var artworkPath = _stored?.artworkPath;
+      String? targetArtworkPath = previousArtwork;
       if (_removeArtwork) {
-        await _repository.removeManagedArtwork(artworkPath);
-        artworkPath = null;
+        targetArtworkPath = null;
       } else if (_newArtworkSource != null) {
-        final previousArtwork = artworkPath;
-        artworkPath = await _repository.importArtwork(
+        newlyImportedArtwork = await _repository.importArtwork(
           sourcePath: widget.item.audioAsset.originalPath,
           imagePath: _newArtworkSource!,
         );
-        if (previousArtwork != null && previousArtwork != artworkPath) {
-          await _repository.removeManagedArtwork(previousArtwork);
-        }
+        targetArtworkPath = newlyImportedArtwork;
       }
 
       // Lyrics may have been linked while the dialog was open (or the copy
@@ -192,7 +218,7 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
         title: title,
         artist: _nullable(_artistController.text),
         album: _nullable(_albumController.text),
-        artworkPath: artworkPath,
+        artworkPath: targetArtworkPath,
         updatedAt: DateTime.now(),
         metadata: {
           ...?_stored?.metadata,
@@ -201,6 +227,24 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
         },
       );
       final saved = await _repository.save(metadata);
+
+      // Only delete the old managed artwork AFTER metadata persistence succeeds,
+      // and treat cleanup errors as non-fatal so the saved state stays intact.
+      final shouldDeleteOldArtwork =
+          previousArtwork != null &&
+          previousArtwork.isNotEmpty &&
+          (_removeArtwork ||
+              (newlyImportedArtwork != null &&
+                  newlyImportedArtwork != previousArtwork));
+      if (shouldDeleteOldArtwork) {
+        try {
+          await _repository.removeManagedArtwork(previousArtwork);
+        } catch (_) {
+          // Best-effort cleanup: metadata is already saved safely.
+        }
+      }
+
+      await _cleanupDownloadedTempCovers();
 
       await applySongInfoUpdate(
         saved: saved,
@@ -213,6 +257,15 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (error) {
+      // Save failed: roll back ONLY the newly imported copy and keep old cover.
+      if (newlyImportedArtwork != null &&
+          newlyImportedArtwork != previousArtwork) {
+        try {
+          await _repository.removeManagedArtwork(newlyImportedArtwork);
+        } catch (_) {
+          // Best-effort rollback cleanup.
+        }
+      }
       if (!mounted) return;
       setState(() {
         _saving = false;
@@ -297,7 +350,9 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
                       compact: compact,
                       saving: _saving,
                       onPick: _pickArtwork,
-                      onSearchOnline: _searchCoverOnline,
+                      onSearchOnline: widget.albumCoverSearchService == null
+                          ? null
+                          : _searchCoverOnline,
                       onClear: _previewArtworkPath == null
                           ? null
                           : _clearArtwork,
@@ -378,6 +433,7 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
 
   @override
   void dispose() {
+    unawaited(_cleanupDownloadedTempCovers());
     _titleController.dispose();
     _artistController.dispose();
     _albumController.dispose();
@@ -390,7 +446,7 @@ class _ArtworkEditor extends StatelessWidget {
   final bool compact;
   final bool saving;
   final VoidCallback onPick;
-  final VoidCallback onSearchOnline;
+  final VoidCallback? onSearchOnline;
   final VoidCallback? onClear;
 
   const _ArtworkEditor({
@@ -398,7 +454,7 @@ class _ArtworkEditor extends StatelessWidget {
     required this.compact,
     required this.saving,
     required this.onPick,
-    required this.onSearchOnline,
+    this.onSearchOnline,
     required this.onClear,
   });
 
@@ -435,15 +491,16 @@ class _ArtworkEditor extends StatelessWidget {
               icon: const Icon(Icons.image_outlined),
               label: Text(path == null ? '选择封面' : '更换封面'),
             ),
-            OutlinedButton.icon(
-              key: const ValueKey('metadata-dialog-search-cover-online'),
-              onPressed: saving ? null : onSearchOnline,
-              style: OutlinedButton.styleFrom(
-                minimumSize: Size(0, spec.minimumInteractiveExtent),
+            if (onSearchOnline != null)
+              OutlinedButton.icon(
+                key: const ValueKey('metadata-dialog-search-cover-online'),
+                onPressed: saving ? null : onSearchOnline,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: Size(0, spec.minimumInteractiveExtent),
+                ),
+                icon: const Icon(Icons.travel_explore_rounded),
+                label: const Text('在线搜索封面'),
               ),
-              icon: const Icon(Icons.travel_explore_rounded),
-              label: const Text('在线搜索封面'),
-            ),
             if (onClear != null)
               TextButton.icon(
                 onPressed: saving ? null : onClear,

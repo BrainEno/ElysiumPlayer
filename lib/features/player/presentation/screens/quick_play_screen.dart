@@ -422,6 +422,8 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
                       .lyricsImport
                       .lyricsResolver
                       .projectRepository,
+                  albumCoverSearchService:
+                      widget.dependencies.albumCoverSearchService,
                 ),
                 onLyrics: () async {
                   await importLyricsForLocalPlaybackItem(

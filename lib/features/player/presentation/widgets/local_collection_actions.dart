@@ -9,7 +9,7 @@ import '../../../../core/layout/app_responsive.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_tap_pulse.dart';
-import '../../data/services/playlist_cover_storage.dart';
+import '../../domain/services/playlist_cover_storage.dart';
 import '../../domain/models/local_playlist.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import 'local_store_integrity_banner.dart';
@@ -144,7 +144,7 @@ Future<String?> pickPlaylistCoverImageFile() async {
 Future<LocalPlaylist?> showCreateLocalPlaylistDialog(
   BuildContext context, {
   required LocalMediaCollectionRepository repository,
-  PlaylistCoverStorage coverStorage = const PlaylistCoverStorage(),
+  PlaylistCoverStorage? coverStorage,
   Future<String?> Function()? coverPicker,
 }) async {
   final collections = repository;
@@ -164,10 +164,12 @@ Future<LocalPlaylist?> showCreateLocalPlaylistDialog(
   final rawCover = draft.coverImagePath;
   if (rawCover == null || rawCover.isEmpty) return created;
   try {
-    final storedCover = await coverStorage.importCover(
-      playlistId: created.id,
-      sourcePath: rawCover,
-    );
+    final storedCover = coverStorage != null
+        ? await coverStorage.importCover(
+            playlistId: created.id,
+            sourcePath: rawCover,
+          )
+        : rawCover;
     return await collections.updatePlaylist(
       created.id,
       coverImagePath: storedCover,
@@ -182,7 +184,7 @@ Future<LocalPlaylist?> showEditLocalPlaylistDialog(
   LocalPlaylist playlist, {
   required LocalMediaCollectionRepository repository,
   String? firstTrackArtworkPath,
-  PlaylistCoverStorage coverStorage = const PlaylistCoverStorage(),
+  PlaylistCoverStorage? coverStorage,
   Future<String?> Function()? coverPicker,
 }) async {
   final collections = repository;
@@ -199,23 +201,33 @@ Future<LocalPlaylist?> showEditLocalPlaylistDialog(
   if (draft == null) return null;
   String? storedCoverPath;
   if (draft.coverImagePath != null && draft.coverImagePath!.isNotEmpty) {
-    storedCoverPath = await coverStorage.importCover(
-      playlistId: playlist.id,
-      sourcePath: draft.coverImagePath!,
-    );
-    await coverStorage.deleteManagedCoverIfOwned(playlist.coverImagePath);
-  } else if (draft.clearCover) {
-    await coverStorage.deleteManagedCoverIfOwned(playlist.coverImagePath);
+    storedCoverPath = coverStorage != null
+        ? await coverStorage.importCover(
+            playlistId: playlist.id,
+            sourcePath: draft.coverImagePath!,
+          )
+        : draft.coverImagePath!;
   }
 
-  return collections.updatePlaylist(
-    playlist.id,
-    name: draft.name,
-    description: draft.description,
-    clearDescription: draft.description.isEmpty,
-    coverImagePath: storedCoverPath,
-    clearCoverImage: draft.clearCover,
-  );
+  try {
+    final updated = await collections.updatePlaylist(
+      playlist.id,
+      name: draft.name,
+      description: draft.description,
+      clearDescription: draft.description.isEmpty,
+      coverImagePath: storedCoverPath,
+      clearCoverImage: draft.clearCover,
+    );
+    if (storedCoverPath != null || draft.clearCover) {
+      await coverStorage?.deleteManagedCoverIfOwned(playlist.coverImagePath);
+    }
+    return updated;
+  } catch (_) {
+    if (storedCoverPath != null) {
+      await coverStorage?.deleteManagedCoverIfOwned(storedCoverPath);
+    }
+    rethrow;
+  }
 }
 
 Future<LocalPlaylist?> showRenameLocalPlaylistDialog(

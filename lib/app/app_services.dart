@@ -48,6 +48,8 @@ import '../features/player/data/repositories/file_playback_session_store.dart';
 import '../features/player/data/services/default_playback_session_service.dart';
 import '../features/player/data/services/default_ab_loop_service.dart';
 import '../features/player/data/services/default_sleep_timer_service.dart';
+import '../features/player/data/services/http_album_cover_search_service.dart';
+import '../features/player/data/services/playlist_cover_storage.dart';
 import '../features/player/data/services/local_media_import_service.dart';
 import '../features/player/data/services/method_channel_media_audio_extractor.dart';
 import '../features/player/data/services/exclusive_audio_preview_service.dart';
@@ -69,7 +71,9 @@ import '../features/player/domain/repositories/local_media_library_repository.da
 import '../features/player/domain/repositories/local_media_metadata_repository.dart';
 import '../features/player/domain/repositories/play_history_repository.dart';
 import '../features/player/domain/repositories/playback_session_store.dart';
+import '../features/player/domain/services/album_cover_search_service.dart';
 import '../features/player/domain/services/audio_library_import_service.dart';
+import '../features/player/domain/services/playlist_cover_storage.dart';
 import '../features/player/domain/services/audio_path_canonicalizer.dart';
 import '../features/player/domain/services/audio_preview_service.dart';
 import '../features/player/domain/services/media_import_service.dart';
@@ -217,6 +221,8 @@ class AppServices {
   late final WatchedRootsStore watchedRootsStore;
   late final WatchedFolderSyncEngine watchedFolderSyncEngine;
   late final LocalMediaCollectionRepository localMediaCollectionRepository;
+  late final PlaylistCoverStorage playlistCoverStorage;
+  late final AlbumCoverSearchService albumCoverSearchService;
   late final LocalMediaMetadataRepository localMediaMetadataRepository;
   late final LocalMediaRelinkService localMediaRelinkService;
   late final LyricFileImportService lyricFileImportService;
@@ -334,6 +340,8 @@ class AppServices {
       scanner: const IoWatchedFolderFileScanner(),
     );
     localMediaCollectionRepository = FileLocalMediaCollectionRepository();
+    playlistCoverStorage = const FilePlaylistCoverStorage();
+    albumCoverSearchService = HttpAlbumCoverSearchService();
     audioLibraryImportService = LocalAudioLibraryImportService(
       onFilesPicked: (paths) async {
         await localMediaLibraryRepository.addPaths(paths);
