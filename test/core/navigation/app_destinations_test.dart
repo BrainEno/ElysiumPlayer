@@ -5,8 +5,20 @@ import 'package:lyric_forge_ktv/core/navigation/routes.dart';
 
 void main() {
   group('destinationForRoute', () {
+    test('player-first order puts 音乐库 first and 发现 second', () {
+      expect(AppDestination.values.first, AppDestination.library);
+      expect(AppDestination.values[1], AppDestination.discover);
+    });
+
+    test('discover maps to 发现', () {
+      expect(destinationForRoute(Routes.discover), AppDestination.discover);
+      expect(
+        destinationForRoute('${Routes.discover}?action=playlist-download'),
+        AppDestination.discover,
+      );
+    });
+
     test('project work maps to 工程', () {
-      expect(destinationForRoute(Routes.home), AppDestination.projects);
       expect(destinationForRoute(Routes.dashboard), AppDestination.projects);
       expect(destinationForRoute(Routes.import), AppDestination.projects);
       expect(destinationForRoute('/project/abc'), AppDestination.projects);
@@ -22,7 +34,8 @@ void main() {
       expect(destinationForRoute(Routes.review), AppDestination.review);
     });
 
-    test('every library sub-route maps to 音乐库', () {
+    test('every library sub-route and desktop home map to 音乐库', () {
+      expect(destinationForRoute(Routes.home), AppDestination.library);
       expect(destinationForRoute(Routes.library), AppDestination.library);
       expect(
         destinationForRoute(Routes.libraryArtists),

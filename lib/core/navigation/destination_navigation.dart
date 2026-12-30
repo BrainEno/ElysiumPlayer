@@ -17,8 +17,9 @@ enum DestinationTap {
 
 /// Paths that count as the first page of [destination].
 Set<String> _rootPaths(AppDestination destination) => switch (destination) {
-  AppDestination.projects => {Routes.home, Routes.dashboard},
-  AppDestination.library => {Routes.library},
+  AppDestination.library => {Routes.home, Routes.library},
+  AppDestination.discover => {Routes.discover},
+  AppDestination.projects => {Routes.dashboard},
   AppDestination.review => {Routes.review},
   AppDestination.settings => {Routes.settings},
 };
@@ -37,10 +38,10 @@ DestinationTap planDestinationTap(
 
 /// Sends the user to [destination] from anywhere.
 ///
-/// 「工程」 is the root route, so it pops back to it instead of stacking another
-/// copy; the other three are pushed on top of the root so that one press of
-/// back returns to the previous place rather than exiting the app. Returns
-/// what it did.
+/// 「音乐库」 is the desktop root route, so it pops back to it instead of
+/// stacking another copy; the other destinations are pushed on top of the root
+/// so that one press of back returns to the music library rather than exiting
+/// the app. Returns what it did.
 DestinationTap goToDestination(
   NavigatorState navigator,
   AppDestination destination,
@@ -48,7 +49,7 @@ DestinationTap goToDestination(
 ) {
   final plan = planDestinationTap(destination, currentRoute);
   if (plan == DestinationTap.stay) return plan;
-  if (destination == AppDestination.projects) {
+  if (destination == AppDestination.library) {
     navigator.popUntil((route) => route.isFirst);
   } else {
     navigator.pushNamedAndRemoveUntil(

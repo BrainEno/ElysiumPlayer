@@ -605,9 +605,54 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
       appBar: layout.isCompact
           ? null
           : AppBar(
+              toolbarHeight: 52,
+              scrolledUnderElevation: 0,
+              surfaceTintColor: Colors.transparent,
               backgroundColor: AppColors.bgBase,
-              title: const Text('音乐库'),
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    LibraryExplorerHeader.smartLabel(_smartView),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (!_loading) ...[
+                    const SizedBox(width: AppSpacing.sm),
+                    Text(
+                      '${songs.length} 首',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
               actions: [
+                Tooltip(
+                  message: widget.dependencies.mediaImport == null
+                      ? '添加音乐文件'
+                      : '导入音频或视频',
+                  child: TextButton.icon(
+                    onPressed: _working ? null : _importMedia,
+                    icon: const Icon(Icons.library_add_rounded, size: 18),
+                    label: const Text('导入音乐'),
+                  ),
+                ),
+                if (_offersFolder)
+                  IconButton(
+                    tooltip: '添加音乐文件夹',
+                    onPressed: _working ? null : _addFolder,
+                    icon: const Icon(Icons.create_new_folder_rounded),
+                  ),
+                if (widget.dependencies.watchedFolderSyncEngine != null)
+                  IconButton(
+                    key: LocalLibraryExplorerScreen.watchedFoldersButtonKey,
+                    tooltip: '自动同步文件夹',
+                    onPressed: _working ? null : _openWatchedFoldersSheet,
+                    icon: const Icon(Icons.folder_copy_rounded),
+                  ),
                 IconButton(
                   tooltip: '刷新音乐文件夹',
                   onPressed: _working
@@ -626,26 +671,6 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
                         ),
                   icon: const Icon(Icons.manage_search_rounded),
                 ),
-                IconButton(
-                  tooltip: widget.dependencies.mediaImport == null
-                      ? '添加音乐文件'
-                      : '导入音频或视频',
-                  onPressed: _working ? null : _importMedia,
-                  icon: const Icon(Icons.library_add_rounded),
-                ),
-                if (_offersFolder)
-                  IconButton(
-                    tooltip: '添加音乐文件夹',
-                    onPressed: _working ? null : _addFolder,
-                    icon: const Icon(Icons.create_new_folder_rounded),
-                  ),
-                if (widget.dependencies.watchedFolderSyncEngine != null)
-                  IconButton(
-                    key: LocalLibraryExplorerScreen.watchedFoldersButtonKey,
-                    tooltip: '自动同步文件夹',
-                    onPressed: _working ? null : _openWatchedFoldersSheet,
-                    icon: const Icon(Icons.folder_copy_rounded),
-                  ),
                 const SizedBox(width: AppSpacing.sm),
               ],
             ),

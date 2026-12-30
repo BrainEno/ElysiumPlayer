@@ -76,6 +76,7 @@ MobileDestination? mobileDestinationForRoute(String? routeName) {
     AppDestination.projects ||
     AppDestination.review => MobileDestination.lyrics,
     AppDestination.library => MobileDestination.library,
+    AppDestination.discover => null,
     AppDestination.settings => MobileDestination.settings,
     null => null,
   };

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'package:flutter/widgets.dart';
 
 import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
@@ -31,6 +33,7 @@ import '../features/transcription/domain/services/asr_runtime_manager.dart';
 import '../features/transcription/domain/services/project_transcription_workflow.dart';
 import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
+import 'screen_assembly.dart';
 
 /// Builds what the lyric editor needs, including the forced-alignment runner.
 ///
@@ -86,6 +89,12 @@ LyricEditorDependencies assembleLyricEditorDependencies(AppServices services) {
     waveformLoader: const WavWaveformExtractor().extractFromFile,
     applyLyricsToSong: (project) =>
         _applyProjectLyricsToSong(services, project),
+    deleteProject: (project) async {
+      await assembleProjectDeletionService(services).delete(project);
+      return true;
+    },
+    exportSidecarLrcForSong: (project) =>
+        _exportSidecarLrcForSong(services, project),
   );
 }
 
@@ -104,6 +113,27 @@ Future<void> _applyProjectLyricsToSong(
     playbackSession: services.playbackSessionService,
     pathCanonicalizer: services.audioPathCanonicalizer,
   );
+}
+
+Future<String?> _exportSidecarLrcForSong(
+  AppServices services,
+  ProjectManifest project,
+) async {
+  final latest =
+      await services.projectRepository.getProjectById(project.id) ?? project;
+  final audioPath = latest.audioAsset?.originalPath.trim() ?? '';
+  final document = latest.lyricDocument;
+  if (audioPath.isEmpty || document == null || document.lines.isEmpty) {
+    return null;
+  }
+  final lrcContent = services.lyricFileExportService.encodeLrc(
+    document,
+    title: latest.name,
+    artist: latest.artist,
+  );
+  final lrcPath = '${p.withoutExtension(audioPath)}.lrc';
+  await File(lrcPath).writeAsString(lrcContent);
+  return lrcPath;
 }
 
 OnlineLyricsReplacementPicker _buildOnlineLyricsReplacementPicker(

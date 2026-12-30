@@ -63,6 +63,17 @@ typedef OnlineLyricsReplacementPicker =
 typedef ProjectLyricsSongApplier =
     Future<void> Function(ProjectManifest project);
 
+/// Deletes or moves a proofreading project to trash without touching the
+/// user's original audio file.
+typedef ProjectProofreadDeleter =
+    Future<bool> Function(ProjectManifest project);
+
+/// Writes a companion `.lrc` sidecar file next to the song's audio file so
+/// playback keeps scrolling lyrics after a temporary proofreading project is
+/// cleaned up.
+typedef ProjectSidecarLrcExporter =
+    Future<String?> Function(ProjectManifest project);
+
 /// Everything `LyricEditorScreen` needs, decided outside of it.
 ///
 /// The screen used to reach into `AppServices.instance` for five services and
@@ -138,6 +149,14 @@ class LyricEditorDependencies {
   /// and active playback session (#606); null hides the action.
   final ProjectLyricsSongApplier? applyLyricsToSong;
 
+  /// Moves this proofreading project to trash (never deletes the original song
+  /// file); null hides the delete / post-save cleanup actions.
+  final ProjectProofreadDeleter? deleteProject;
+
+  /// Writes a `.lrc` sidecar beside the audio file before cleaning up a
+  /// temporary proofreading project after applying lyrics.
+  final ProjectSidecarLrcExporter? exportSidecarLrcForSong;
+
   const LyricEditorDependencies({
     required this.projectRepository,
     required this.playbackSession,
@@ -159,5 +178,7 @@ class LyricEditorDependencies {
     this.multiformatLyricExport,
     this.waveformLoader,
     this.applyLyricsToSong,
+    this.deleteProject,
+    this.exportSidecarLrcForSong,
   });
 }

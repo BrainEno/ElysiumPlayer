@@ -306,4 +306,148 @@ void main() {
       expect(appliedCount, 1);
     },
   );
+
+  testWidgets(
+    'applying lyrics with deleteProject wired prompts to save sidecar LRC and clean up project',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final repo = MemoryProjectRepository();
+      final created = await repo.createProject(name: '青花瓷', artist: '周杰伦');
+      final project = created.copyWith(
+        audioAsset: const AudioAsset(
+          originalPath: '/tmp/qhc.flac',
+          format: 'flac',
+          duration: Duration(seconds: 20),
+        ),
+        lyricDocument: const LyricDocument(
+          language: 'zh',
+          lines: [
+            LyricLine(
+              startTime: Duration(seconds: 1),
+              endTime: Duration(seconds: 4),
+              text: '素胚勾勒出青花笔锋浓转淡',
+              confidence: 95,
+            ),
+          ],
+        ),
+      );
+      await repo.updateProject(project);
+
+      final appliedIds = <String>[];
+      final exportedIds = <String>[];
+      final deletedIds = <String>[];
+
+      final deps = LyricEditorDependencies(
+        projectRepository: repo,
+        playbackSession: _FakePlaybackSession(),
+        audioPlayer: _FakeAudioPlayer(),
+        lyricFileExport: _FakeLyricFileExport(),
+        lyricFileImport: LocalLyricFileImportService(),
+        forcedAlignmentRunner: _noAlignment,
+        applyLyricsToSong: (manifest) async => appliedIds.add(manifest.id),
+        exportSidecarLrcForSong: (manifest) async {
+          exportedIds.add(manifest.id);
+          return '/tmp/qhc.lrc';
+        },
+        deleteProject: (manifest) async {
+          deletedIds.add(manifest.id);
+          await repo.deleteProject(manifest.id);
+          return true;
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LyricEditorScreen(projectId: project.id, dependencies: deps),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(LyricEditorContent.applyToSongKey));
+      await tester.pumpAndSettle();
+
+      expect(appliedIds, [project.id]);
+      expect(find.text('歌词已应用到歌曲'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('lyric-editor-cleanup-after-apply')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(exportedIds, [project.id]);
+      expect(deletedIds, [project.id]);
+      expect(await repo.getProjectById(project.id), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
+  testWidgets(
+    'lyric editor toolbar delete button confirms and deletes inaccurate project',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final repo = MemoryProjectRepository();
+      final created = await repo.createProject(name: '错词工程', artist: '歌手');
+      final project = created.copyWith(
+        audioAsset: const AudioAsset(
+          originalPath: '/tmp/wrong.flac',
+          format: 'flac',
+          duration: Duration(seconds: 20),
+        ),
+        lyricDocument: const LyricDocument(
+          language: 'zh',
+          lines: [
+            LyricLine(
+              startTime: Duration(seconds: 1),
+              endTime: Duration(seconds: 4),
+              text: '识别错误的歌词',
+              confidence: 20,
+            ),
+          ],
+        ),
+      );
+      await repo.updateProject(project);
+
+      final deletedIds = <String>[];
+      final deps = LyricEditorDependencies(
+        projectRepository: repo,
+        playbackSession: _FakePlaybackSession(),
+        audioPlayer: _FakeAudioPlayer(),
+        lyricFileExport: _FakeLyricFileExport(),
+        lyricFileImport: LocalLyricFileImportService(),
+        forcedAlignmentRunner: _noAlignment,
+        deleteProject: (manifest) async {
+          deletedIds.add(manifest.id);
+          await repo.deleteProject(manifest.id);
+          return true;
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LyricEditorScreen(projectId: project.id, dependencies: deps),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final deleteButton = find.byKey(LyricEditorContent.deleteProjectKey);
+      expect(deleteButton, findsOneWidget);
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('删除此校对工程？'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('lyric-editor-confirm-delete-project')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(deletedIds, [project.id]);
+      expect(await repo.getProjectById(project.id), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 }

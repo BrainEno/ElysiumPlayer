@@ -8,15 +8,19 @@ void main() {
   group('planDestinationTap', () {
     test('the first page of a destination stays put', () {
       expect(
-        planDestinationTap(AppDestination.projects, Routes.home),
-        DestinationTap.stay,
-      );
-      expect(
-        planDestinationTap(AppDestination.projects, Routes.dashboard),
+        planDestinationTap(AppDestination.library, Routes.home),
         DestinationTap.stay,
       );
       expect(
         planDestinationTap(AppDestination.library, Routes.library),
+        DestinationTap.stay,
+      );
+      expect(
+        planDestinationTap(AppDestination.discover, Routes.discover),
+        DestinationTap.stay,
+      );
+      expect(
+        planDestinationTap(AppDestination.projects, Routes.dashboard),
         DestinationTap.stay,
       );
       expect(
@@ -102,7 +106,7 @@ void main() {
       await pumpApp(tester);
       goToDestination(
         navigatorKey.currentState!,
-        AppDestination.library,
+        AppDestination.discover,
         Routes.home,
       );
       await tester.pumpAndSettle();
@@ -110,8 +114,8 @@ void main() {
 
       final result = goToDestination(
         navigatorKey.currentState!,
-        AppDestination.library,
-        Routes.library,
+        AppDestination.discover,
+        Routes.discover,
       );
       await tester.pumpAndSettle();
 
@@ -120,15 +124,15 @@ void main() {
       expect(navigatorKey.currentState!.canPop(), isTrue);
     });
 
-    testWidgets('工程 pops back to the root', (tester) async {
+    testWidgets('音乐库 pops back to the root', (tester) async {
       await pumpApp(tester);
-      navigatorKey.currentState!.pushNamed('/project/abc');
+      navigatorKey.currentState!.pushNamed(Routes.discover);
       await tester.pumpAndSettle();
 
       final result = goToDestination(
         navigatorKey.currentState!,
-        AppDestination.projects,
-        '/project/abc',
+        AppDestination.library,
+        Routes.discover,
       );
       await tester.pumpAndSettle();
 

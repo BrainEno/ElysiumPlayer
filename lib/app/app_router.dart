@@ -100,6 +100,8 @@ class AppRouter {
         return _mobileLyrics(settings);
 
       case Routes.home:
+        return _fadeRoute(_libraryShell(const LibraryShellTarget(0)), settings);
+
       case Routes.dashboard:
         return _fadeRoute(
           DashboardScreen(
@@ -170,8 +172,15 @@ class AppRouter {
         );
 
       case Routes.review:
+        final deletionService = assembleProjectDeletionService(services);
         return _fadeRoute(
-          ReviewInboxScreen(projectRepository: services.projectRepository),
+          ReviewInboxScreen(
+            projectRepository: services.projectRepository,
+            onDeleteProject: (project) async {
+              await deletionService.delete(project);
+              return true;
+            },
+          ),
           settings,
         );
 
@@ -214,6 +223,8 @@ class AppRouter {
         return _fadeRoute(
           MobileOpenAudioDiscoverScreen(
             dependencies: assembleOpenAudioDiscoverDependencies(services),
+            initialOpenPlaylistDownload:
+                uri.queryParameters['action'] == 'playlist-download',
           ),
           settings,
         );
