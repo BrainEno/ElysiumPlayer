@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/player/data/repositories/file_local_media_collection_repository.dart';
+import 'package:lyric_forge_ktv/features/player/data/services/playlist_cover_storage.dart';
 
 void main() {
   group('FileLocalMediaCollectionRepository', () {
@@ -136,5 +137,75 @@ void main() {
       expect(revisions, [1, 2, 3]);
       await subscription.cancel();
     });
+
+    test(
+      'persists custom coverImagePath and supports updatePlaylist / clearCoverImage',
+      () async {
+        final coverPath =
+            '${directory.path}${Platform.pathSeparator}custom_cover.png';
+        final repository = FileLocalMediaCollectionRepository(
+          rootDirectory: directory,
+        );
+
+        final created = await repository.createPlaylist(
+          '深夜电台',
+          description: 'City Pop 精选',
+          coverImagePath: coverPath,
+        );
+        expect(created.coverImagePath, coverPath);
+        expect(created.description, 'City Pop 精选');
+
+        final restored = FileLocalMediaCollectionRepository(
+          rootDirectory: directory,
+        );
+        final loaded = (await restored.getPlaylists()).single;
+        expect(loaded.coverImagePath, coverPath);
+        expect(loaded.description, 'City Pop 精选');
+
+        final updated = await restored.updatePlaylist(
+          created.id,
+          name: '凌晨两点',
+          clearDescription: true,
+          clearCoverImage: true,
+        );
+        expect(updated.name, '凌晨两点');
+        expect(updated.description, isNull);
+        expect(updated.coverImagePath, isNull);
+
+        final reloadedAgain = FileLocalMediaCollectionRepository(
+          rootDirectory: directory,
+        );
+        final finalPlaylist = (await reloadedAgain.getPlaylists()).single;
+        expect(finalPlaylist.name, '凌晨两点');
+        expect(finalPlaylist.description, isNull);
+        expect(finalPlaylist.coverImagePath, isNull);
+      },
+    );
+
+    test(
+      'PlaylistCoverStorage imports copies and only deletes managed covers',
+      () async {
+        final externalFile = File(
+          '${directory.path}${Platform.pathSeparator}user_photo.jpg',
+        );
+        await externalFile.writeAsBytes([0xFF, 0xD8, 0xFF, 0xD9]);
+
+        final storage = PlaylistCoverStorage(rootDirectory: directory);
+        final importedPath = await storage.importCover(
+          playlistId: 'pl_test_1',
+          sourcePath: externalFile.path,
+        );
+        expect(File(importedPath).existsSync(), isTrue);
+        expect(importedPath, isNot(externalFile.path));
+
+        // Deleting an unmanaged user file must be a no-op.
+        await storage.deleteManagedCoverIfOwned(externalFile.path);
+        expect(externalFile.existsSync(), isTrue);
+
+        // Deleting the managed copy removes it cleanly.
+        await storage.deleteManagedCoverIfOwned(importedPath);
+        expect(File(importedPath).existsSync(), isFalse);
+      },
+    );
   });
 }

@@ -16,6 +16,7 @@ class LocalLibraryExplorerGrid extends StatelessWidget {
   final ValueChanged<LocalLibraryExplorerSong> onPlay;
   final ValueChanged<LocalLibraryExplorerSong>? onPlayNext;
   final ValueChanged<LocalLibraryExplorerSong> onEnqueue;
+  final ValueChanged<LocalLibraryExplorerSong>? onAddToPlaylist;
   final ValueChanged<LocalLibraryExplorerSong> onEdit;
   final ValueChanged<LocalLibraryExplorerSong> onLyrics;
   final ValueChanged<LocalLibraryExplorerSong>? onUnpair;
@@ -28,6 +29,7 @@ class LocalLibraryExplorerGrid extends StatelessWidget {
     required this.onPlay,
     this.onPlayNext,
     required this.onEnqueue,
+    this.onAddToPlaylist,
     required this.onEdit,
     required this.onLyrics,
     required this.onUnpair,
@@ -48,12 +50,16 @@ class LocalLibraryExplorerGrid extends StatelessWidget {
             final song = songs[index];
             final unpair = onUnpair;
             final playNext = onPlayNext;
+            final addToPlaylist = onAddToPlaylist;
             return _ExplorerCard(
               song: song,
               compact: layout.isCompact,
               onPlay: () => onPlay(song),
               onPlayNext: playNext == null ? null : () => playNext(song),
               onEnqueue: () => onEnqueue(song),
+              onAddToPlaylist: addToPlaylist == null
+                  ? null
+                  : () => addToPlaylist(song),
               onEdit: () => onEdit(song),
               onLyrics: () => onLyrics(song),
               onUnpair: unpair == null ? null : () => unpair(song),
@@ -73,6 +79,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
   final ValueChanged<LocalLibraryExplorerSong> onPlay;
   final ValueChanged<LocalLibraryExplorerSong>? onPlayNext;
   final ValueChanged<LocalLibraryExplorerSong> onEnqueue;
+  final ValueChanged<LocalLibraryExplorerSong>? onAddToPlaylist;
   final ValueChanged<LocalLibraryExplorerSong> onEdit;
   final ValueChanged<LocalLibraryExplorerSong> onLyrics;
   final ValueChanged<LocalLibraryExplorerSong>? onUnpair;
@@ -86,6 +93,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
     required this.onPlay,
     this.onPlayNext,
     required this.onEnqueue,
+    this.onAddToPlaylist,
     required this.onEdit,
     required this.onLyrics,
     required this.onUnpair,
@@ -107,15 +115,47 @@ class LocalLibraryExplorerList extends StatelessWidget {
         final song = songs[index];
         final unpair = onUnpair;
         final playNext = onPlayNext;
+        final addToPlaylist = onAddToPlaylist;
         final menu = _SongMenuCallbacks(
           onPlayNext: playNext == null ? null : () => playNext(song),
           onEnqueue: () => onEnqueue(song),
+          onAddToPlaylist: addToPlaylist == null
+              ? null
+              : () => addToPlaylist(song),
           onEdit: () => onEdit(song),
           onLyrics: () => onLyrics(song),
           onUnpair: unpair == null ? null : () => unpair(song),
           onRelink: () => onRelink(song),
           onRemove: () => onRemove(song),
         );
+        final songMenu = _SongMenu(
+          song: song,
+          onPlayNext: menu.onPlayNext,
+          onEnqueue: menu.onEnqueue,
+          onAddToPlaylist: menu.onAddToPlaylist,
+          onEdit: menu.onEdit,
+          onLyrics: menu.onLyrics,
+          onUnpair: menu.onUnpair,
+          onRelink: menu.onRelink,
+          onRemove: menu.onRemove,
+        );
+        final Widget trailing =
+            !layout.isCompact && song.playable && menu.onAddToPlaylist != null
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    key: ValueKey(
+                      'library-song-add-to-playlist:${song.entry.sourcePath}',
+                    ),
+                    tooltip: '添加到歌单',
+                    onPressed: menu.onAddToPlaylist,
+                    icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                  ),
+                  songMenu,
+                ],
+              )
+            : songMenu;
         return AppSongRow(
           key: ValueKey('library-song:${song.entry.sourcePath}'),
           title: song.title,
@@ -144,16 +184,7 @@ class LocalLibraryExplorerList extends StatelessWidget {
           semanticLabel: _songLabel(song),
           semanticHint: LocalLibrarySemantics.playHint,
           semanticActions: _songActions(song, menu),
-          trailing: _SongMenu(
-            song: song,
-            onPlayNext: menu.onPlayNext,
-            onEnqueue: menu.onEnqueue,
-            onEdit: menu.onEdit,
-            onLyrics: menu.onLyrics,
-            onUnpair: menu.onUnpair,
-            onRelink: menu.onRelink,
-            onRemove: menu.onRemove,
-          ),
+          trailing: trailing,
         );
       },
     );
@@ -166,6 +197,7 @@ class _SongMenuCallbacks {
   const _SongMenuCallbacks({
     this.onPlayNext,
     required this.onEnqueue,
+    this.onAddToPlaylist,
     required this.onEdit,
     required this.onLyrics,
     required this.onUnpair,
@@ -175,6 +207,7 @@ class _SongMenuCallbacks {
 
   final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
+  final VoidCallback? onAddToPlaylist;
   final VoidCallback onEdit;
   final VoidCallback onLyrics;
   final VoidCallback? onUnpair;
@@ -211,6 +244,8 @@ Map<String, VoidCallback?> _songActions(
 ) => {
   if (song.playable && menu.onPlayNext != null) '下一首播放': menu.onPlayNext,
   if (song.playable) '加入播放队列': menu.onEnqueue,
+  if (song.playable && menu.onAddToPlaylist != null)
+    '添加到歌单': menu.onAddToPlaylist,
   if (song.playable) '编辑资料与封面': menu.onEdit,
   if (song.playable) (song.hasLyrics ? '打开歌词' : '导入歌词'): menu.onLyrics,
   if (song.hasAutoPairedLyrics)
@@ -225,6 +260,7 @@ class _ExplorerCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
+  final VoidCallback? onAddToPlaylist;
   final VoidCallback onEdit;
   final VoidCallback onLyrics;
   final VoidCallback? onUnpair;
@@ -237,6 +273,7 @@ class _ExplorerCard extends StatelessWidget {
     required this.onPlay,
     this.onPlayNext,
     required this.onEnqueue,
+    this.onAddToPlaylist,
     required this.onEdit,
     required this.onLyrics,
     required this.onUnpair,
@@ -265,6 +302,7 @@ class _ExplorerCard extends StatelessWidget {
         song: song,
         onPlayNext: onPlayNext,
         onEnqueue: onEnqueue,
+        onAddToPlaylist: onAddToPlaylist,
         onEdit: onEdit,
         onLyrics: onLyrics,
         onUnpair: onUnpair,
@@ -285,6 +323,7 @@ class _ExplorerCard extends StatelessWidget {
     _SongMenuCallbacks(
       onPlayNext: onPlayNext,
       onEnqueue: onEnqueue,
+      onAddToPlaylist: onAddToPlaylist,
       onEdit: onEdit,
       onLyrics: onLyrics,
       onUnpair: onUnpair,
@@ -298,6 +337,7 @@ class _SongMenu extends StatelessWidget {
   final LocalLibraryExplorerSong song;
   final VoidCallback? onPlayNext;
   final VoidCallback onEnqueue;
+  final VoidCallback? onAddToPlaylist;
   final VoidCallback onEdit;
   final VoidCallback onLyrics;
   final VoidCallback? onUnpair;
@@ -308,6 +348,7 @@ class _SongMenu extends StatelessWidget {
     required this.song,
     this.onPlayNext,
     required this.onEnqueue,
+    this.onAddToPlaylist,
     required this.onEdit,
     required this.onLyrics,
     required this.onUnpair,
@@ -318,6 +359,8 @@ class _SongMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
       onSelected: (value) {
         switch (value) {
           case 'play_next':
@@ -325,6 +368,9 @@ class _SongMenu extends StatelessWidget {
             return;
           case 'queue':
             onEnqueue();
+            return;
+          case 'playlist':
+            onAddToPlaylist?.call();
             return;
           case 'edit':
             onEdit();
@@ -348,6 +394,8 @@ class _SongMenu extends StatelessWidget {
           const PopupMenuItem(value: 'play_next', child: Text('下一首播放')),
         if (song.playable)
           const PopupMenuItem(value: 'queue', child: Text('加入播放队列')),
+        if (song.playable && onAddToPlaylist != null)
+          const PopupMenuItem(value: 'playlist', child: Text('添加到歌单')),
         if (song.playable)
           const PopupMenuItem(value: 'edit', child: Text('编辑资料与封面')),
         if (song.playable)

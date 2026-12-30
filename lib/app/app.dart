@@ -13,6 +13,7 @@ import '../core/theme/app_appearance.dart';
 import '../core/theme/app_appearance_host.dart';
 import '../core/theme/app_theme.dart';
 import '../features/player/presentation/local_library_dependencies.dart';
+import '../features/player/presentation/widgets/desktop_playlist_sidebar_section.dart';
 import '../features/player/presentation/widgets/global_playback_shortcuts.dart';
 import '../features/player/presentation/widgets/global_player_bar.dart';
 import '../features/player/presentation/widgets/mobile_global_player_bar.dart';
@@ -207,6 +208,14 @@ class ElysiumPlayerApp extends StatelessWidget {
           onSelectMobileDestination: _goToMobileDestination,
           onOpenSearch: openSearch,
           onShowShortcuts: showShortcuts,
+          playlistSidebarBuilder: desktopChrome && services.isInitialized
+              ? (context, extended) => DesktopPlaylistSidebarSection(
+                  collectionRepository: services.localMediaCollectionRepository,
+                  metadataRepository: services.localMediaMetadataRepository,
+                  extended: extended,
+                  onOpenRoute: _openRoute,
+                )
+              : null,
           queueBar: desktopChrome && services.isInitialized
               ? GlobalTranscriptionQueueBar(queue: services.transcriptionQueue)
               : null,

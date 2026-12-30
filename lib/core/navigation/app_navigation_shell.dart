@@ -147,6 +147,7 @@ class _AppNavigationRailState extends State<AppNavigationRail>
     // theme button (D-065); both only where the app shell offers them.
     final search = AppChromeScope.searchOf(context);
     final shortcuts = AppChromeScope.shortcutsOf(context);
+    final playlistSidebar = AppChromeScope.playlistSidebarOf(context);
     final platform = Theme.of(context).platform;
     return SizedBox(
       width: extended
@@ -156,28 +157,56 @@ class _AppNavigationRailState extends State<AppNavigationRail>
         color: AppColors.bgElevated,
         child: SafeArea(
           right: false,
-          child: Column(
-            children: [
-              Expanded(child: _rail(selected, extended, search, platform)),
-              if (shortcuts != null)
-                IconButton(
-                  key: AppNavigationRail.shortcutsKey,
-                  tooltip: AppCommandKeys.hint(
-                    '快捷键',
-                    AppCommandKeys.withCommand('/', platform),
-                  ),
-                  onPressed: shortcuts,
-                  icon: const Icon(Icons.keyboard_outlined),
-                ),
-              if (appearance != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: AppThemeMenuButton(
-                    controller: appearance,
-                    extended: extended,
-                  ),
-                ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final footerHeight =
+                  (shortcuts != null ? 48.0 : 0.0) +
+                  (appearance != null ? 60.0 : 0.0);
+              final availableBodyHeight = math.max(
+                0.0,
+                constraints.maxHeight - footerHeight,
+              );
+              final desiredRailHeight =
+                  (search != null ? 68.0 : 20.0) +
+                  AppDestination.values.length * (extended ? 56.0 : 72.0) +
+                  16.0;
+              final showPlaylistSection =
+                  playlistSidebar != null &&
+                  availableBodyHeight >= desiredRailHeight + 96.0;
+
+              return Column(
+                children: [
+                  if (showPlaylistSection) ...[
+                    SizedBox(
+                      height: desiredRailHeight,
+                      child: _rail(selected, extended, search, platform),
+                    ),
+                    Expanded(child: playlistSidebar(context, extended)),
+                  ] else
+                    Expanded(
+                      child: _rail(selected, extended, search, platform),
+                    ),
+                  if (shortcuts != null)
+                    IconButton(
+                      key: AppNavigationRail.shortcutsKey,
+                      tooltip: AppCommandKeys.hint(
+                        '快捷键',
+                        AppCommandKeys.withCommand('/', platform),
+                      ),
+                      onPressed: shortcuts,
+                      icon: const Icon(Icons.keyboard_outlined),
+                    ),
+                  if (appearance != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: AppThemeMenuButton(
+                        controller: appearance,
+                        extended: extended,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),

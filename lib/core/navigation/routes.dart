@@ -41,4 +41,6 @@ abstract class Routes {
   static String projectDetailPath(String id) => '/project/$id';
   static String lyricEditorPath(String id) => '/project/$id/lyrics';
   static String playerPath(String id) => '/project/$id/player';
+  static String playlistDetailPath(String id) =>
+      '$playlists?playlist=${Uri.encodeQueryComponent(id)}';
 }

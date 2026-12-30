@@ -331,6 +331,7 @@ class FileLocalMediaCollectionRepository
   Future<LocalPlaylist> createPlaylist(
     String name, {
     String? description,
+    String? coverImagePath,
   }) async {
     await _ensureWritable();
     final trimmed = name.trim();
@@ -347,12 +348,14 @@ class FileLocalMediaCollectionRepository
     }
 
     final trimmedDescription = description?.trim();
+    final trimmedCover = coverImagePath?.trim();
     final playlist = LocalPlaylist(
       id: id,
       name: trimmed,
       description: trimmedDescription?.isEmpty == true
           ? null
           : trimmedDescription,
+      coverImagePath: trimmedCover?.isEmpty == true ? null : trimmedCover,
       sourcePaths: const [],
       createdAt: now,
       updatedAt: now,
@@ -365,14 +368,43 @@ class FileLocalMediaCollectionRepository
 
   @override
   Future<LocalPlaylist> renamePlaylist(String playlistId, String name) async {
+    return updatePlaylist(playlistId, name: name);
+  }
+
+  @override
+  Future<LocalPlaylist> updatePlaylist(
+    String playlistId, {
+    String? name,
+    String? description,
+    String? coverImagePath,
+    bool clearDescription = false,
+    bool clearCoverImage = false,
+  }) async {
     await _ensureWritable();
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) {
-      throw ArgumentError.value(name, 'name', 'Playlist name cannot be empty');
+    String? trimmedName;
+    if (name != null) {
+      trimmedName = name.trim();
+      if (trimmedName.isEmpty) {
+        throw ArgumentError.value(
+          name,
+          'name',
+          'Playlist name cannot be empty',
+        );
+      }
     }
     final index = _playlistIndex(playlistId);
+    final trimmedDescription = description?.trim();
+    final trimmedCover = coverImagePath?.trim();
     final updated = _playlists[index].copyWith(
-      name: trimmed,
+      name: trimmedName,
+      description: trimmedDescription?.isEmpty == true
+          ? null
+          : trimmedDescription,
+      coverImagePath: trimmedCover?.isEmpty == true ? null : trimmedCover,
+      clearDescription:
+          clearDescription || (description != null && trimmedDescription == ''),
+      clearCoverImage:
+          clearCoverImage || (coverImagePath != null && trimmedCover == ''),
       updatedAt: DateTime.now(),
     );
     _playlists[index] = updated;

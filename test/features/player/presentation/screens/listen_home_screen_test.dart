@@ -12,6 +12,7 @@ import 'package:lyric_forge_ktv/core/widgets/app_song_row.dart';
 import 'package:lyric_forge_ktv/core/widgets/app_vinyl_disc.dart';
 import 'package:lyric_forge_ktv/features/lyrics/domain/services/lyric_file_import_service.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/local_media_library_entry.dart';
+import 'package:lyric_forge_ktv/features/player/domain/models/local_playlist.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/local_media_metadata.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/mobile_getting_started.dart';
 import 'package:lyric_forge_ktv/features/player/domain/models/play_history.dart';
@@ -947,6 +948,12 @@ class _History implements PlayHistoryRepository {
 }
 
 class _Collections implements LocalMediaCollectionRepository {
+  @override
+  Stream<int> get changes => const Stream.empty();
+
+  @override
+  Future<List<LocalPlaylist>> getPlaylists() async => const [];
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

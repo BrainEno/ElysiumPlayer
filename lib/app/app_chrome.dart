@@ -38,6 +38,7 @@ class AppChrome extends StatelessWidget {
     this.playerBar,
     this.onOpenSearch,
     this.onShowShortcuts,
+    this.playlistSidebarBuilder,
   });
 
   /// Desktop chrome (rail, queue bar, overlay) instead of the mobile one.
@@ -72,6 +73,9 @@ class AppChrome extends StatelessWidget {
   /// Opens the keyboard shortcut panel (D-065); null on the phone.
   final VoidCallback? onShowShortcuts;
 
+  /// Optional desktop left-rail custom playlists section builder.
+  final PlaylistSidebarBuilder? playlistSidebarBuilder;
+
   @override
   Widget build(BuildContext context) {
     return AppChromeScope(
@@ -79,6 +83,7 @@ class AppChrome extends StatelessWidget {
       currentRoute: currentRoute,
       onOpenSearch: onOpenSearch,
       onShowShortcuts: onShowShortcuts,
+      playlistSidebarBuilder: playlistSidebarBuilder,
       child: _ChromeOverlay(chrome: this),
     );
   }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../../../core/layout/app_responsive.dart';
+import '../../../../core/navigation/routes.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_loading_state.dart';
@@ -25,6 +26,7 @@ import '../local_library_explorer_song.dart';
 import '../widgets/library_explorer_header.dart';
 import '../widgets/library_lyrics_link_text.dart';
 import '../widgets/library_lyrics_unpair_action.dart';
+import '../widgets/local_collection_actions.dart';
 import '../widgets/local_library_explorer_views.dart';
 import '../widgets/local_media_metadata_dialog.dart';
 import '../widgets/local_song_lyrics_import_action.dart';
@@ -149,6 +151,16 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
   String _pathKey(String path) {
     final canonical = File(path).absolute.path;
     return Platform.isWindows ? canonical.toLowerCase() : canonical;
+  }
+
+  String? _artworkForPath(String sourcePath) {
+    final key = _pathKey(sourcePath);
+    for (final song in _songs) {
+      if (_pathKey(song.entry.sourcePath) == key) {
+        return song.artworkPath;
+      }
+    }
+    return null;
   }
 
   Future<void> _reload({
@@ -392,6 +404,38 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
     if (song.playable) await _session.enqueue(song.playbackItem);
   }
 
+  Future<void> _addToPlaylist(LocalLibraryExplorerSong song) async {
+    if (!song.playable) return;
+    final playlist = await showAddToLocalPlaylistDialog(
+      context,
+      sourcePath: song.entry.sourcePath,
+      title: song.title,
+      repository: _collections,
+      artworkForPath: _artworkForPath,
+    );
+    if (playlist == null || !mounted) return;
+    await _reload(showLoading: false);
+    if (!mounted) return;
+    final navigator = Navigator.maybeOf(context);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('已将「${song.title}」添加到歌单「${playlist.name}」'),
+        action: navigator == null
+            ? null
+            : SnackBarAction(
+                label: '查看歌单',
+                onPressed: () {
+                  unawaited(
+                    navigator.pushNamed<void>(
+                      Routes.playlistDetailPath(playlist.id),
+                    ),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
   Future<void> _edit(LocalLibraryExplorerSong song) async {
     if (!song.playable) return;
     await showLocalMediaMetadataDialog(
@@ -527,6 +571,8 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
     final compactMenu = layout.isCompact
         ? PopupMenuButton<String>(
             tooltip: '音乐库操作',
+            position: PopupMenuPosition.under,
+            offset: const Offset(0, 6),
             onSelected: _working ? null : _handleCompactAppAction,
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'refresh', child: Text('刷新音乐文件夹')),
@@ -666,6 +712,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
                       onPlay: _play,
                       onPlayNext: _playNext,
                       onEnqueue: _enqueue,
+                      onAddToPlaylist: _addToPlaylist,
                       onEdit: _edit,
                       onLyrics: _lyrics,
                       onUnpair: unpair,
@@ -682,6 +729,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
                             onPlay: _play,
                             onPlayNext: _playNext,
                             onEnqueue: _enqueue,
+                            onAddToPlaylist: _addToPlaylist,
                             onEdit: _edit,
                             onLyrics: _lyrics,
                             onUnpair: unpair,
