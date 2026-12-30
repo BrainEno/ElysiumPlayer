@@ -747,6 +747,8 @@ class _TileMenu extends StatelessWidget {
     return PopupMenuButton<VoidCallback>(
       tooltip: ReviewInboxScreen.moreActionsTooltip,
       enabled: onMark != null || onRemove != null,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: (action) => action(),
       itemBuilder: (context) => [

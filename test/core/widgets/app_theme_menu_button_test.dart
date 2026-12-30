@@ -223,10 +223,13 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the wide rail labels the theme button', (tester) async {
+    testWidgets('the wide rail keeps the theme button icon-only', (
+      tester,
+    ) async {
       await pumpAt(tester, rail(withAppearance: true), const Size(1400, 900));
 
-      expect(find.text('外观 · 深色'), findsOneWidget);
+      expect(find.textContaining('外观 ·'), findsNothing);
+      expect(find.byIcon(AppThemeVariant.dark.icon), findsOneWidget);
       final button = tester.getRect(find.byKey(AppThemeMenuButton.buttonKey));
       expect(button.right, lessThanOrEqualTo(AppNavigationRail.extendedWidth));
     });

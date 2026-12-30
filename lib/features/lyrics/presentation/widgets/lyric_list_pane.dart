@@ -86,6 +86,10 @@ class LyricListPane extends StatefulWidget {
   /// Requests to bring a row into view and flash it (跳到行, D-067).
   final LyricLineJumpController? jump;
 
+  /// Optional header card (e.g. recognition summary or tap-sync prompt) that
+  /// scrolls with the list instead of pinning above it on short viewports.
+  final Widget? header;
+
   /// The button that ends a pause in following playback.
   static const resumeFollowKey = ValueKey('lyric_follow_resume');
 
@@ -116,6 +120,7 @@ class LyricListPane extends StatefulWidget {
     this.manuallyEditedLineIndices = const {},
     this.batch,
     this.jump,
+    this.header,
   });
 
   LyricReviewFilter get filter => review.filter;
@@ -626,26 +631,33 @@ class _LyricListPaneState extends State<LyricListPane> {
               onShowAllLines: widget.onShowAllLines,
             )
           : LyricFilteredEmptyState(onShowAllLines: widget.onShowAllLines);
-      if (summary == null) return empty;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          summary,
-          Expanded(child: empty),
+      if (widget.header == null && summary == null) return empty;
+      return CustomScrollView(
+        slivers: [
+          if (widget.header != null) SliverToBoxAdapter(child: widget.header),
+          if (summary != null) SliverToBoxAdapter(child: summary),
+          SliverFillRemaining(hasScrollBody: false, child: empty),
         ],
       );
     }
 
     if (filtered.isEmpty && _searchQuery.isNotEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ?summary,
-          searchField,
-          const Expanded(child: LyricSearchEmptyState()),
+      return CustomScrollView(
+        slivers: [
+          if (widget.header != null) SliverToBoxAdapter(child: widget.header),
+          if (summary != null) SliverToBoxAdapter(child: summary),
+          SliverToBoxAdapter(child: searchField),
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: LyricSearchEmptyState(),
+          ),
         ],
       );
     }
+
+    final hasHeader = widget.header != null;
+    final hasSummary = summary != null;
+    final headerOffset = (hasHeader ? 1 : 0) + (hasSummary ? 1 : 0);
 
     return Focus(
       focusNode: _listFocusNode,
@@ -655,7 +667,6 @@ class _LyricListPaneState extends State<LyricListPane> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ?summary,
           if (_showsSearch) searchField,
           Expanded(
             child: Stack(
@@ -664,19 +675,29 @@ class _LyricListPaneState extends State<LyricListPane> {
                   onNotification: _onScrollNotification,
                   child: ListView.builder(
                     controller: _scrollController,
-                    padding: EdgeInsets.fromLTRB(padding, 0, padding, padding),
-                    itemCount: filtered.length,
+                    padding: EdgeInsets.only(bottom: padding),
+                    itemCount: filtered.length + headerOffset,
                     itemBuilder: (context, visibleIndex) {
-                      final index = filtered[visibleIndex];
-                      return _ListRowFrame(
-                        index: index,
-                        contexts: _rowContexts,
-                        flashId: index == _flashIndex ? _flashId : null,
-                        onFlashStarted: () => _flashIndex = null,
-                        child: _buildRow(
-                          index,
-                          reviewed: reviewed,
-                          highlights: highlights,
+                      if (hasHeader && visibleIndex == 0) {
+                        return widget.header!;
+                      }
+                      final summarySlot = hasHeader ? 1 : 0;
+                      if (hasSummary && visibleIndex == summarySlot) {
+                        return summary;
+                      }
+                      final index = filtered[visibleIndex - headerOffset];
+                      return Padding(
+                        padding: EdgeInsets.symmetric(horizontal: padding),
+                        child: _ListRowFrame(
+                          index: index,
+                          contexts: _rowContexts,
+                          flashId: index == _flashIndex ? _flashId : null,
+                          onFlashStarted: () => _flashIndex = null,
+                          child: _buildRow(
+                            index,
+                            reviewed: reviewed,
+                            highlights: highlights,
+                          ),
                         ),
                       );
                     },

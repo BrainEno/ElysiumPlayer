@@ -450,4 +450,75 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     },
   );
+
+  testWidgets(
+    'expanded waveform and recognition summary card do not overflow at 1268x714',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await tester.binding.setSurfaceSize(const Size(1268, 714));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final repo = MemoryProjectRepository();
+      final created = await repo.createProject(
+        name: 'Roadhouse Blues',
+        artist: 'The Doors',
+      );
+      final project = created.copyWith(
+        audioAsset: const AudioAsset(
+          originalPath: '/tmp/roadhouse.mp3',
+          format: 'mp3',
+          duration: Duration(minutes: 3, seconds: 41),
+        ),
+        lyricDocument: LyricDocument(
+          language: 'en',
+          metadata: const {
+            'primaryEngine': 'whisper-large-v3',
+            'secondaryEngine': 'qwen3-asr-1.7b',
+            'dualEngine': true,
+          },
+          lines: [
+            for (var i = 0; i < 20; i++)
+              LyricLine(
+                startTime: Duration(seconds: i * 5 + 1),
+                endTime: Duration(seconds: i * 5 + 4),
+                text: 'Line $i sample lyric text',
+                confidence: 55,
+              ),
+          ],
+        ),
+      );
+      await repo.updateProject(project);
+
+      final deps = LyricEditorDependencies(
+        projectRepository: repo,
+        playbackSession: _FakePlaybackSession(),
+        audioPlayer: _FakeAudioPlayer(),
+        lyricFileExport: _FakeLyricFileExport(),
+        lyricFileImport: LocalLyricFileImportService(),
+        forcedAlignmentRunner: _noAlignment,
+        waveformLoader: (_) async => WaveformEnvelope(
+          totalDuration: const Duration(minutes: 3, seconds: 41),
+          bucketDuration: const Duration(milliseconds: 500),
+          buckets: List.generate(
+            442,
+            (_) => const WaveformBucket(minPeak: -0.5, maxPeak: 0.5, rms: 0.3),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LyricEditorScreen(projectId: project.id, dependencies: deps),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('lyric_recognition_summary_card')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 }

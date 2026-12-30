@@ -173,9 +173,16 @@ class _AppNavigationRailState extends State<AppNavigationRail>
               if (appearance != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: AppThemeMenuButton(
-                    controller: appearance,
-                    extended: extended,
+                  child: Align(
+                    alignment: extended
+                        ? AlignmentDirectional.centerStart
+                        : Alignment.center,
+                    child: Padding(
+                      padding: extended
+                          ? const EdgeInsets.only(left: 12)
+                          : EdgeInsets.zero,
+                      child: AppThemeMenuButton(controller: appearance),
+                    ),
                   ),
                 ),
             ],

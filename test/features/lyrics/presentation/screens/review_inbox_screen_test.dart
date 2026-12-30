@@ -785,5 +785,23 @@ void main() {
       expect(find.textContaining('「待处理」的 3 行都会记为人工确认'), findsOneWidget);
       expect(repository.writes, 0);
     });
+
+    testWidgets('更多操作菜单在三点按钮正下方展开', (tester) async {
+      repository = _FakeProjectRepository([
+        _project(
+          id: 'menu-pos',
+          name: '菜单位置测试',
+          lines: [_line('待复核行', confidence: 20)],
+        ),
+      ]);
+      await tester.pumpWidget(buildScreen());
+      await tester.pumpAndSettle();
+
+      final menuButton = tester.widget<PopupMenuButton<VoidCallback>>(
+        find.byType(PopupMenuButton<VoidCallback>),
+      );
+      expect(menuButton.position, PopupMenuPosition.under);
+      expect(menuButton.offset, const Offset(0, 6));
+    });
   });
 }

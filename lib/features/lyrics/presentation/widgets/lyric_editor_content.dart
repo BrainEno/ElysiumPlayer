@@ -809,21 +809,14 @@ class LyricEditorContent extends StatelessWidget {
                                   manuallyEditedLineIndices,
                               batch: batch,
                               jump: jump,
+                              header: summaryCard,
                             );
-                            final list = summaryCard == null
-                                ? listPane
-                                : Column(
-                                    children: [
-                                      summaryCard,
-                                      Expanded(child: listPane),
-                                    ],
-                                  );
 
-                            if (!twoPane) return list;
+                            if (!twoPane) return listPane;
 
                             return Row(
                               children: [
-                                Expanded(child: list),
+                                Expanded(child: listPane),
                                 const VerticalDivider(width: 1),
                                 SizedBox(
                                   width: layout.sidePanelWidth,
