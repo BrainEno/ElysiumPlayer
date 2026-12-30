@@ -8,6 +8,7 @@ import '../../../../core/widgets/app_catalog_card.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../domain/models/local_playlist.dart';
 import 'local_library_semantics.dart';
+import 'playlist_cover_artwork.dart';
 
 class FavoriteCollectionSongActions extends StatelessWidget {
   final bool compact;
@@ -32,6 +33,8 @@ class FavoriteCollectionSongActions extends StatelessWidget {
     if (compact) {
       return PopupMenuButton<String>(
         tooltip: '歌曲操作',
+        position: PopupMenuPosition.under,
+        offset: const Offset(0, 6),
         onSelected: (value) {
           if (value == 'play_next' && canPlay) onPlayNext?.call();
           if (value == 'queue' && canPlay) onEnqueue();
@@ -50,7 +53,7 @@ class FavoriteCollectionSongActions extends StatelessWidget {
             enabled: canPlay,
             child: const Text('加入播放队列'),
           ),
-          const PopupMenuItem(value: 'playlist', child: Text('加入播放列表')),
+          const PopupMenuItem(value: 'playlist', child: Text('添加到歌单')),
           const PopupMenuDivider(),
           const PopupMenuItem(value: 'unfavorite', child: Text('取消收藏')),
         ],
@@ -77,7 +80,7 @@ class FavoriteCollectionSongActions extends StatelessWidget {
           icon: const Icon(Icons.favorite_rounded),
         ),
         IconButton(
-          tooltip: '加入播放列表',
+          tooltip: '添加到歌单',
           onPressed: onAddToPlaylist,
           icon: const Icon(Icons.playlist_add_rounded),
         ),
@@ -124,6 +127,8 @@ class PlaylistCollectionSongActions extends StatelessWidget {
         children: [
           PopupMenuButton<String>(
             tooltip: '歌曲操作',
+            position: PopupMenuPosition.under,
+            offset: const Offset(0, 6),
             onSelected: (value) {
               if (value == 'play_next' && canPlay) onPlayNext?.call();
               if (value == 'queue' && canPlay) onEnqueue();
@@ -142,7 +147,7 @@ class PlaylistCollectionSongActions extends StatelessWidget {
                 child: const Text('加入播放队列'),
               ),
               const PopupMenuDivider(),
-              const PopupMenuItem(value: 'remove', child: Text('从播放列表移除')),
+              const PopupMenuItem(value: 'remove', child: Text('从歌单移除')),
             ],
           ),
           dragHandle,
@@ -166,7 +171,7 @@ class PlaylistCollectionSongActions extends StatelessWidget {
           icon: const Icon(Icons.queue_music_rounded),
         ),
         IconButton(
-          tooltip: '从播放列表移除',
+          tooltip: '从歌单移除',
           onPressed: onRemove,
           icon: const Icon(Icons.remove_circle_outline_rounded),
         ),
@@ -312,25 +317,41 @@ class _HeroText extends StatelessWidget {
 }
 
 class PlaylistDetailHeader extends StatelessWidget {
+  final LocalPlaylist? playlist;
+  final String? firstTrackArtworkPath;
+  final String? description;
+  final bool hasCustomCover;
   final String name;
   final String subtitle;
   final bool canPlay;
   final bool canAddCurrent;
   final VoidCallback onBack;
   final VoidCallback onPlay;
+  final VoidCallback? onShuffle;
+  final VoidCallback? onAddSongs;
   final VoidCallback onAddCurrent;
+  final VoidCallback? onEdit;
+  final VoidCallback? onClearCover;
   final VoidCallback onRename;
   final VoidCallback onDelete;
 
   const PlaylistDetailHeader({
     super.key,
+    this.playlist,
+    this.firstTrackArtworkPath,
+    this.description,
+    this.hasCustomCover = false,
     required this.name,
     required this.subtitle,
     required this.canPlay,
     required this.canAddCurrent,
     required this.onBack,
     required this.onPlay,
+    this.onShuffle,
+    this.onAddSongs,
     required this.onAddCurrent,
+    this.onEdit,
+    this.onClearCover,
     required this.onRename,
     required this.onDelete,
   });
@@ -339,29 +360,82 @@ class PlaylistDetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
     final compact = spec.isCompactOrMedium || spec.isShort;
+    final coverSize = compact ? 64.0 : 88.0;
 
     final menu = PopupMenuButton<String>(
-      tooltip: '播放列表操作',
+      tooltip: '歌单操作',
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
       onSelected: (value) {
+        if (value == 'edit') onEdit?.call();
+        if (value == 'clear_cover') onClearCover?.call();
         if (value == 'rename') onRename();
+        if (value == 'add_current' && canAddCurrent) onAddCurrent();
         if (value == 'delete') onDelete();
       },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'rename', child: Text('重命名')),
-        PopupMenuDivider(),
-        PopupMenuItem(value: 'delete', child: Text('删除播放列表')),
+      itemBuilder: (_) => [
+        if (onEdit != null)
+          const PopupMenuItem(value: 'edit', child: Text('编辑歌单与封面')),
+        if (hasCustomCover && onClearCover != null)
+          const PopupMenuItem(value: 'clear_cover', child: Text('恢复默认封面')),
+        const PopupMenuItem(value: 'rename', child: Text('重命名')),
+        if (compact && onAddSongs != null)
+          PopupMenuItem(
+            value: 'add_current',
+            enabled: canAddCurrent,
+            child: const Text('加入当前歌曲'),
+          ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
       ],
+    );
+
+    final cover = Tooltip(
+      message: onEdit != null ? '点击编辑歌单或更换封面' : name,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+        onTap: onEdit,
+        child: PlaylistCoverArtwork(
+          playlist: playlist,
+          firstTrackArtworkPath: firstTrackArtworkPath,
+          title: name,
+          seed: playlist?.id ?? name,
+          size: coverSize,
+          borderRadius: AppSpacing.radiusLarge,
+        ),
+      ),
     );
 
     final playButton = FilledButton.icon(
       onPressed: canPlay ? onPlay : null,
       icon: const Icon(Icons.play_arrow_rounded),
-      label: const Text('播放'),
+      label: const Text('播放全部'),
       style: FilledButton.styleFrom(
         minimumSize: Size(0, spec.minimumInteractiveExtent),
       ),
     );
-    final addButton = OutlinedButton.icon(
+    final shuffleButton = onShuffle == null
+        ? null
+        : OutlinedButton.icon(
+            onPressed: canPlay ? onShuffle : null,
+            icon: const Icon(Icons.shuffle_rounded, size: 18),
+            label: const Text('随机播放'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: Size(0, spec.minimumInteractiveExtent),
+            ),
+          );
+    final addSongsButton = onAddSongs == null
+        ? null
+        : OutlinedButton.icon(
+            key: const ValueKey('playlist-detail-add-songs'),
+            onPressed: onAddSongs,
+            icon: const Icon(Icons.library_add_rounded, size: 18),
+            label: const Text('添加歌曲'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: Size(0, spec.minimumInteractiveExtent),
+            ),
+          );
+    final addCurrentButton = OutlinedButton.icon(
       onPressed: canAddCurrent ? onAddCurrent : null,
       icon: const Icon(Icons.add_rounded),
       label: const Text('加入当前歌曲'),
@@ -375,28 +449,31 @@ class PlaylistDetailHeader extends StatelessWidget {
         spec.pageGutter,
         AppSpacing.sm,
         spec.pageGutter,
-        AppSpacing.sm,
+        AppSpacing.md,
       ),
       child: compact
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     SizedBox(
                       width: spec.minimumInteractiveExtent,
                       height: spec.minimumInteractiveExtent,
                       child: IconButton(
-                        tooltip: '返回播放列表',
+                        tooltip: '返回歌单列表',
                         onPressed: onBack,
                         icon: const Icon(Icons.arrow_back_rounded),
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.xs),
+                    cover,
+                    const SizedBox(width: AppSpacing.md),
                     Expanded(
                       child: _PlaylistTitleBlock(
                         name: name,
                         subtitle: subtitle,
+                        description: description,
                         compact: true,
                       ),
                     ),
@@ -404,29 +481,55 @@ class PlaylistDetailHeader extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                Row(
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
                   children: [
-                    Expanded(child: playButton),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(child: addButton),
+                    playButton,
+                    if (shuffleButton != null) shuffleButton,
+                    if (addSongsButton != null)
+                      addSongsButton
+                    else
+                      addCurrentButton,
                   ],
                 ),
               ],
             )
           : Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 IconButton(
-                  tooltip: '返回播放列表',
+                  tooltip: '返回歌单列表',
                   onPressed: onBack,
                   icon: const Icon(Icons.arrow_back_rounded),
                 ),
-                const SizedBox(width: AppSpacing.sm),
+                const SizedBox(width: AppSpacing.xs),
+                cover,
+                const SizedBox(width: AppSpacing.md),
                 Expanded(
-                  child: _PlaylistTitleBlock(name: name, subtitle: subtitle),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _PlaylistTitleBlock(
+                        name: name,
+                        subtitle: subtitle,
+                        description: description,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          playButton,
+                          if (shuffleButton != null) shuffleButton,
+                          if (addSongsButton != null) addSongsButton,
+                          addCurrentButton,
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                playButton,
-                const SizedBox(width: AppSpacing.sm),
-                addButton,
                 menu,
               ],
             ),
@@ -437,16 +540,19 @@ class PlaylistDetailHeader extends StatelessWidget {
 class _PlaylistTitleBlock extends StatelessWidget {
   final String name;
   final String subtitle;
+  final String? description;
   final bool compact;
 
   const _PlaylistTitleBlock({
     required this.name,
     required this.subtitle,
+    this.description,
     this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final trimmedDesc = description?.trim();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -461,12 +567,24 @@ class _PlaylistTitleBlock extends StatelessWidget {
                       : Theme.of(context).textTheme.headlineSmall)
                   ?.copyWith(fontWeight: FontWeight.w800),
         ),
+        const SizedBox(height: 2),
         Text(
           subtitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: AppColors.textSecondary),
         ),
+        if (trimmedDesc != null && trimmedDesc.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            trimmedDesc,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: AppColors.textTertiary),
+          ),
+        ],
       ],
     );
   }
@@ -477,6 +595,7 @@ class LocalPlaylistCard extends StatelessWidget {
   final String? artworkPath;
   final int missing;
   final VoidCallback onOpen;
+  final VoidCallback? onEdit;
   final VoidCallback onRename;
   final VoidCallback onDelete;
 
@@ -486,6 +605,7 @@ class LocalPlaylistCard extends StatelessWidget {
     required this.artworkPath,
     required this.missing,
     required this.onOpen,
+    this.onEdit,
     required this.onRename,
     required this.onDelete,
   });
@@ -508,28 +628,37 @@ class LocalPlaylistCard extends StatelessWidget {
       ),
       semanticHint: LocalLibrarySemantics.openPlaylistHint,
       onTap: onOpen,
-      semanticActions: {'重命名': onRename, '删除播放列表': onDelete},
+      semanticActions: {
+        if (onEdit != null) '编辑歌单与封面': onEdit,
+        '重命名': onRename,
+        '删除歌单': onDelete,
+      },
       compact: spec.isCompact,
-      artwork: AppArtwork(
-        path: artworkPath,
+      artwork: PlaylistCoverArtwork(
+        playlist: playlist,
+        firstTrackArtworkPath: artworkPath,
         borderRadius: AppArtwork.tileRadius,
-        placeholderIcon: Icons.queue_music_rounded,
       ),
       artworkOverlay: Material(
         color: AppColors.pureBlack.withAlpha(90),
         borderRadius: BorderRadius.circular(AppSpacing.radiusCircular),
         child: PopupMenuButton<String>(
-          tooltip: '播放列表操作',
+          tooltip: '歌单操作',
+          position: PopupMenuPosition.under,
+          offset: const Offset(0, 6),
           // White on the dimmed cover in either theme.
           iconColor: AppColors.pureWhite,
           onSelected: (value) {
+            if (value == 'edit') onEdit?.call();
             if (value == 'rename') onRename();
             if (value == 'delete') onDelete();
           },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'rename', child: Text('重命名')),
-            PopupMenuDivider(),
-            PopupMenuItem(value: 'delete', child: Text('删除播放列表')),
+          itemBuilder: (_) => [
+            if (onEdit != null)
+              const PopupMenuItem(value: 'edit', child: Text('编辑歌单与封面')),
+            const PopupMenuItem(value: 'rename', child: Text('重命名')),
+            const PopupMenuDivider(),
+            const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
           ],
         ),
       ),

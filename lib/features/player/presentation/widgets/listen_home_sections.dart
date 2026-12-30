@@ -10,12 +10,14 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_artwork.dart';
 import '../../../../core/widgets/app_song_row.dart';
 import '../../../../core/widgets/app_tap_target.dart';
+import '../../domain/models/local_playlist.dart';
 import '../../domain/models/play_history.dart';
 import 'listen_home_text.dart';
 import 'now_playing_listener.dart';
+import 'playlist_cover_artwork.dart';
 
 // The lower part of 听歌 (D-041): 播放全部 / 随机播放, the lyric nudge,
-// 最近播放 and the library shortcuts.
+// 最近播放, 我的歌单 and the library shortcuts.
 
 /// 播放全部 and 随机播放 over the whole library.
 class ListenHomeQuickPlayRow extends StatelessWidget {
@@ -198,6 +200,137 @@ class ListenHomeRecentShelf extends StatelessWidget {
               onTap: () => onResume(history),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Mobile horizontal custom playlists shelf with a leading 「新建歌单」 tile.
+class ListenHomePlaylistShelf extends StatelessWidget {
+  const ListenHomePlaylistShelf({
+    super.key,
+    required this.playlists,
+    required this.gutter,
+    required this.firstArtworkFor,
+    required this.onCreate,
+    required this.onOpenPlaylist,
+  });
+
+  final List<LocalPlaylist> playlists;
+  final double gutter;
+  final String? Function(LocalPlaylist playlist) firstArtworkFor;
+  final VoidCallback onCreate;
+  final ValueChanged<LocalPlaylist> onOpenPlaylist;
+
+  static const createTileKey = ValueKey('listen-home-create-playlist');
+  static const double cardWidth = 112;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return SizedBox(
+      height: 158,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: gutter),
+        itemCount: playlists.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return SizedBox(
+              width: cardWidth,
+              child: InkWell(
+                key: createTileKey,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+                onTap: onCreate,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: cardWidth,
+                      height: cardWidth,
+                      decoration: BoxDecoration(
+                        color: AppColors.bgElevated,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusLarge,
+                        ),
+                        border: Border.all(
+                          color: AppColors.accent.withAlpha(90),
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.add_rounded,
+                            size: 32,
+                            color: AppColors.accent,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '新建歌单',
+                            style: textTheme.labelMedium?.copyWith(
+                              color: AppColors.accent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '创建自定义歌单',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final playlist = playlists[index - 1];
+          final firstArtwork = firstArtworkFor(playlist);
+          return SizedBox(
+            width: cardWidth,
+            child: InkWell(
+              key: ValueKey('listen-home-playlist:${playlist.id}'),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+              onTap: () => onOpenPlaylist(playlist),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  PlaylistCoverArtwork(
+                    playlist: playlist,
+                    firstTrackArtworkPath: firstArtwork,
+                    size: cardWidth,
+                    borderRadius: AppSpacing.radiusLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    playlist.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    '${playlist.sourcePaths.length} 首歌曲',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: AppColors.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

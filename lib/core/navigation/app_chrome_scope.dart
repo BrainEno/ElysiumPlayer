@@ -1,6 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+/// Builder for an optional custom playlist section inside the desktop rail.
+typedef PlaylistSidebarBuilder =
+    Widget Function(BuildContext context, bool extended);
+
 /// What the app chrome needs from the navigator it sits beside.
 ///
 /// The player bars, the transcription queue bar and the persistent navigation
@@ -23,6 +27,7 @@ class AppChromeScope extends InheritedWidget {
     required super.child,
     this.onOpenSearch,
     this.onShowShortcuts,
+    this.playlistSidebarBuilder,
   });
 
   /// Key of the app navigator.
@@ -37,6 +42,9 @@ class AppChromeScope extends InheritedWidget {
 
   /// Opens the keyboard shortcut panel (D-065); null hides its buttons.
   final VoidCallback? onShowShortcuts;
+
+  /// Optional builder for the desktop left-rail custom playlists section.
+  final PlaylistSidebarBuilder? playlistSidebarBuilder;
 
   static AppChromeScope? maybeOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<AppChromeScope>();
@@ -63,6 +71,10 @@ class AppChromeScope extends InheritedWidget {
   static VoidCallback? shortcutsOf(BuildContext context) =>
       maybeOf(context)?.onShowShortcuts;
 
+  /// The custom playlists sidebar builder, or null outside the desktop shell.
+  static PlaylistSidebarBuilder? playlistSidebarOf(BuildContext context) =>
+      maybeOf(context)?.playlistSidebarBuilder;
+
   /// The visible route, or null outside the app shell.
   static ValueListenable<String?>? routeOf(BuildContext context) =>
       maybeOf(context)?.currentRoute;
@@ -80,5 +92,6 @@ class AppChromeScope extends InheritedWidget {
       navigatorKey != oldWidget.navigatorKey ||
       currentRoute != oldWidget.currentRoute ||
       onOpenSearch != oldWidget.onOpenSearch ||
-      onShowShortcuts != oldWidget.onShowShortcuts;
+      onShowShortcuts != oldWidget.onShowShortcuts ||
+      playlistSidebarBuilder != oldWidget.playlistSidebarBuilder;
 }

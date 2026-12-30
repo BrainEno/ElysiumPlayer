@@ -146,6 +146,7 @@ class _AppNavigationRailState extends State<AppNavigationRail>
     // The global search sits above the places; keyboard shortcuts live in
     // Settings so the left sidebar stays focused on listening and navigation.
     final search = AppChromeScope.searchOf(context);
+    final playlistSidebar = AppChromeScope.playlistSidebarOf(context);
     final platform = Theme.of(context).platform;
     return SizedBox(
       width: extended
@@ -155,30 +156,56 @@ class _AppNavigationRailState extends State<AppNavigationRail>
         color: AppColors.bgElevated,
         child: SafeArea(
           right: false,
-          child: Column(
-            children: [
-              Expanded(child: _rail(selected, extended, search, platform)),
-              if (appearance != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
-                  ),
-                  child: Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: AppColors.borderSubtle,
-                  ),
-                ),
-              if (appearance != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: AppThemeMenuButton(
-                    controller: appearance,
-                    extended: extended,
-                  ),
-                ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final footerHeight = appearance != null ? 73.0 : 0.0;
+              final availableBodyHeight = math.max(
+                0.0,
+                constraints.maxHeight - footerHeight,
+              );
+              final desiredRailHeight =
+                  (search != null ? 68.0 : 20.0) +
+                  AppDestination.values.length * (extended ? 56.0 : 72.0) +
+                  16.0;
+              final showPlaylistSection =
+                  playlistSidebar != null &&
+                  availableBodyHeight >= desiredRailHeight + 96.0;
+
+              return Column(
+                children: [
+                  if (showPlaylistSection) ...[
+                    SizedBox(
+                      height: desiredRailHeight,
+                      child: _rail(selected, extended, search, platform),
+                    ),
+                    Expanded(child: playlistSidebar(context, extended)),
+                  ] else
+                    Expanded(
+                      child: _rail(selected, extended, search, platform),
+                    ),
+                  if (appearance != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      child: Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: AppColors.borderSubtle,
+                      ),
+                    ),
+                  if (appearance != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: AppThemeMenuButton(
+                        controller: appearance,
+                        extended: extended,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),

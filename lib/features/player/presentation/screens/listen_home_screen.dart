@@ -18,6 +18,7 @@ import '../../../../core/widgets/app_vinyl_disc.dart';
 import '../../../../core/widgets/undo_snack_bar.dart';
 import '../../../project/domain/models/audio_asset.dart';
 import '../../domain/models/local_media_library_entry.dart';
+import '../../domain/models/local_playlist.dart';
 import '../../domain/models/mobile_getting_started.dart';
 import '../../domain/models/play_history.dart';
 import '../../domain/services/media_file_names.dart';
@@ -28,12 +29,14 @@ import '../widgets/listen_home_getting_started_card.dart';
 import '../widgets/listen_home_hero.dart';
 import '../widgets/listen_home_sections.dart';
 import '../widgets/listen_home_text.dart';
+import '../widgets/local_collection_actions.dart';
 import '../widgets/local_song_lyrics_import_action.dart';
 import '../widgets/local_store_integrity_banner.dart';
 import '../widgets/media_import_action.dart';
 import '../widgets/now_playing_listener.dart';
 import '../widgets/playback_action_feedback.dart';
 import '../widgets/playback_artwork.dart';
+import '../widgets/playlist_cover_artwork.dart';
 
 /// The phone's home: 听歌 (decision D-041).
 ///
@@ -49,6 +52,7 @@ import '../widgets/playback_artwork.dart';
 ///  * a nudge to import lyrics when the song playing has none — lyric import
 ///    is the phone's second job, offered where it is needed;
 ///  * 最近播放, as song rows that mark the one playing;
+///  * 我的歌单, horizontal custom playlists with a quick create tile;
 ///  * shortcuts into the five library sections.
 ///
 /// The mini player bar steps aside on this page (see `AppChrome`): the hero
@@ -158,10 +162,13 @@ class ListenHomeScreen extends StatefulWidget {
 class _ListenHomeScreenState extends State<ListenHomeScreen> {
   late final PlaybackSessionService _session;
   StreamSubscription<PlaybackSessionState>? _sessionChanges;
+  StreamSubscription<int>? _collectionChanges;
   String? _currentId;
 
   List<LocalMediaLibraryEntry> _entries = const [];
   List<PlayHistory> _recent = const [];
+  List<LocalPlaylist> _playlists = const [];
+  Map<String, String> _artworkByPath = const {};
   bool _loading = true;
   String? _error;
 
@@ -185,12 +192,17 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
       _currentId = id;
       unawaited(_loadRecent());
     });
+    _collectionChanges = widget.dependencies.collectionRepository.changes
+        .listen((_) {
+          unawaited(_loadPlaylists());
+        });
     unawaited(_load());
   }
 
   @override
   void dispose() {
     unawaited(_sessionChanges?.cancel());
+    unawaited(_collectionChanges?.cancel());
     super.dispose();
   }
 
@@ -199,10 +211,28 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
       final entries = await widget.dependencies.libraryRepository.getAll();
       final histories = await widget.dependencies.playHistoryRepository
           .getRecentPlayHistory(limit: 30);
+      final playlists = await widget.dependencies.collectionRepository
+          .getPlaylists();
+      final overrides = await widget.dependencies.metadataRepository.getAll();
+      final artworkMap = <String, String>{};
+      for (final entry in entries) {
+        final art = entry.embeddedArtworkPath?.trim();
+        if (art != null && art.isNotEmpty) {
+          artworkMap[NowPlaying.pathKey(entry.sourcePath)] = art;
+        }
+      }
+      for (final item in overrides) {
+        final art = item.artworkPath?.trim();
+        if (art != null && art.isNotEmpty) {
+          artworkMap[NowPlaying.pathKey(item.sourcePath)] = art;
+        }
+      }
       if (!mounted) return;
       setState(() {
         _entries = entries;
         _recent = ListenHomeScreen.distinctRecent(histories);
+        _playlists = playlists;
+        _artworkByPath = artworkMap;
         _loading = false;
         _error = null;
       });
@@ -214,6 +244,29 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
         _error = describeLocalLibraryError(error);
       });
     }
+  }
+
+  Future<void> _loadPlaylists() =>
+      bestEffort('ListenHome', 'refresh playlists', () async {
+        final playlists = await widget.dependencies.collectionRepository
+            .getPlaylists();
+        if (!mounted) return;
+        setState(() => _playlists = playlists);
+      });
+
+  String? _firstArtworkFor(LocalPlaylist playlist) =>
+      resolveFirstTrackArtworkPath(
+        playlist,
+        (path) => _artworkByPath[NowPlaying.pathKey(path)],
+      );
+
+  Future<void> _createPlaylist() async {
+    final created = await showCreateLocalPlaylistDialog(
+      context,
+      repository: widget.dependencies.collectionRepository,
+    );
+    if (created == null || !mounted) return;
+    await _open(Routes.playlistDetailPath(created.id));
   }
 
   /// Reads the checklist and how far the user has got (D-071).
@@ -467,6 +520,23 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
                   gutter: gutter,
                   nowPlaying: nowPlaying,
                   onResume: _resume,
+                ),
+                ListenHomeSectionTitle(
+                  '我的歌单',
+                  padding: EdgeInsets.fromLTRB(
+                    gutter,
+                    layout.sectionGap,
+                    gutter,
+                    AppSpacing.sm,
+                  ),
+                ),
+                ListenHomePlaylistShelf(
+                  playlists: _playlists,
+                  gutter: gutter,
+                  firstArtworkFor: _firstArtworkFor,
+                  onCreate: _createPlaylist,
+                  onOpenPlaylist: (playlist) =>
+                      _open(Routes.playlistDetailPath(playlist.id)),
                 ),
                 ListenHomeSectionTitle(
                   ListenHomeText.libraryTitle,

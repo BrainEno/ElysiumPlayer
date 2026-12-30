@@ -204,4 +204,20 @@ abstract class AppColors {
     end: Alignment.centerRight,
     colors: [vinylSurfaceHigh, bgElevated],
   );
+
+  // Deterministic palettes for system-generated custom playlist covers
+  // (start, end, accent) when neither a custom cover nor a track album cover
+  // is available.
+  static const List<(Color, Color, Color)> playlistCoverPalettes = [
+    (Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFC4B5FD)),
+    (Color(0xFF0F766E), Color(0xFF0EA5E9), Color(0xFF99F6E4)),
+    (Color(0xFFBE185D), Color(0xFFF43F5E), Color(0xFFFDA4AF)),
+    (Color(0xFFB45309), Color(0xFFEA580C), Color(0xFFFDE68A)),
+    (Color(0xFF1D4ED8), Color(0xFF06B6D4), Color(0xFFBAE6FD)),
+    (Color(0xFF047857), Color(0xFF10B981), Color(0xFFA7F3D0)),
+    (Color(0xFF6D28D9), Color(0xFFDB2777), Color(0xFFF5D0FE)),
+    (Color(0xFF334155), Color(0xFF6366F1), Color(0xFFCBD5E1)),
+    (Color(0xFF9F1239), Color(0xFFD97706), Color(0xFFFECDD3)),
+    (Color(0xFF155E75), Color(0xFF4338CA), Color(0xFFA5F3FC)),
+  ];
 }

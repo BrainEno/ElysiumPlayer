@@ -9,6 +9,7 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_catalog_card.dart';
 import '../../../../core/widgets/app_loading_state.dart';
 import '../../../../core/widgets/undo_snack_bar.dart';
+import '../../data/services/playlist_cover_storage.dart';
 import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/models/local_playlist.dart';
@@ -22,6 +23,7 @@ import '../widgets/local_collection_song.dart';
 import '../widgets/local_collection_song_tile.dart';
 import '../widgets/local_collection_widgets.dart';
 import '../widgets/local_store_integrity_banner.dart';
+import '../widgets/playlist_cover_artwork.dart';
 
 enum LocalCollectionView { favorites, playlists }
 
@@ -32,7 +34,7 @@ class LocalCollectionsScreen extends StatefulWidget {
   final LocalLibraryDependencies dependencies;
 
   /// The playlist to open with, e.g. one picked in the global search
-  /// (D-065). Ignored when it no longer exists.
+  /// (D-065) or desktop sidebar. Ignored when it no longer exists.
   final String? initialPlaylistId;
 
   const LocalCollectionsScreen({
@@ -85,6 +87,9 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     if (oldWidget.view != widget.view &&
         widget.view == LocalCollectionView.favorites) {
       _selectedPlaylistId = null;
+    } else if (widget.view == LocalCollectionView.playlists &&
+        oldWidget.initialPlaylistId != widget.initialPlaylistId) {
+      _selectedPlaylistId = widget.initialPlaylistId;
     }
     unawaited(_reload());
   }
@@ -99,6 +104,8 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     final canonical = File(path).absolute.path;
     return Platform.isWindows ? canonical.toLowerCase() : canonical;
   }
+
+  String? _artworkForPath(String sourcePath) => _song(sourcePath).artworkPath;
 
   Future<void> _reload() async {
     if (mounted) setState(() => _loading = true);
@@ -130,7 +137,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = '收藏与播放列表加载失败：${describeLocalLibraryError(error)}',
+          () => _error = '收藏与歌单加载失败：${describeLocalLibraryError(error)}',
         );
       }
     } finally {
@@ -182,6 +189,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
   Future<void> _playSongs(
     List<LocalCollectionSong> songs, {
     int requestedIndex = 0,
+    bool shuffle = false,
   }) async {
     if (songs.isEmpty) return;
     final playable = <PlaybackItem>[];
@@ -195,6 +203,11 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     }
 
     if (playable.isEmpty) return;
+    if (shuffle) {
+      playable.shuffle();
+      await _session.setQueue(playable, startIndex: 0);
+      return;
+    }
     final startIndex = playableBeforeRequested
         .clamp(0, playable.length - 1)
         .toInt();
@@ -244,6 +257,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
       sourcePath: song.sourcePath,
       title: song.title,
       repository: _collections,
+      artworkForPath: _artworkForPath,
     );
     await _reload();
   }
@@ -258,6 +272,31 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     if (mounted) setState(() => _selectedPlaylistId = playlist.id);
   }
 
+  Future<void> _editPlaylist(LocalPlaylist playlist) async {
+    final firstArtwork = resolveFirstTrackArtworkPath(
+      playlist,
+      _artworkForPath,
+    );
+    final updated = await showEditLocalPlaylistDialog(
+      context,
+      playlist,
+      repository: _collections,
+      firstTrackArtworkPath: firstArtwork,
+    );
+    if (updated == null) return;
+    await _reload();
+  }
+
+  Future<void> _clearPlaylistCover(LocalPlaylist playlist) async {
+    await _withWork(() async {
+      await const PlaylistCoverStorage().deleteManagedCoverIfOwned(
+        playlist.coverImagePath,
+      );
+      await _collections.updatePlaylist(playlist.id, clearCoverImage: true);
+      await _reload();
+    });
+  }
+
   Future<void> _renamePlaylist(LocalPlaylist playlist) async {
     final updated = await showRenameLocalPlaylistDialog(
       context,
@@ -268,8 +307,37 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     await _reload();
   }
 
+  Future<void> _pickAndAddSongs(LocalPlaylist playlist) async {
+    final candidates =
+        _entryByPath.values
+            .map((entry) {
+              final song = _song(entry.sourcePath);
+              return PlaylistSongPickCandidate(
+                sourcePath: entry.sourcePath,
+                title: song.title,
+                subtitle: song.secondary,
+                artworkPath: song.artworkPath,
+              );
+            })
+            .toList(growable: false)
+          ..sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+          );
+
+    final picked = await showPickSongsForPlaylistDialog(
+      context,
+      playlist: playlist,
+      candidates: candidates,
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    await _withWork(() async {
+      await _collections.addToPlaylist(playlist.id, picked);
+      await _reload();
+    });
+  }
+
   /// Deletes at once and offers 撤销 (D-064): the list is rebuilt with
-  /// its name, description and songs in order. No audio file is touched.
+  /// its name, description, cover and songs in order. No audio file is touched.
   Future<void> _deletePlaylist(LocalPlaylist playlist) async {
     final messenger = ScaffoldMessenger.of(context);
     var deleted = false;
@@ -282,11 +350,12 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     if (!deleted) return;
     showUndoSnackBar(
       messenger,
-      message: '已删除播放列表“${playlist.name}”（音频文件不受影响）',
+      message: '已删除歌单“${playlist.name}”（音频文件不受影响）',
       onUndo: () async {
         final restored = await _collections.createPlaylist(
           playlist.name,
           description: playlist.description,
+          coverImagePath: playlist.coverImagePath,
         );
         if (playlist.sourcePaths.isNotEmpty) {
           await _collections.addToPlaylist(restored.id, playlist.sourcePaths);
@@ -295,7 +364,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
           setState(() => _selectedPlaylistId = restored.id);
           await _reload();
         }
-        return '播放列表已恢复';
+        return '歌单已恢复';
       },
     );
   }
@@ -358,7 +427,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
   @override
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
-    final title = widget.view == LocalCollectionView.favorites ? '已收藏' : '播放列表';
+    final title = widget.view == LocalCollectionView.favorites ? '已收藏' : '歌单';
 
     return Scaffold(
       backgroundColor: AppColors.bgBase,
@@ -366,43 +435,26 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
         backgroundColor: AppColors.bgBase,
         title: Text(title),
         actions: [
-          if (spec.isCompact && widget.view == LocalCollectionView.playlists)
-            PopupMenuButton<String>(
-              tooltip: '播放列表操作',
-              onSelected: (value) {
-                if (value == 'create') unawaited(_createPlaylist());
-                if (value == 'refresh') unawaited(_reload());
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'create',
-                  child: ListTile(
-                    leading: Icon(Icons.playlist_add_rounded),
-                    title: Text('新建播放列表'),
+          if (widget.view == LocalCollectionView.playlists)
+            spec.isCompact
+                ? IconButton(
+                    tooltip: '新建歌单',
+                    onPressed: _working ? null : _createPlaylist,
+                    icon: const Icon(Icons.playlist_add_rounded),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.xs),
+                    child: FilledButton.tonalIcon(
+                      onPressed: _working ? null : _createPlaylist,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('新建歌单'),
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: 'refresh',
-                  child: ListTile(
-                    leading: Icon(Icons.refresh_rounded),
-                    title: Text('刷新'),
-                  ),
-                ),
-              ],
-            )
-          else ...[
-            if (widget.view == LocalCollectionView.playlists)
-              IconButton(
-                tooltip: '新建播放列表',
-                onPressed: _working ? null : _createPlaylist,
-                icon: const Icon(Icons.playlist_add_rounded),
-              ),
-            IconButton(
-              tooltip: '刷新',
-              onPressed: _working ? null : _reload,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
+          IconButton(
+            tooltip: '刷新',
+            onPressed: _working ? null : _reload,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
           SizedBox(width: spec.isCompact ? 0 : AppSpacing.sm),
         ],
       ),
@@ -495,9 +547,9 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     if (_playlists.isEmpty) {
       return CollectionEmptyState(
         icon: Icons.queue_music_rounded,
-        title: '建立你的第一个播放列表',
-        message: '播放列表只保存本地歌曲引用，不会复制、移动或修改原音频文件。',
-        actionLabel: '新建播放列表',
+        title: '建立你的第一个歌单',
+        message: '歌单只保存本地歌曲引用，不会复制、移动或修改原音频文件。',
+        actionLabel: '新建歌单',
         onAction: _createPlaylist,
       );
     }
@@ -510,16 +562,17 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
         final playlist = _playlists[index];
         final songs = playlist.sourcePaths.map(_song).toList(growable: false);
         final missing = songs.where((song) => song.playbackItem == null).length;
-        final artwork = songs
-            .map((song) => song.artworkPath)
-            .whereType<String>()
-            .firstOrNull;
+        final firstArtwork = resolveFirstTrackArtworkPath(
+          playlist,
+          _artworkForPath,
+        );
 
         return LocalPlaylistCard(
           playlist: playlist,
-          artworkPath: artwork,
+          artworkPath: firstArtwork,
           missing: missing,
           onOpen: () => setState(() => _selectedPlaylistId = playlist.id),
+          onEdit: () => _editPlaylist(playlist),
           onRename: () => _renamePlaylist(playlist),
           onDelete: () => _deletePlaylist(playlist),
         );
@@ -534,27 +587,51 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
         .length;
     final current = _session.currentState.currentItem;
     final canAddCurrent = current != null && current.projectId == null;
+    final firstArtwork = resolveFirstTrackArtworkPath(
+      playlist,
+      _artworkForPath,
+    );
 
     return Column(
       children: [
         PlaylistDetailHeader(
+          playlist: playlist,
+          firstTrackArtworkPath: firstArtwork,
+          description: playlist.description,
+          hasCustomCover:
+              playlist.coverImagePath != null &&
+              playlist.coverImagePath!.trim().isNotEmpty,
           name: playlist.name,
           subtitle: '${songs.length} 首歌曲 · $playableCount 首当前可播放',
           canPlay: playableCount > 0,
           canAddCurrent: canAddCurrent,
           onBack: () => setState(() => _selectedPlaylistId = null),
           onPlay: () => _playSongs(songs),
+          onShuffle: playableCount > 1
+              ? () => _playSongs(songs, shuffle: true)
+              : null,
+          onAddSongs: _entryByPath.isEmpty
+              ? null
+              : () => _pickAndAddSongs(playlist),
           onAddCurrent: () => _addCurrentToPlaylist(playlist),
+          onEdit: () => _editPlaylist(playlist),
+          onClearCover: () => _clearPlaylistCover(playlist),
           onRename: () => _renamePlaylist(playlist),
           onDelete: () => _deletePlaylist(playlist),
         ),
         const Divider(height: 1),
         Expanded(
           child: songs.isEmpty
-              ? const CollectionEmptyState(
+              ? CollectionEmptyState(
                   icon: Icons.music_note_rounded,
-                  title: '这个播放列表还是空的',
-                  message: '播放一首本地歌曲后，可以使用“加入当前歌曲”。',
+                  title: '这个歌单还是空的',
+                  message: _entryByPath.isEmpty
+                      ? '先向音乐库导入歌曲，或播放本地歌曲后使用“加入当前歌曲”。'
+                      : '你可以直接从本地音乐库批量挑选歌曲加入这个歌单。',
+                  actionLabel: _entryByPath.isEmpty ? null : '添加歌曲',
+                  onAction: _entryByPath.isEmpty
+                      ? null
+                      : () => _pickAndAddSongs(playlist),
                 )
               : ReorderableListView.builder(
                   buildDefaultDragHandles: false,
@@ -593,12 +670,5 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
         ),
       ],
     );
-  }
-}
-
-extension _FirstOrNull<T> on Iterable<T> {
-  T? get firstOrNull {
-    final iterator = this.iterator;
-    return iterator.moveNext() ? iterator.current : null;
   }
 }
