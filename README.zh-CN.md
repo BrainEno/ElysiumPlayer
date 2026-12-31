@@ -31,6 +31,14 @@
 
 Elysium Player 专为个人音乐收藏者与歌词细节控打造，让你完全掌控自己的本地音频库、时间轴同步歌词与人声/伴奏分轨。它将离线优先的跨平台播放器与桌面级歌词制作套件合二为一：支持双引擎本地 ASR（Whisper.cpp + Qwen3-ASR + ForcedAligner）、内置 **MCP（Model Context Protocol）** AI 辅助校对服务、键盘优先的逐行试听校对、KTV 练唱与录音，以及基于证书指纹绑定的局域网桌面-移动端同步。
 
+## 产品界面预览
+
+<p align="center">
+  <img src="docs/images/elysium-player-overview.png" alt="Elysium Player 桌面音乐播放器与 iPhone Media Hub 配对界面" width="100%" />
+</p>
+
+<p align="center"><em>实际运行画面（调试 / 演示截图）：展示桌面端音乐播放、同步歌词，以及移动端 Media Hub。</em></p>
+
 ---
 
 ## 为什么选择 Elysium Player
