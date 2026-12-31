@@ -32,6 +32,7 @@ PlayerScreenDependencies assemblePlayerScreenDependencies(
     lyricFileImport: services.lyricFileImportService,
     songLyricsLookup: buildSongLyricsLookup(services),
     songTagReader: readAudioFileSongTags,
+    lyricRetranscriber: buildProjectLyricRetranscriber(services),
   );
 }
 

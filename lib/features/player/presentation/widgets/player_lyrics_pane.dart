@@ -22,6 +22,7 @@ class PlayerLyricsPane extends StatefulWidget {
   final ValueChanged<LyricLine> onLyricTap;
   final VoidCallback? onOpenFullScreenKtv;
   final Future<void> Function()? onOpenLyricEditor;
+  final Future<void> Function()? onRecognizeLocally;
   final ValueChanged<LyricsSourceChoice?>? onAddLyrics;
   final bool onlineLyricsAvailable;
 
@@ -35,6 +36,7 @@ class PlayerLyricsPane extends StatefulWidget {
     required this.onLyricTap,
     required this.onOpenFullScreenKtv,
     required this.onOpenLyricEditor,
+    this.onRecognizeLocally,
     required this.onAddLyrics,
     required this.onlineLyricsAvailable,
   });
@@ -52,6 +54,7 @@ class _PlayerLyricsPaneState extends State<PlayerLyricsPane> {
     if (widget.lyrics.isEmpty) {
       return _NoLyricsState(
         onAddLyrics: addLyrics,
+        onRecognizeLocally: widget.onRecognizeLocally,
         onlineLyricsAvailable: widget.onlineLyricsAvailable,
       );
     }
@@ -485,10 +488,12 @@ class _FocusLyricLine extends StatelessWidget {
 
 class _NoLyricsState extends StatelessWidget {
   final ValueChanged<LyricsSourceChoice?>? onAddLyrics;
+  final Future<void> Function()? onRecognizeLocally;
   final bool onlineLyricsAvailable;
 
   const _NoLyricsState({
     required this.onAddLyrics,
+    required this.onRecognizeLocally,
     required this.onlineLyricsAvailable,
   });
 
@@ -496,6 +501,10 @@ class _NoLyricsState extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
     final addLyrics = onAddLyrics;
+    final recognizeLocally = AppCapabilities.lyricWorkbench
+        ? onRecognizeLocally
+        : null;
+    final hasActions = addLyrics != null || recognizeLocally != null;
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.all(spec.pageGutter),
@@ -514,8 +523,11 @@ class _NoLyricsState extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              addLyrics == null
+              !hasActions
                   ? '可以继续普通播放，有时间轴的歌词才能进入 KTV 模式。'
+                  : recognizeLocally != null
+                  ? '可联网获取滚动歌词或非滚动纯文本歌词，也可使用本地 AI 模型识别并应用到歌曲；'
+                        '有时间轴的歌词支持同步滚动与 KTV 模式。'
                   : '可以联网获取歌词，或粘贴纯文本歌词作为参考（静态显示、手动滚动）；'
                         '有时间轴的歌词才能进入 KTV 模式。',
               textAlign: TextAlign.center,
@@ -523,32 +535,41 @@ class _NoLyricsState extends StatelessWidget {
                 context,
               ).textTheme.bodySmall?.copyWith(color: AppColors.textTertiary),
             ),
-            if (addLyrics != null) ...[
+            if (hasActions) ...[
               const SizedBox(height: AppSpacing.md),
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: AppSpacing.sm,
                 runSpacing: AppSpacing.sm,
                 children: [
-                  if (onlineLyricsAvailable)
+                  if (addLyrics != null && onlineLyricsAvailable)
                     FilledButton.icon(
                       key: const ValueKey('player-fetch-lyrics'),
                       onPressed: () => addLyrics(LyricsSourceChoice.online),
                       icon: const Icon(Icons.travel_explore_rounded),
                       label: const Text('联网获取歌词'),
                     ),
-                  OutlinedButton.icon(
-                    key: const ValueKey('player-paste-lyrics'),
-                    onPressed: () => addLyrics(LyricsSourceChoice.paste),
-                    icon: const Icon(Icons.content_paste_rounded),
-                    label: const Text('粘贴歌词'),
-                  ),
-                  TextButton.icon(
-                    key: const ValueKey('player-import-lyrics-file'),
-                    onPressed: () => addLyrics(LyricsSourceChoice.file),
-                    icon: const Icon(Icons.file_open_outlined),
-                    label: const Text('导入歌词文件'),
-                  ),
+                  if (recognizeLocally != null)
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('player-local-asr-lyrics'),
+                      onPressed: recognizeLocally,
+                      icon: const Icon(Icons.auto_awesome_outlined),
+                      label: const Text('本地 AI 识别歌词'),
+                    ),
+                  if (addLyrics != null) ...[
+                    OutlinedButton.icon(
+                      key: const ValueKey('player-paste-lyrics'),
+                      onPressed: () => addLyrics(LyricsSourceChoice.paste),
+                      icon: const Icon(Icons.content_paste_rounded),
+                      label: const Text('粘贴歌词'),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey('player-import-lyrics-file'),
+                      onPressed: () => addLyrics(LyricsSourceChoice.file),
+                      icon: const Icon(Icons.file_open_outlined),
+                      label: const Text('导入歌词文件'),
+                    ),
+                  ],
                 ],
               ),
             ],

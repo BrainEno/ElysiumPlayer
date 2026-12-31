@@ -14,6 +14,7 @@ import '../domain/services/local_media_relink_service.dart';
 import '../domain/services/media_import_service.dart';
 import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
+import '../domain/services/playlist_cover_storage.dart';
 import '../domain/services/watched_folder_sync_engine.dart';
 
 /// What "add lyrics to this local song" is made of.
@@ -96,6 +97,9 @@ class LocalLibraryDependencies {
   /// external-drive disconnect protection (#258); null hides the entry.
   final WatchedFolderSyncEngine? watchedFolderSyncEngine;
 
+  /// Persists custom playlist cover images inside managed app storage.
+  final PlaylistCoverStorage? playlistCoverStorage;
+
   const LocalLibraryDependencies({
     required this.libraryRepository,
     required this.collectionRepository,
@@ -110,5 +114,6 @@ class LocalLibraryDependencies {
     this.mediaImport,
     this.gettingStartedStore,
     this.watchedFolderSyncEngine,
+    this.playlistCoverStorage,
   });
 }
