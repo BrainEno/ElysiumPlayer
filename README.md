@@ -31,6 +31,14 @@
 
 Elysium Player is built for personal music collectors and lyric perfectionists who want full ownership of their audio library, synchronized lyrics, and vocal stems. It pairs an offline-first cross-platform player with a desktop-grade lyric production suite: dual-engine local ASR (Whisper.cpp + Qwen3-ASR + ForcedAligner), an in-app **MCP (Model Context Protocol)** server for AI-assisted proofreading, keyboard-first auditioning, KTV practice/recording, and fingerprint-pinned LAN sync to mobile.
 
+## Product Preview
+
+<p align="center">
+  <img src="docs/images/elysium-player-overview.png" alt="Elysium Player desktop music player and iPhone Media Hub pairing interface" width="100%" />
+</p>
+
+<p align="center"><em>Actual application screen — a debug/demo capture of desktop playback and synchronized lyrics alongside the mobile Media Hub.</em></p>
+
 ---
 
 ## Why Elysium Player
