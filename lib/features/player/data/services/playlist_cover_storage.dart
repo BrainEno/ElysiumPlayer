@@ -9,6 +9,8 @@ import '../../domain/services/playlist_cover_storage.dart';
 class FilePlaylistCoverStorage extends PlaylistCoverStorage {
   final Directory? rootDirectory;
 
+  static int _importSequence = 0;
+
   const FilePlaylistCoverStorage({this.rootDirectory});
 
   static String _join(List<String> parts) {
@@ -37,8 +39,11 @@ class FilePlaylistCoverStorage extends PlaylistCoverStorage {
   }
 
   static String _normalizeForPrefix(String path) {
-    final abs = File(path).absolute.path.replaceAll('\\', '/');
-    return Platform.isWindows ? abs.toLowerCase() : abs;
+    final normalized = Uri.file(
+      File(path).absolute.path,
+      windows: Platform.isWindows,
+    ).toFilePath(windows: Platform.isWindows).replaceAll('\\', '/');
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
 
   Future<Directory> _coversDirectory() async {
@@ -52,7 +57,8 @@ class FilePlaylistCoverStorage extends PlaylistCoverStorage {
     return dir;
   }
 
-  /// Copies [sourcePath] into managed cover storage and returns the saved path.
+  /// Copies [sourcePath] into managed cover storage atomically and returns the
+  /// saved path.
   @override
   Future<String> importCover({
     required String playlistId,
@@ -69,28 +75,51 @@ class FilePlaylistCoverStorage extends PlaylistCoverStorage {
         ? ext
         : '.png';
     final safeId = playlistId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final seq = ++_importSequence;
     final targetPath = _join([
       dir.path,
-      '${safeId}_${DateTime.now().microsecondsSinceEpoch}$safeExt',
+      '${safeId}_${DateTime.now().microsecondsSinceEpoch}_$seq$safeExt',
     ]);
-    await source.copy(targetPath);
-    return targetPath;
+    final partFile = File('$targetPath.part');
+    try {
+      await source.copy(partFile.path);
+      final targetFile = File(targetPath);
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await partFile.rename(targetPath);
+      return targetPath;
+    } catch (_) {
+      try {
+        if (await partFile.exists()) {
+          await partFile.delete();
+        }
+      } catch (_) {
+        // Best-effort cleanup of incomplete .part file; preserve the original copy/rename error.
+      }
+      rethrow;
+    }
   }
 
-  /// Deletes a previously imported cover if it lives inside managed storage.
+  /// Deletes a previously imported cover if and only if it lives inside managed
+  /// storage (rejecting path traversal and symlinks pointing outside).
   @override
   Future<void> deleteManagedCoverIfOwned(String? coverPath) async {
     final trimmed = coverPath?.trim();
     if (trimmed == null || trimmed.isEmpty) return;
     try {
       final dir = await _coversDirectory();
-      final dirPrefix = '${_normalizeForPrefix(dir.path)}/';
-      final fileNorm = _normalizeForPrefix(trimmed);
+      if (!await dir.exists()) return;
+      final canonicalDir = await dir.resolveSymbolicLinks();
+      final dirPrefix = '${_normalizeForPrefix(canonicalDir)}/';
+      final file = File(trimmed);
+      // Never follow a symlink out of the managed directory.
+      if (await FileSystemEntity.isLink(trimmed)) return;
+      if (!await file.exists()) return;
+      final canonicalFile = await file.resolveSymbolicLinks();
+      final fileNorm = _normalizeForPrefix(canonicalFile);
       if (fileNorm.startsWith(dirPrefix)) {
-        final file = File(trimmed);
-        if (await file.exists()) {
-          await file.delete();
-        }
+        await file.delete();
       }
     } catch (_) {
       // Best-effort cleanup; never fail a playlist edit over an orphan file.

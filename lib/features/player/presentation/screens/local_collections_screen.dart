@@ -256,6 +256,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
       sourcePath: song.sourcePath,
       title: song.title,
       repository: _collections,
+      coverStorage: widget.dependencies.playlistCoverStorage,
       artworkForPath: _artworkForPath,
     );
     await _reload();
@@ -291,9 +292,12 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
   Future<void> _clearPlaylistCover(LocalPlaylist playlist) async {
     await _withWork(() async {
       await _collections.updatePlaylist(playlist.id, clearCoverImage: true);
-      await widget.dependencies.playlistCoverStorage?.deleteManagedCoverIfOwned(
-        playlist.coverImagePath,
-      );
+      try {
+        await widget.dependencies.playlistCoverStorage
+            ?.deleteManagedCoverIfOwned(playlist.coverImagePath);
+      } catch (_) {
+        // Best-effort cleanup; never fail after playlist metadata is cleared.
+      }
       await _reload();
     });
   }

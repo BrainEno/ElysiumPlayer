@@ -24,6 +24,7 @@ class AppArtwork extends StatelessWidget {
     super.key,
     this.path,
     this.remoteUri,
+    this.remoteHeaders,
     this.size,
     this.borderRadius = AppSpacing.radiusSmall,
     this.placeholderIcon = Icons.album_rounded,
@@ -34,6 +35,7 @@ class AppArtwork extends StatelessWidget {
   /// An artist's picture: round, with a person placeholder.
   const AppArtwork.person({super.key, this.path, this.size})
     : remoteUri = null,
+      remoteHeaders = null,
       borderRadius = 0,
       placeholderIcon = Icons.person_rounded,
       placeholderColor = null,
@@ -49,6 +51,7 @@ class AppArtwork extends StatelessWidget {
     this.size,
     this.borderRadius = AppArtwork.tileRadius,
   }) : remoteUri = null,
+       remoteHeaders = null,
        placeholderIcon = Icons.link_off_rounded,
        // The error colour is read when the placeholder is built, so it
        // follows the theme (D-042); a constant constructor cannot hold it.
@@ -58,6 +61,7 @@ class AppArtwork extends StatelessWidget {
 
   final String? path;
   final Uri? remoteUri;
+  final Map<String, String>? remoteHeaders;
 
   /// Edge length; null fills the parent.
   final double? size;
@@ -121,6 +125,7 @@ class AppArtwork extends StatelessWidget {
     } else if (remote != null) {
       image = Image.network(
         remote.toString(),
+        headers: remoteHeaders,
         fit: BoxFit.cover,
         errorBuilder: (_, _, _) => placeholder(),
       );

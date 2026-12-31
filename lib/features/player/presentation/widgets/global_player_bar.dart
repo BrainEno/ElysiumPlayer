@@ -57,6 +57,7 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
       sourcePath: item.audioAsset.originalPath,
       title: item.title,
       repository: widget.dependencies.collectionRepository,
+      coverStorage: widget.dependencies.playlistCoverStorage,
     );
     if (!host.mounted || playlist == null) return;
     ScaffoldMessenger.of(
@@ -125,6 +126,7 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
       session: widget.dependencies.playbackSession,
       projectRepository:
           widget.dependencies.lyricsImport.lyricsResolver.projectRepository,
+      albumCoverSearchService: widget.dependencies.albumCoverSearchService,
     );
   }
 
@@ -225,6 +227,8 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
                                 sessionState: session,
                                 collectionRepository:
                                     widget.dependencies.collectionRepository,
+                                playlistCoverStorage:
+                                    widget.dependencies.playlistCoverStorage,
                                 height: queueHeight,
                                 showBorder: false,
                               ),

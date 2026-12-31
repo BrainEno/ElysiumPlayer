@@ -7,6 +7,7 @@ import '../domain/repositories/local_media_collection_repository.dart';
 import '../domain/repositories/local_media_library_repository.dart';
 import '../domain/repositories/local_media_metadata_repository.dart';
 import '../domain/repositories/play_history_repository.dart';
+import '../domain/services/album_cover_search_service.dart';
 import '../domain/services/audio_library_import_service.dart';
 import '../domain/services/audio_player_service.dart';
 import '../domain/services/library_lyrics_auto_linker.dart';
@@ -100,6 +101,9 @@ class LocalLibraryDependencies {
   /// Persists custom playlist cover images inside managed app storage.
   final PlaylistCoverStorage? playlistCoverStorage;
 
+  /// Searches and downloads album covers from public online sources (#617).
+  final AlbumCoverSearchService? albumCoverSearchService;
+
   const LocalLibraryDependencies({
     required this.libraryRepository,
     required this.collectionRepository,
@@ -115,5 +119,6 @@ class LocalLibraryDependencies {
     this.gettingStartedStore,
     this.watchedFolderSyncEngine,
     this.playlistCoverStorage,
+    this.albumCoverSearchService,
   });
 }

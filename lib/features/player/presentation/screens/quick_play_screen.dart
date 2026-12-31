@@ -19,6 +19,7 @@ import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/audio_library_import_service.dart';
 import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../../domain/services/playlist_cover_storage.dart';
 import '../local_library_dependencies.dart';
 import '../widgets/local_media_metadata_dialog.dart';
 import '../widgets/local_song_lyrics_import_action.dart';
@@ -343,6 +344,7 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
           child: PlaybackQueuePanel(
             session: _session,
             collectionRepository: widget.dependencies.collectionRepository,
+            playlistCoverStorage: widget.dependencies.playlistCoverStorage,
             height: height,
             allowClearAll: true,
           ),
@@ -403,6 +405,7 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
                 audio: _audio,
                 session: _session,
                 collectionRepository: widget.dependencies.collectionRepository,
+                playlistCoverStorage: widget.dependencies.playlistCoverStorage,
                 item: localItem,
                 fileName: _fileName(file.path),
                 isLoading: _isLoading,
@@ -422,6 +425,8 @@ class _QuickPlayScreenState extends State<QuickPlayScreen> {
                       .lyricsImport
                       .lyricsResolver
                       .projectRepository,
+                  albumCoverSearchService:
+                      widget.dependencies.albumCoverSearchService,
                 ),
                 onLyrics: () async {
                   await importLyricsForLocalPlaybackItem(
@@ -522,6 +527,7 @@ class _PlayerWorkspace extends StatelessWidget {
   final AudioPlayerService audio;
   final PlaybackSessionService session;
   final LocalMediaCollectionRepository collectionRepository;
+  final PlaylistCoverStorage? playlistCoverStorage;
   final PlaybackItem item;
   final String fileName;
   final bool isLoading;
@@ -538,6 +544,7 @@ class _PlayerWorkspace extends StatelessWidget {
     required this.audio,
     required this.session,
     required this.collectionRepository,
+    this.playlistCoverStorage,
     required this.item,
     required this.fileName,
     required this.isLoading,
@@ -638,6 +645,7 @@ class _PlayerWorkspace extends StatelessWidget {
                         PlaybackQueuePanel(
                           session: session,
                           collectionRepository: collectionRepository,
+                          playlistCoverStorage: playlistCoverStorage,
                           height: queueHeight,
                           allowClearAll: true,
                         ),
@@ -683,6 +691,7 @@ class _PlayerWorkspace extends StatelessWidget {
                         child: PlaybackQueuePanel(
                           session: session,
                           collectionRepository: collectionRepository,
+                          playlistCoverStorage: playlistCoverStorage,
                           height: availableQueueHeight,
                           allowClearAll: true,
                         ),

@@ -141,10 +141,24 @@ Future<String?> pickPlaylistCoverImageFile() async {
   return path;
 }
 
+Future<void> _safeDeleteManagedCover(
+  PlaylistCoverStorage? coverStorage,
+  String? coverPath,
+) async {
+  if (coverStorage == null || coverPath == null || coverPath.trim().isEmpty) {
+    return;
+  }
+  try {
+    await coverStorage.deleteManagedCoverIfOwned(coverPath);
+  } catch (_) {
+    // Best-effort cleanup; never fail or roll back an already saved playlist.
+  }
+}
+
 Future<LocalPlaylist?> showCreateLocalPlaylistDialog(
   BuildContext context, {
   required LocalMediaCollectionRepository repository,
-  PlaylistCoverStorage? coverStorage,
+  required PlaylistCoverStorage? coverStorage,
   Future<String?> Function()? coverPicker,
 }) async {
   final collections = repository;
@@ -152,30 +166,54 @@ Future<LocalPlaylist?> showCreateLocalPlaylistDialog(
     context: context,
     builder: (dialogContext) => _PlaylistFormDialog(
       mode: _PlaylistFormMode.create,
+      canPickCover: coverStorage != null,
       coverPicker: coverPicker,
     ),
   );
 
   if (draft == null || draft.name.trim().isEmpty) return null;
+  final rawCover = draft.coverImagePath?.trim();
+  final hasCover = rawCover != null && rawCover.isNotEmpty;
+  if (hasCover && coverStorage == null) {
+    throw StateError(
+      'PlaylistCoverStorage is required to import custom playlist covers.',
+    );
+  }
+
   final created = await collections.createPlaylist(
     draft.name,
     description: draft.description.isEmpty ? null : draft.description,
   );
-  final rawCover = draft.coverImagePath;
-  if (rawCover == null || rawCover.isEmpty) return created;
+  if (!hasCover) return created;
+
+  String? storedCover;
   try {
-    final storedCover = coverStorage != null
-        ? await coverStorage.importCover(
-            playlistId: created.id,
-            sourcePath: rawCover,
-          )
-        : rawCover;
+    storedCover = await coverStorage!.importCover(
+      playlistId: created.id,
+      sourcePath: rawCover,
+    );
+  } catch (_) {
+    try {
+      await collections.deletePlaylist(created.id);
+    } catch (_) {
+      // Best-effort rollback of the freshly created playlist; preserve the original cover import error.
+    }
+    rethrow;
+  }
+
+  try {
     return await collections.updatePlaylist(
       created.id,
       coverImagePath: storedCover,
     );
   } catch (_) {
-    return created;
+    await _safeDeleteManagedCover(coverStorage, storedCover);
+    try {
+      await collections.deletePlaylist(created.id);
+    } catch (_) {
+      // Best-effort rollback of the freshly created playlist; preserve the original update error.
+    }
+    rethrow;
   }
 }
 
@@ -183,8 +221,8 @@ Future<LocalPlaylist?> showEditLocalPlaylistDialog(
   BuildContext context,
   LocalPlaylist playlist, {
   required LocalMediaCollectionRepository repository,
+  required PlaylistCoverStorage? coverStorage,
   String? firstTrackArtworkPath,
-  PlaylistCoverStorage? coverStorage,
   Future<String?> Function()? coverPicker,
 }) async {
   final collections = repository;
@@ -194,23 +232,29 @@ Future<LocalPlaylist?> showEditLocalPlaylistDialog(
       mode: _PlaylistFormMode.edit,
       playlist: playlist,
       firstTrackArtworkPath: firstTrackArtworkPath,
+      canPickCover: coverStorage != null,
       coverPicker: coverPicker,
     ),
   );
 
   if (draft == null) return null;
+  final rawCover = draft.coverImagePath?.trim();
   String? storedCoverPath;
-  if (draft.coverImagePath != null && draft.coverImagePath!.isNotEmpty) {
-    storedCoverPath = coverStorage != null
-        ? await coverStorage.importCover(
-            playlistId: playlist.id,
-            sourcePath: draft.coverImagePath!,
-          )
-        : draft.coverImagePath!;
+  if (rawCover != null && rawCover.isNotEmpty) {
+    if (coverStorage == null) {
+      throw StateError(
+        'PlaylistCoverStorage is required to import custom playlist covers.',
+      );
+    }
+    storedCoverPath = await coverStorage.importCover(
+      playlistId: playlist.id,
+      sourcePath: rawCover,
+    );
   }
 
+  final LocalPlaylist updated;
   try {
-    final updated = await collections.updatePlaylist(
+    updated = await collections.updatePlaylist(
       playlist.id,
       name: draft.name,
       description: draft.description,
@@ -218,16 +262,18 @@ Future<LocalPlaylist?> showEditLocalPlaylistDialog(
       coverImagePath: storedCoverPath,
       clearCoverImage: draft.clearCover,
     );
-    if (storedCoverPath != null || draft.clearCover) {
-      await coverStorage?.deleteManagedCoverIfOwned(playlist.coverImagePath);
-    }
-    return updated;
   } catch (_) {
     if (storedCoverPath != null) {
-      await coverStorage?.deleteManagedCoverIfOwned(storedCoverPath);
+      await _safeDeleteManagedCover(coverStorage, storedCoverPath);
     }
     rethrow;
   }
+
+  // Only after metadata persistence succeeds, best-effort delete old managed cover.
+  if (storedCoverPath != null || draft.clearCover) {
+    await _safeDeleteManagedCover(coverStorage, playlist.coverImagePath);
+  }
+  return updated;
 }
 
 Future<LocalPlaylist?> showRenameLocalPlaylistDialog(
@@ -314,7 +360,9 @@ Future<LocalPlaylist?> showAddToLocalPlaylistDialog(
   required String sourcePath,
   required String title,
   required LocalMediaCollectionRepository repository,
+  required PlaylistCoverStorage? coverStorage,
   String? Function(String trackPath)? artworkForPath,
+  Future<String?> Function()? coverPicker,
 }) async {
   final collections = repository;
   final playlists = await collections.getPlaylists();
@@ -544,6 +592,8 @@ Future<LocalPlaylist?> showAddToLocalPlaylistDialog(
     playlist = await showCreateLocalPlaylistDialog(
       context,
       repository: collections,
+      coverStorage: coverStorage,
+      coverPicker: coverPicker,
     );
   }
   if (playlist == null) return null;
@@ -704,12 +754,14 @@ class _PlaylistFormDialog extends StatefulWidget {
   final _PlaylistFormMode mode;
   final LocalPlaylist? playlist;
   final String? firstTrackArtworkPath;
+  final bool canPickCover;
   final Future<String?> Function()? coverPicker;
 
   const _PlaylistFormDialog({
     required this.mode,
     this.playlist,
     this.firstTrackArtworkPath,
+    this.canPickCover = true,
     this.coverPicker,
   });
 
@@ -805,7 +857,7 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
                           : 'playlist-edit-cover-picker',
                     ),
                     borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
-                    onTap: _chooseCover,
+                    onTap: widget.canPickCover ? _chooseCover : null,
                     child: Stack(
                       children: [
                         PlaylistCoverArtwork(
@@ -861,7 +913,9 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
                           runSpacing: AppSpacing.xs,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: _chooseCover,
+                              onPressed: widget.canPickCover
+                                  ? _chooseCover
+                                  : null,
                               icon: const Icon(Icons.image_outlined, size: 16),
                               label: Text(
                                 _isCreate

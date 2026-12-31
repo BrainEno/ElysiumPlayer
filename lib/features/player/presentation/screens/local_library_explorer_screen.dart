@@ -411,6 +411,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
       sourcePath: song.entry.sourcePath,
       title: song.title,
       repository: _collections,
+      coverStorage: widget.dependencies.playlistCoverStorage,
       artworkForPath: _artworkForPath,
     );
     if (playlist == null || !mounted) return;
@@ -445,6 +446,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
       session: widget.dependencies.playbackSession,
       projectRepository:
           widget.dependencies.lyricsImport.lyricsResolver.projectRepository,
+      albumCoverSearchService: widget.dependencies.albumCoverSearchService,
     );
     await _reload(showLoading: false);
   }

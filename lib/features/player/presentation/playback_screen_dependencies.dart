@@ -14,6 +14,7 @@ import '../domain/services/ktv_recording_service.dart';
 import '../domain/services/ktv_take_history_store.dart';
 import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
+import '../domain/services/playlist_cover_storage.dart';
 import '../domain/services/sleep_timer_service.dart';
 
 /// What the lyric-project player screen needs, decided outside of it.
@@ -90,6 +91,9 @@ class NowPlayingDependencies {
   /// Optional app-scoped A-B section repeat service; null hides the A-B button.
   final AbLoopService? abLoop;
 
+  /// Persists custom playlist cover images when creating a playlist from queue.
+  final PlaylistCoverStorage? playlistCoverStorage;
+
   const NowPlayingDependencies({
     required this.playbackSession,
     required this.audioPlayer,
@@ -98,6 +102,7 @@ class NowPlayingDependencies {
     required this.immersiveKtv,
     this.sleepTimer,
     this.abLoop,
+    this.playlistCoverStorage,
   });
 }
 

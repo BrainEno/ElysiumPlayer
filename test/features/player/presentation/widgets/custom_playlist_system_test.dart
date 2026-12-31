@@ -381,6 +381,7 @@ void main() {
                     sourcePath: trackPath,
                     title: '测试歌曲',
                     repository: repository,
+                    coverStorage: const _InMemoryPlaylistCoverStorage(),
                   );
                 },
                 child: const Text('add'),
@@ -430,6 +431,7 @@ void main() {
                     sourcePath: trackPath,
                     title: '早高峰',
                     repository: repository,
+                    coverStorage: const _InMemoryPlaylistCoverStorage(),
                   );
                 },
                 child: const Text('add'),
