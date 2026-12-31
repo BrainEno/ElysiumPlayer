@@ -72,3 +72,7 @@ abstract class MediaHubClientService {
 
   Future<void> dispose();
 }
+
+abstract interface class PairingCodeMediaHubClient {
+  Future<MediaHubConnection> connectWithPairingCode({required String code});
+}

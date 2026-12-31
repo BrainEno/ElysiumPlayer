@@ -15,7 +15,8 @@ import 'udp_media_hub_discovery_service.dart';
 typedef MediaHubConnectionResolvedCallback =
     FutureOr<void> Function(MediaHubConnection connection);
 
-class HttpMediaHubClientService implements MediaHubClientService {
+class HttpMediaHubClientService
+    implements MediaHubClientService, PairingCodeMediaHubClient {
   final HttpClient _httpClient;
   final MediaHubDiscoveryService? discoveryService;
   final MediaHubConnectionResolvedCallback? onConnectionResolved;

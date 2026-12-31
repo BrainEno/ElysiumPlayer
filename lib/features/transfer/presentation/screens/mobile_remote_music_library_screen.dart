@@ -22,7 +22,6 @@ import '../../domain/models/remote_audio_track.dart';
 import '../../domain/services/media_hub_client_service.dart';
 import '../../domain/services/media_hub_connection_store.dart';
 import '../../domain/services/media_transfer_queue_service.dart';
-import '../../data/services/http_media_hub_client_service.dart';
 import '../widgets/remote_library_semantics.dart';
 import '../widgets/remote_media_artwork.dart';
 import '../widgets/remote_track_download.dart';
@@ -174,7 +173,7 @@ class _MobileRemoteMusicLibraryScreenState
     }
 
     final client = _client;
-    if (client is! HttpMediaHubClientService) {
+    if (client is! PairingCodeMediaHubClient) {
       setState(() => _error = '当前客户端不支持 6 位配对码连接，请改用扫码。');
       return;
     }
