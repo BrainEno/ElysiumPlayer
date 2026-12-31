@@ -9,13 +9,13 @@ import '../domain/repositories/local_media_metadata_repository.dart';
 import '../domain/repositories/play_history_repository.dart';
 import '../domain/services/album_cover_search_service.dart';
 import '../domain/services/audio_library_import_service.dart';
-import '../domain/services/playlist_cover_storage.dart';
 import '../domain/services/audio_player_service.dart';
 import '../domain/services/library_lyrics_auto_linker.dart';
 import '../domain/services/local_media_relink_service.dart';
 import '../domain/services/media_import_service.dart';
 import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
+import '../domain/services/playlist_cover_storage.dart';
 import '../domain/services/watched_folder_sync_engine.dart';
 
 /// What "add lyrics to this local song" is made of.
@@ -98,7 +98,7 @@ class LocalLibraryDependencies {
   /// external-drive disconnect protection (#258); null hides the entry.
   final WatchedFolderSyncEngine? watchedFolderSyncEngine;
 
-  /// Persists custom playlist covers in app-managed storage.
+  /// Persists custom playlist cover images inside managed app storage.
   final PlaylistCoverStorage? playlistCoverStorage;
 
   /// Searches and downloads album covers from public online sources (#617).
