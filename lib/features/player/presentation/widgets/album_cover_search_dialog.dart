@@ -309,8 +309,8 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
     final width = spec.isCompact
         ? (spec.width - spec.pageGutter * 2).clamp(280.0, 560.0).toDouble()
         : 740.0;
-    final bodyHeight = (media.size.height * 0.56)
-        .clamp(220.0, 480.0)
+    final maxContentHeight = (media.size.height - 200)
+        .clamp(220.0, 580.0)
         .toDouble();
     final filtered = _filteredCandidates;
     final failedSources = _result?.failedSources ?? const {};
@@ -319,8 +319,12 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
       backgroundColor: AppColors.bgElevated,
       insetPadding: EdgeInsets.all(spec.pageGutter),
       title: const Text('在线搜索专辑封面'),
-      content: SizedBox(
-        width: width,
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: width,
+          minWidth: width,
+          maxHeight: maxContentHeight,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -395,8 +399,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
               ),
             ],
             const SizedBox(height: AppSpacing.sm),
-            SizedBox(
-              height: bodyHeight,
+            Expanded(
               child: _loading && filtered.isEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : filtered.isEmpty

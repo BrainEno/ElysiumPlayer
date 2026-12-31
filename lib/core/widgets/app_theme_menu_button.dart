@@ -30,8 +30,20 @@ class AppThemeMenuButton extends StatelessWidget {
       ValueKey('app-theme-menu-item:${variant.id}');
 
   /// What the button's tooltip and screen readers say.
-  static String tooltipFor(AppThemeVariant variant) =>
-      '外观：${variant.label}（点按切换主题）';
+  static String tooltipFor(AppThemeVariant variant) {
+    final next = variant == AppThemeVariant.dark
+        ? AppThemeVariant.light
+        : AppThemeVariant.dark;
+    return '外观：${variant.label}（点击切换为${next.label}）';
+  }
+
+  /// Directly toggles between dark and light themes without opening a menu.
+  void _toggle() {
+    final next = controller.variant == AppThemeVariant.dark
+        ? AppThemeVariant.light
+        : AppThemeVariant.dark;
+    controller.select(next);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,52 +51,34 @@ class AppThemeMenuButton extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final current = controller.variant;
-        return MenuAnchor(
-          alignmentOffset: const Offset(AppSpacing.sm, 0),
-          menuChildren: [
-            for (final variant in AppThemeVariant.values)
-              MenuItemButton(
-                key: itemKey(variant),
-                leadingIcon: Icon(variant.icon),
-                trailingIcon: variant == current
-                    ? Icon(Icons.check_rounded, color: AppColors.accent)
-                    : null,
-                onPressed: () => controller.select(variant),
-                child: Semantics(
-                  selected: variant == current,
-                  child: Text('${variant.label}主题'),
+        final next = current == AppThemeVariant.dark
+            ? AppThemeVariant.light
+            : AppThemeVariant.dark;
+        final icon = Icon(next.icon);
+        if (extended) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+            child: Tooltip(
+              message: tooltipFor(current),
+              child: TextButton.icon(
+                key: buttonKey,
+                onPressed: _toggle,
+                icon: icon,
+                label: Text('外观 · ${current.label}'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textSecondary,
+                  minimumSize: const Size.fromHeight(48),
+                  alignment: AlignmentDirectional.centerStart,
                 ),
               ),
-          ],
-          builder: (context, menu, _) {
-            void toggle() => menu.isOpen ? menu.close() : menu.open();
-            final icon = Icon(current.icon);
-            if (extended) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                child: Tooltip(
-                  message: tooltipFor(current),
-                  child: TextButton.icon(
-                    key: buttonKey,
-                    onPressed: toggle,
-                    icon: icon,
-                    label: Text('外观 · ${current.label}'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.textSecondary,
-                      minimumSize: const Size.fromHeight(48),
-                      alignment: AlignmentDirectional.centerStart,
-                    ),
-                  ),
-                ),
-              );
-            }
-            return IconButton(
-              key: buttonKey,
-              tooltip: tooltipFor(current),
-              onPressed: toggle,
-              icon: icon,
-            );
-          },
+            ),
+          );
+        }
+        return IconButton(
+          key: buttonKey,
+          tooltip: tooltipFor(current),
+          onPressed: _toggle,
+          icon: icon,
         );
       },
     );

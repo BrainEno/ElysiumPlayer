@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,7 +11,10 @@ import '../../domain/models/local_media_metadata.dart';
 import '../../domain/repositories/local_media_metadata_repository.dart';
 
 class FileLocalMediaMetadataRepository
-    implements LocalMediaMetadataRepository, CompleteLocalMediaMetadataReader {
+    implements
+        LocalMediaMetadataRepository,
+        CompleteLocalMediaMetadataReader,
+        ObservableLocalMediaMetadataRepository {
   static const int _schemaVersion = 1;
 
   static final AtomicJsonValidator _isValidStoreJson = AtomicJsonFile.versioned(
@@ -26,9 +30,19 @@ class FileLocalMediaMetadataRepository
   final Map<String, LocalMediaMetadata> _entries = {};
   late final RetryableLoad _loader = RetryableLoad(_load);
   final SerialWriteQueue _writes = SerialWriteQueue();
+  final _changesController = StreamController<int>.broadcast();
+  int _changeVersion = 0;
   FormatException? _incompleteLoad;
 
   FileLocalMediaMetadataRepository({this.rootDirectory});
+
+  @override
+  Stream<int> get changes => _changesController.stream;
+
+  void _notifyChanged() {
+    if (_changesController.isClosed) return;
+    _changesController.add(++_changeVersion);
+  }
 
   /// A failed load is not cached: the next call retries (#440).
   Future<void> _ensureLoaded() => _loader.ensureLoaded();
@@ -184,6 +198,7 @@ class FileLocalMediaMetadataRepository
     );
     _entries[_key(normalizedPath)] = saved;
     await _persist();
+    _notifyChanged();
     return saved;
   }
 
@@ -194,6 +209,7 @@ class FileLocalMediaMetadataRepository
     final removed = _entries.remove(_key(sourcePath));
     if (removed == null) return;
     await _persist();
+    _notifyChanged();
   }
 
   @override

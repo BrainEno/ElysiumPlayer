@@ -17,6 +17,7 @@ import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
 import '../domain/services/playlist_cover_storage.dart';
 import '../domain/services/watched_folder_sync_engine.dart';
+import 'playback_screen_dependencies.dart';
 
 /// What "add lyrics to this local song" is made of.
 ///
@@ -104,6 +105,10 @@ class LocalLibraryDependencies {
   /// Searches and downloads album covers from public online sources (#617).
   final AlbumCoverSearchService? albumCoverSearchService;
 
+  /// Optional KTV screen collaborators so the global player bar can enter KTV
+  /// mode directly from the microphone button.
+  final ImmersiveKtvDependencies? immersiveKtv;
+
   const LocalLibraryDependencies({
     required this.libraryRepository,
     required this.collectionRepository,
@@ -120,5 +125,6 @@ class LocalLibraryDependencies {
     this.watchedFolderSyncEngine,
     this.playlistCoverStorage,
     this.albumCoverSearchService,
+    this.immersiveKtv,
   });
 }

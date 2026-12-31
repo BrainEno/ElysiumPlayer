@@ -42,6 +42,50 @@ bool mediaHubConstantTimeEquals(String actual, String expected) {
   return difference == 0;
 }
 
+const int mediaHubTotpPeriodSeconds = 30;
+
+/// Computes an RFC 6238-style 6-digit TOTP code using HMAC-SHA256 and dynamic
+/// truncation for the given [secret] bytes and [at] timestamp.
+String mediaHubTotpCode({
+  required List<int> secret,
+  required DateTime at,
+  int periodSeconds = mediaHubTotpPeriodSeconds,
+  int stepOffset = 0,
+}) {
+  final unixSeconds = at.toUtc().millisecondsSinceEpoch ~/ 1000;
+  final counter = (unixSeconds ~/ periodSeconds) + stepOffset;
+  final counterBytes = List<int>.filled(8, 0);
+  var remaining = counter;
+  for (var i = 7; i >= 0; i--) {
+    counterBytes[i] = remaining & 0xff;
+    remaining = remaining >> 8;
+  }
+
+  final digest = Hmac(sha256, secret).convert(counterBytes).bytes;
+  final offset = digest[digest.length - 1] & 0x0f;
+  final binary =
+      ((digest[offset] & 0x7f) << 24) |
+      ((digest[offset + 1] & 0xff) << 16) |
+      ((digest[offset + 2] & 0xff) << 8) |
+      (digest[offset + 3] & 0xff);
+  final code = binary % 1000000;
+  return code.toString().padLeft(6, '0');
+}
+
+/// Returns the end time of the current TOTP window containing [at].
+DateTime mediaHubTotpWindowEnd({
+  required DateTime at,
+  int periodSeconds = mediaHubTotpPeriodSeconds,
+}) {
+  final unixSeconds = at.toUtc().millisecondsSinceEpoch ~/ 1000;
+  final nextWindowSeconds =
+      ((unixSeconds ~/ periodSeconds) + 1) * periodSeconds;
+  return DateTime.fromMillisecondsSinceEpoch(
+    nextWindowSeconds * 1000,
+    isUtc: true,
+  );
+}
+
 bool mediaHubDiscoveryProofMatches(String actual, String expected) =>
     mediaHubConstantTimeEquals(actual, expected);
 

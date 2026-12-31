@@ -94,11 +94,12 @@ AppDestination? destinationForRoute(String? routeName) {
   }
 
   // `/project/:id` is a project; `/project/:id/lyrics` is where proofreading
-  // happens, so it highlights 校对 instead.
+  // happens, so it highlights 校对; `/project/:id/player` is listening mode, so
+  // it highlights 音乐库 rather than dragging the user into 工程.
   if (path.startsWith('/project/')) {
-    return path.endsWith('/lyrics')
-        ? AppDestination.review
-        : AppDestination.projects;
+    if (path.endsWith('/lyrics')) return AppDestination.review;
+    if (path.endsWith('/player')) return AppDestination.library;
+    return AppDestination.projects;
   }
 
   return null;

@@ -112,4 +112,108 @@ void main() {
     );
     expect(find.text('当前歌曲没有可用歌词'), findsOneWidget);
   });
+
+  group('ktvLeadInCountdownDots', () {
+    const introAndInterludeDoc = LyricDocument(
+      language: 'zh',
+      lines: [
+        LyricLine(
+          text: '开唱第一句',
+          startTime: Duration(seconds: 6),
+          endTime: Duration(seconds: 10),
+        ),
+        LyricLine(
+          text: '间奏后开唱',
+          startTime: Duration(seconds: 18),
+          endTime: Duration(seconds: 22),
+        ),
+      ],
+    );
+
+    test(
+      'counts down 3-2-1 in the final 3 seconds before intro and interlude',
+      () {
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 2500),
+          ),
+          0,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 3200),
+          ),
+          3,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 4500),
+          ),
+          2,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 5600),
+          ),
+          1,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(seconds: 6),
+          ),
+          0,
+        );
+        // Long interlude (10s -> 18s = 8s gap >= 4s): countdown starts at 15s
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(seconds: 14),
+          ),
+          0,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 15200),
+          ),
+          3,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 16500),
+          ),
+          2,
+        );
+        expect(
+          ktvLeadInCountdownDots(
+            introAndInterludeDoc,
+            const Duration(milliseconds: 17400),
+          ),
+          1,
+        );
+      },
+    );
+
+    testWidgets('renders 3-dot lead-in indicator during pre-vocal countdown', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: FullscreenKtvLyricStage(
+              document: introAndInterludeDoc,
+              position: Duration(milliseconds: 3500),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('ktv-lead-in-dots')), findsOneWidget);
+    });
+  });
 }

@@ -178,6 +178,8 @@ class _FakeTransfers implements MediaTransferService {
   Future<MediaTransferBatchResult> downloadRemoteTracks(
     List<RemoteAudioTrack> tracks, {
     MediaTransferProgressCallback? onProgress,
+    bool includeLyrics = true,
+    bool includeArtwork = true,
   }) async {
     return MediaTransferBatchResult(
       tracks

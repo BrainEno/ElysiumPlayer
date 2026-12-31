@@ -82,9 +82,10 @@ class AppChromeScope extends InheritedWidget {
   /// Pushes [routeName]. Returns null when there is no navigator to push onto.
   static Future<T?>? pushNamed<T extends Object?>(
     BuildContext context,
-    String routeName,
-  ) {
-    return navigatorOf(context)?.pushNamed<T>(routeName);
+    String routeName, {
+    Object? arguments,
+  }) {
+    return navigatorOf(context)?.pushNamed<T>(routeName, arguments: arguments);
   }
 
   @override

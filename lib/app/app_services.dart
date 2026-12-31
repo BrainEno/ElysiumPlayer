@@ -490,10 +490,16 @@ class AppServices {
       client: mediaHubClientService,
       restorer: projectRecordRestorer,
     );
+    mediaShareCatalog = LocalLibraryMediaShareCatalog(
+      libraryRepository: localMediaLibraryRepository,
+      metadataRepository: localMediaMetadataRepository,
+      projectRepository: projectRepository,
+    );
     final rawMediaHub = HttpMediaHubService(
       projectCatalog: LocalProjectShareCatalog(
         projectRepository: projectRepository,
       ),
+      shareCatalog: mediaShareCatalog,
       onIncomingFile: (path) async {
         if (!_isSupportedIncomingAudio(path)) {
           throw UnsupportedError('不支持的音频格式');
@@ -505,13 +511,11 @@ class AppServices {
       delegate: rawMediaHub,
       identityStore: FileMediaHubDeviceIdentityStore(),
     );
-    mediaShareCatalog = LocalLibraryMediaShareCatalog(
-      libraryRepository: localMediaLibraryRepository,
-      metadataRepository: localMediaMetadataRepository,
-    );
     mediaTransferService = LocalMediaTransferService(
       client: mediaHubClientService,
       libraryRepository: localMediaLibraryRepository,
+      metadataRepository: localMediaMetadataRepository,
+      projectRepository: projectRepository,
     );
     mediaTransferQueueService = FileMediaTransferQueueService(
       transfers: mediaTransferService,

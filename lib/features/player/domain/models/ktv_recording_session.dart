@@ -2,6 +2,25 @@ import '../../../project/domain/models/audio_asset.dart';
 import '../services/audio_peak_analysis.dart';
 import '../services/mix_headroom_policy.dart';
 
+/// How a partial KTV take should be assembled when exporting the final mix.
+enum KtvMixSpanMode {
+  /// Export only the segment the user actually sang.
+  recordedOnly,
+
+  /// Export the full song, filling unsung sections before/after the recorded
+  /// segment with the original vocal track.
+  fillUnsungWithOriginal;
+
+  static KtvMixSpanMode tryParse(Object? raw) {
+    if (raw is String) {
+      for (final mode in values) {
+        if (mode.name == raw) return mode;
+      }
+    }
+    return KtvMixSpanMode.recordedOnly;
+  }
+}
+
 class KtvRecordingSession {
   final String id;
   final String projectId;
@@ -9,6 +28,7 @@ class KtvRecordingSession {
   final DateTime? completedAt;
   final AudioSourceType backingSource;
   final String backingPath;
+  final String? originalTrackPath;
   final Duration startPosition;
   final Duration duration;
   final String micStemPath;
@@ -29,6 +49,10 @@ class KtvRecordingSession {
   /// The headroom policy that produced the mix (provenance for A/B).
   final MixHeadroomPolicy? mixPolicy;
 
+  /// Whether a partial take keeps only the recorded slice or fills unsung
+  /// sections with the original track.
+  final KtvMixSpanMode mixSpanMode;
+
   const KtvRecordingSession({
     required this.id,
     required this.projectId,
@@ -36,6 +60,7 @@ class KtvRecordingSession {
     this.completedAt,
     required this.backingSource,
     required this.backingPath,
+    this.originalTrackPath,
     required this.startPosition,
     required this.duration,
     required this.micStemPath,
@@ -49,11 +74,13 @@ class KtvRecordingSession {
     this.isFavorite = false,
     this.mixPeakStats,
     this.mixPolicy,
+    this.mixSpanMode = KtvMixSpanMode.recordedOnly,
   });
 
   KtvRecordingSession copyWith({
     DateTime? completedAt,
     Duration? duration,
+    String? originalTrackPath,
     String? mixedOutputPath,
     bool clearMixedOutputPath = false,
     bool? alignmentReliable,
@@ -63,6 +90,7 @@ class KtvRecordingSession {
     bool? isFavorite,
     MixPeakStats? mixPeakStats,
     MixHeadroomPolicy? mixPolicy,
+    KtvMixSpanMode? mixSpanMode,
   }) {
     return KtvRecordingSession(
       id: id,
@@ -71,6 +99,7 @@ class KtvRecordingSession {
       completedAt: completedAt ?? this.completedAt,
       backingSource: backingSource,
       backingPath: backingPath,
+      originalTrackPath: originalTrackPath ?? this.originalTrackPath,
       startPosition: startPosition,
       duration: duration ?? this.duration,
       micStemPath: micStemPath,
@@ -86,6 +115,7 @@ class KtvRecordingSession {
       isFavorite: isFavorite ?? this.isFavorite,
       mixPeakStats: mixPeakStats ?? this.mixPeakStats,
       mixPolicy: mixPolicy ?? this.mixPolicy,
+      mixSpanMode: mixSpanMode ?? this.mixSpanMode,
     );
   }
 
@@ -97,6 +127,7 @@ class KtvRecordingSession {
     'completedAt': completedAt?.toIso8601String(),
     'backingSource': backingSource.name,
     'backingPath': backingPath,
+    if (originalTrackPath != null) 'originalTrackPath': originalTrackPath,
     'startPositionMs': startPosition.inMilliseconds,
     'durationMs': duration.inMilliseconds,
     'micStemPath': micStemPath,
@@ -110,6 +141,8 @@ class KtvRecordingSession {
     'isFavorite': isFavorite,
     if (mixPeakStats != null) 'mixPeakStats': mixPeakStats!.toJson(),
     if (mixPolicy != null) 'mixPolicy': mixPolicy!.toJson(),
+    if (mixSpanMode != KtvMixSpanMode.recordedOnly)
+      'mixSpanMode': mixSpanMode.name,
   };
 
   factory KtvRecordingSession.fromJson(Map<String, dynamic> json) {
@@ -124,6 +157,7 @@ class KtvRecordingSession {
         json['backingSource'] as String,
       ),
       backingPath: json['backingPath'] as String,
+      originalTrackPath: json['originalTrackPath'] as String?,
       startPosition: Duration(milliseconds: json['startPositionMs'] as int),
       duration: Duration(milliseconds: json['durationMs'] as int),
       micStemPath: json['micStemPath'] as String,
@@ -137,6 +171,7 @@ class KtvRecordingSession {
       isFavorite: json['isFavorite'] as bool? ?? false,
       mixPeakStats: MixPeakStats.tryParse(json['mixPeakStats']),
       mixPolicy: MixHeadroomPolicy.tryParse(json['mixPolicy']),
+      mixSpanMode: KtvMixSpanMode.tryParse(json['mixSpanMode']),
     );
   }
 }

@@ -16,6 +16,8 @@ class MediaTransferQueueItem {
   final int? totalBytes;
   final String? destinationPath;
   final String? error;
+  final bool includeLyrics;
+  final bool includeArtwork;
 
   const MediaTransferQueueItem({
     required this.id,
@@ -30,6 +32,8 @@ class MediaTransferQueueItem {
     this.totalBytes,
     this.destinationPath,
     this.error,
+    this.includeLyrics = true,
+    this.includeArtwork = true,
   });
 
   bool get isTerminal =>
@@ -43,6 +47,8 @@ class MediaTransferQueueItem {
     int? totalBytes,
     String? destinationPath,
     String? error,
+    bool? includeLyrics,
+    bool? includeArtwork,
     bool clearDestinationPath = false,
     bool clearError = false,
   }) {
@@ -61,6 +67,8 @@ class MediaTransferQueueItem {
           ? null
           : destinationPath ?? this.destinationPath,
       error: clearError ? null : error ?? this.error,
+      includeLyrics: includeLyrics ?? this.includeLyrics,
+      includeArtwork: includeArtwork ?? this.includeArtwork,
     );
   }
 
@@ -93,6 +101,8 @@ class MediaTransferQueueItem {
     'totalBytes': totalBytes,
     'destinationPath': destinationPath,
     'error': error,
+    'includeLyrics': includeLyrics,
+    'includeArtwork': includeArtwork,
   };
 
   factory MediaTransferQueueItem.fromJson(Map<String, dynamic> json) {
@@ -118,6 +128,8 @@ class MediaTransferQueueItem {
       totalBytes: (json['totalBytes'] as num?)?.toInt(),
       destinationPath: json['destinationPath'] as String?,
       error: json['error'] as String?,
+      includeLyrics: json['includeLyrics'] as bool? ?? true,
+      includeArtwork: json['includeArtwork'] as bool? ?? true,
     );
   }
 }

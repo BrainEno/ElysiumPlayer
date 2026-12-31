@@ -13,9 +13,11 @@ import '../../../project/domain/models/project_manifest.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/repositories/local_media_metadata_repository.dart';
 import '../../domain/services/imported_lyrics_project.dart';
+import '../../domain/services/local_song_lyrics_store.dart';
 import '../../domain/services/playback_lyrics_project_linker.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../local_library_dependencies.dart';
+import '../playback_screen_dependencies.dart';
 import 'lyric_file_picker.dart';
 import 'lyrics_source_sheet.dart';
 import 'song_lyrics_acquisition.dart';
@@ -34,8 +36,10 @@ import 'song_lyrics_preview_dialog.dart';
 Future<void> importLyricsForLocalPlaybackItem(
   BuildContext context,
   PlaybackItem item,
-  LyricsImportDependencies dependencies,
-) async {
+  LyricsImportDependencies dependencies, {
+  LyricsSourceChoice? initialChoice,
+  bool navigateAfterSave = true,
+}) async {
   if (item.projectId != null) return;
 
   final importer = dependencies.importer;
@@ -65,7 +69,7 @@ Future<void> importLyricsForLocalPlaybackItem(
     return;
   }
   if (!context.mounted) return;
-  if (resolvedProjectId != null) {
+  if (resolvedProjectId != null && initialChoice == null) {
     if (AppCapabilities.lyricWorkbench) {
       await Navigator.pushNamed(
         context,
@@ -88,14 +92,22 @@ Future<void> importLyricsForLocalPlaybackItem(
   }
 
   final lookup = dependencies.songLyricsLookup;
-  final choice = await showLyricsSourceSheet(
-    context,
-    onlineAvailable: lookup != null,
-    songTitle: item.title,
-  );
+  final choice =
+      initialChoice ??
+      await showLyricsSourceSheet(
+        context,
+        onlineAvailable: lookup != null,
+        songTitle: item.title,
+      );
   if (choice == null || !context.mounted) return;
   if (choice == LyricsSourceChoice.file) {
-    await _importLyricFileForItem(context, item, dependencies, project);
+    await _importLyricFileForItem(
+      context,
+      item,
+      dependencies,
+      project,
+      navigateAfterSave: navigateAfterSave,
+    );
     return;
   }
 
@@ -120,15 +132,30 @@ Future<void> importLyricsForLocalPlaybackItem(
   );
   if (lyrics == null || !context.mounted) return;
 
-  final ProjectManifest saved;
   try {
-    saved = await _saveLyricsForItem(
-      item,
-      dependencies,
-      project,
-      lyrics.result,
+    // Listening lyrics (online search / pasted text) attach directly to the
+    // local song without creating an unwanted lyric project in 「工程」.
+    await saveLocalSongLyrics(
+      audioPath: item.audioAsset.originalPath,
+      result: lyrics.result,
+      metadataRepository: resolver.metadataRepository,
+      playbackSession: resolver.playbackSession,
+      pathCanonicalizer: resolver.pathCanonicalizer,
       source: lyrics.source,
     );
+    if (project != null) {
+      final updated = projectWithImportedLyrics(
+        project,
+        title: item.title,
+        artist: item.artist,
+        audioAsset: item.audioAsset,
+        artworkPath: item.artworkPath,
+        result: lyrics.result,
+        now: DateTime.now(),
+        source: lyrics.source,
+      );
+      await projectRepository.updateProject(updated);
+    }
   } catch (error) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(
@@ -140,9 +167,13 @@ Future<void> importLyricsForLocalPlaybackItem(
   ScaffoldMessenger.of(
     context,
   ).showSnackBar(SnackBar(content: Text(savedSongLyricsMessage(lyrics))));
-  // Fetched and pasted lyrics are meant to be read while listening, so the
-  // song opens in the player rather than in the editor.
-  await Navigator.pushNamed(context, Routes.playerPath(saved.id));
+  if (navigateAfterSave) {
+    await Navigator.pushNamed(
+      context,
+      Routes.nowPlaying,
+      arguments: const NowPlayingRouteArgs(showLyrics: true),
+    );
+  }
 }
 
 /// The original 导入歌词文件 path: file picker, encoding choice, import.
@@ -154,8 +185,9 @@ Future<void> _importLyricFileForItem(
   BuildContext context,
   PlaybackItem item,
   LyricsImportDependencies dependencies,
-  ProjectManifest? project,
-) async {
+  ProjectManifest? project, {
+  bool navigateAfterSave = true,
+}) async {
   final importer = dependencies.importer;
   String? path;
   try {
@@ -193,16 +225,39 @@ Future<void> _importLyricFileForItem(
     return;
   }
 
-  final savedProject = await _saveLyricsForItem(
-    item,
-    dependencies,
-    project,
-    result,
-  );
+  final resolver = dependencies.lyricsResolver;
+  try {
+    await saveLocalSongLyrics(
+      audioPath: item.audioAsset.originalPath,
+      result: result,
+      metadataRepository: resolver.metadataRepository,
+      playbackSession: resolver.playbackSession,
+      pathCanonicalizer: resolver.pathCanonicalizer,
+      source: 'imported-file',
+    );
+    if (project != null) {
+      final updated = projectWithImportedLyrics(
+        project,
+        title: item.title,
+        artist: item.artist,
+        audioAsset: item.audioAsset,
+        artworkPath: item.artworkPath,
+        result: result,
+        now: DateTime.now(),
+        source: 'imported-file',
+      );
+      await resolver.projectRepository.updateProject(updated);
+    }
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('歌词保存失败：$error')));
+    return;
+  }
 
   if (!context.mounted) return;
   final timed = result.document.isTimed;
-  // A phone has no editor (D-058), so timed files open in the player too.
   final workbench = AppCapabilities.lyricWorkbench;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
@@ -215,12 +270,13 @@ Future<void> _importLyricFileForItem(
       ),
     ),
   );
-  await Navigator.pushNamed(
-    context,
-    timed && workbench
-        ? Routes.lyricEditorPath(savedProject.id)
-        : Routes.playerPath(savedProject.id),
-  );
+  if (navigateAfterSave) {
+    await Navigator.pushNamed(
+      context,
+      Routes.nowPlaying,
+      arguments: const NowPlayingRouteArgs(showLyrics: true),
+    );
+  }
 }
 
 /// The note after a lyric file was imported. Untimed text is shown as static
@@ -243,33 +299,42 @@ String importedLyricFileMessage({
       : '歌词已导入，$next';
 }
 
-/// Creates the song's project when needed, stores [result] on it and links
-/// the song to it, so the library, the queue and Now Playing all see it.
-Future<ProjectManifest> _saveLyricsForItem(
-  PlaybackItem item,
-  LyricsImportDependencies dependencies,
-  ProjectManifest? project,
-  LyricImportResult result, {
-  String source = 'imported-file',
+/// Ensures a [ProjectManifest] exists for a local playback [item] ONLY when
+/// the user explicitly enters the lyric workbench (e.g. 本地 AI 识别歌词 or
+/// 歌词校对编辑器).
+Future<ProjectManifest> ensureLyricProjectForLocalItem({
+  required PlaybackItem item,
+  required LyricsImportDependencies dependencies,
 }) async {
   final resolver = dependencies.lyricsResolver;
   final projectRepository = resolver.projectRepository;
-  final target =
-      project ??
-      await projectRepository.createProject(
-        name: item.title,
-        artist: item.artist ?? result.artist,
-        album: result.album,
-      );
-  final updated = projectWithImportedLyrics(
-    target,
-    title: item.title,
+  final existing = await _linkedOrMatchingProject(
+    projectRepository: projectRepository,
+    mediaMetadataRepository: resolver.metadataRepository,
+    item: item,
+  );
+  if (existing != null) return existing;
+
+  final created = await projectRepository.createProject(
+    name: item.title,
     artist: item.artist,
-    audioAsset: item.audioAsset,
-    artworkPath: item.artworkPath,
-    result: result,
-    now: DateTime.now(),
-    source: source,
+  );
+  final storedMeta = await readCompleteLocalMediaMetadataForAudio(
+    resolver.metadataRepository,
+    item.audioAsset.originalPath,
+  );
+  final directLyrics = localLyricsOf(storedMeta);
+  final updated = created.copyWith(
+    audioAsset: item.audioAsset.copyWith(
+      thumbnailPath: item.artworkPath ?? item.audioAsset.thumbnailPath,
+    ),
+    lyricDocument: directLyrics,
+    status: directLyrics != null && directLyrics.isTimed
+        ? ProjectStatus.ready
+        : ProjectStatus.editing,
+    currentStage: directLyrics != null
+        ? ProcessingStage.lyricsEdited
+        : ProcessingStage.audioImported,
   );
   final savedProject = await projectRepository.updateProject(updated);
   await linkPlaybackLyricsProject(

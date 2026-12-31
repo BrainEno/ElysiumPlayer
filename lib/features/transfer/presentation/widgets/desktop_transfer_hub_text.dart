@@ -51,7 +51,10 @@ abstract final class DesktopTransferHubText {
   // Pairing.
   static const String scanStep = '1. 用手机扫描这个二维码';
   static const String scanHint = '手机端：跨设备传输 → 连接电脑 → 扫描桌面二维码。';
-  static const String copyStep = '2. 或复制下面的配对码';
+  static const String codeStep = '2. 或在手机端输入 6 位动态配对码';
+  static const String codeHint =
+      '每 30 秒自动轮换（TOTP 算法），输错多次自动锁定。同一 Wi-Fi 下无需手动输入 IP。';
+  static const String copyStep = '3. 或复制下面的配对链接';
   static const String copy = '复制配对码';
   static const String copied = '配对码已复制，可以粘贴到手机端。';
   static const String endpointsTitle = '可连接地址';

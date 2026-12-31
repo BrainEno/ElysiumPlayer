@@ -39,6 +39,7 @@ class LibraryExplorerHeader extends StatelessWidget {
     required this.onPlayAll,
     required this.onShuffle,
     required this.onCleanMissing,
+    this.showPlayActions = true,
     this.menu,
   });
 
@@ -59,6 +60,10 @@ class LibraryExplorerHeader extends StatelessWidget {
   final VoidCallback? onPlayAll;
   final VoidCallback? onShuffle;
   final VoidCallback? onCleanMissing;
+
+  /// Whether to render 播放全部 / 随机播放 inside this header (compact mode /
+  /// standalone usage). On desktop, they sit in the sub-header row beside 全部.
+  final bool showPlayActions;
 
   /// The library menu (refresh, import), at the end of the toolbar; the
   /// phone has no app bar for it.
@@ -147,6 +152,7 @@ class LibraryExplorerHeader extends StatelessWidget {
         );
 
         final square = Size.square(extent);
+        final toolBox = showPlayActions ? square : const Size.square(34);
         final tools = <Widget>[
           PopupMenuButton<LocalLibrarySortMode>(
             key: sortKey,
@@ -162,18 +168,29 @@ class LibraryExplorerHeader extends StatelessWidget {
                 ),
             ],
             child: SizedBox.fromSize(
-              size: square,
-              child: Icon(Icons.sort_rounded, color: AppColors.textSecondary),
+              size: toolBox,
+              child: Icon(
+                Icons.sort_rounded,
+                size: showPlayActions ? 22 : 20,
+                color: AppColors.textSecondary,
+              ),
             ),
           ),
+          if (!showPlayActions) const SizedBox(width: AppSpacing.xs),
           IconButton(
             key: viewKey,
             tooltip: grid ? '列表显示' : '网格显示',
-            style: IconButton.styleFrom(minimumSize: square),
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints.tight(toolBox),
+            style: IconButton.styleFrom(
+              minimumSize: toolBox,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             color: AppColors.textSecondary,
             onPressed: () => onGrid(!grid),
             icon: Icon(
               grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              size: showPlayActions ? 22 : 20,
             ),
           ),
           ?menu,
@@ -207,14 +224,16 @@ class LibraryExplorerHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  IconButton.filledTonal(
-                    key: shuffleKey,
-                    tooltip: shuffleTooltip,
-                    style: IconButton.styleFrom(minimumSize: square),
-                    onPressed: onShuffle,
-                    icon: const Icon(Icons.shuffle_rounded),
-                  ),
+                  if (onShuffle != null) ...[
+                    const SizedBox(width: AppSpacing.sm),
+                    IconButton.filledTonal(
+                      key: shuffleKey,
+                      tooltip: shuffleTooltip,
+                      style: IconButton.styleFrom(minimumSize: square),
+                      onPressed: onShuffle,
+                      icon: const Icon(Icons.shuffle_rounded),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -279,14 +298,22 @@ class LibraryExplorerHeader extends StatelessWidget {
         return Padding(
           padding: EdgeInsets.fromLTRB(
             layout.pageGutter,
-            wide ? AppSpacing.sm : AppSpacing.md,
+            wide ? AppSpacing.sm : AppSpacing.sm,
             layout.pageGutter,
             AppSpacing.xs,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (wide)
+              if (!showPlayActions)
+                Row(
+                  children: [
+                    Expanded(child: search),
+                    const SizedBox(width: AppSpacing.md),
+                    ...tools,
+                  ],
+                )
+              else if (wide)
                 Row(
                   children: [
                     Expanded(flex: 5, child: search),
@@ -299,7 +326,7 @@ class LibraryExplorerHeader extends StatelessWidget {
                 const SizedBox(height: AppSpacing.md),
                 toolbar,
               ],
-              SizedBox(height: wide ? AppSpacing.sm : AppSpacing.md),
+              const SizedBox(height: AppSpacing.md),
               chips,
               const SizedBox(height: AppSpacing.sm),
               counts,

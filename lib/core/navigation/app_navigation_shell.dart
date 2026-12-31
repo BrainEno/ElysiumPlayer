@@ -158,7 +158,7 @@ class _AppNavigationRailState extends State<AppNavigationRail>
           right: false,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final footerHeight = appearance != null ? 73.0 : 0.0;
+              final footerHeight = appearance != null ? 60.0 : 0.0;
               final availableBodyHeight = math.max(
                 0.0,
                 constraints.maxHeight - footerHeight,
@@ -185,22 +185,17 @@ class _AppNavigationRailState extends State<AppNavigationRail>
                     ),
                   if (appearance != null)
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
+                      padding: EdgeInsets.fromLTRB(
+                        extended ? 12 : 0,
+                        0,
+                        extended ? 12 : 0,
+                        12,
                       ),
-                      child: Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: AppColors.borderSubtle,
-                      ),
-                    ),
-                  if (appearance != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: AppThemeMenuButton(
-                        controller: appearance,
-                        extended: extended,
+                      child: Align(
+                        alignment: extended
+                            ? AlignmentDirectional.centerStart
+                            : Alignment.center,
+                        child: AppThemeMenuButton(controller: appearance),
                       ),
                     ),
                 ],

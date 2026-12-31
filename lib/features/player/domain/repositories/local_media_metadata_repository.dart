@@ -29,6 +29,24 @@ abstract class CompleteLocalMediaMetadataReader {
   Future<LocalMediaMetadata?> getCompleteForAudio(String sourcePath);
 }
 
+/// Opt-in change notification stream so library, collections, and home views
+/// refresh immediately whenever song title, artist, cover, or lyrics metadata
+/// is saved from any screen.
+abstract class ObservableLocalMediaMetadataRepository {
+  Stream<int> get changes;
+}
+
+/// Returns the metadata change stream when [repository] supports live updates,
+/// or an empty stream otherwise.
+Stream<int> localMediaMetadataChangesOf(
+  LocalMediaMetadataRepository repository,
+) {
+  if (repository is ObservableLocalMediaMetadataRepository) {
+    return (repository as ObservableLocalMediaMetadataRepository).changes;
+  }
+  return const Stream<int>.empty();
+}
+
 /// Reads metadata for association decisions. Repositories without the optional
 /// capability must make their ordinary reads authoritative or throw on failure.
 Future<LocalMediaMetadata?> readCompleteLocalMediaMetadataForAudio(

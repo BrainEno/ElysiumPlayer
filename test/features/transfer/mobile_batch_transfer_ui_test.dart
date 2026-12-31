@@ -264,7 +264,11 @@ class _FakeTransferQueue implements MediaTransferQueueService {
   Future<void> resume() async {}
 
   @override
-  Future<void> enqueueDownloads(List<RemoteAudioTrack> tracks) async {
+  Future<void> enqueueDownloads(
+    List<RemoteAudioTrack> tracks, {
+    bool includeLyrics = true,
+    bool includeArtwork = true,
+  }) async {
     enqueuedDownloads.addAll(tracks);
   }
 

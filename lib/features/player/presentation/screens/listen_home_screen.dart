@@ -21,6 +21,7 @@ import '../../domain/models/local_media_library_entry.dart';
 import '../../domain/models/local_playlist.dart';
 import '../../domain/models/mobile_getting_started.dart';
 import '../../domain/models/play_history.dart';
+import '../../domain/repositories/local_media_metadata_repository.dart';
 import '../../domain/services/media_file_names.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../listen_home_guide.dart';
@@ -163,6 +164,7 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
   late final PlaybackSessionService _session;
   StreamSubscription<PlaybackSessionState>? _sessionChanges;
   StreamSubscription<int>? _collectionChanges;
+  StreamSubscription<int>? _metadataChanges;
   String? _currentId;
 
   List<LocalMediaLibraryEntry> _entries = const [];
@@ -196,6 +198,12 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
         .listen((_) {
           unawaited(_loadPlaylists());
         });
+    _metadataChanges =
+        localMediaMetadataChangesOf(
+          widget.dependencies.metadataRepository,
+        ).listen((_) {
+          unawaited(_load());
+        });
     unawaited(_load());
   }
 
@@ -203,6 +211,7 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
   void dispose() {
     unawaited(_sessionChanges?.cancel());
     unawaited(_collectionChanges?.cancel());
+    unawaited(_metadataChanges?.cancel());
     super.dispose();
   }
 

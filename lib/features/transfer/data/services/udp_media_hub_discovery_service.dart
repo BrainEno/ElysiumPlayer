@@ -9,6 +9,22 @@ import '../../domain/models/media_hub_discovery.dart';
 import '../../domain/services/media_hub_discovery_service.dart';
 import 'media_hub_discovery_auth.dart';
 
+class MediaHubPairingCandidate {
+  final String host;
+  final int port;
+  final String tlsFingerprint;
+  final String? deviceName;
+
+  const MediaHubPairingCandidate({
+    required this.host,
+    required this.port,
+    required this.tlsFingerprint,
+    this.deviceName,
+  });
+
+  String get key => '${host.toLowerCase()}:$port';
+}
+
 class UdpMediaHubDiscoveryService implements MediaHubDiscoveryService {
   static const int discoveryPort = 48518;
   static const int protocolVersion = 2;
@@ -164,6 +180,111 @@ class UdpMediaHubDiscoveryService implements MediaHubDiscoveryService {
       return await completer.future;
     } catch (_) {
       return null;
+    } finally {
+      retryTimer?.cancel();
+      timeoutTimer?.cancel();
+      await subscription?.cancel();
+      socket?.close();
+    }
+  }
+
+  /// Discovers nearby desktops advertising an active 6-digit pairing code.
+  /// Probes both LAN broadcast and loopback (for iOS Simulator -> macOS host).
+  Future<List<MediaHubPairingCandidate>> discoverPairingCandidates({
+    Duration timeout = const Duration(milliseconds: 1800),
+  }) async {
+    RawDatagramSocket? socket;
+    StreamSubscription<RawSocketEvent>? subscription;
+    Timer? retryTimer;
+    Timer? timeoutTimer;
+    final completer = Completer<void>();
+    final requestId = _uuid.v4();
+    final candidates = <String, MediaHubPairingCandidate>{};
+    final payload = utf8.encode(
+      jsonEncode({
+        'service': serviceName,
+        'version': protocolVersion,
+        'type': 'pair_discover',
+        'requestId': requestId,
+      }),
+    );
+
+    void finish() {
+      if (!completer.isCompleted) completer.complete();
+    }
+
+    Future<void> sendProbe() async {
+      final current = socket;
+      if (current == null || completer.isCompleted) return;
+      for (final target in const ['255.255.255.255', '127.0.0.1']) {
+        try {
+          current.send(payload, InternetAddress(target), discoveryPort);
+        } catch (_) {
+          // Ignore networks that block broadcast.
+        }
+      }
+    }
+
+    try {
+      final boundSocket = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        0,
+        reuseAddress: true,
+      );
+      socket = boundSocket;
+      boundSocket.broadcastEnabled = true;
+
+      subscription = boundSocket.listen((event) {
+        if (event != RawSocketEvent.read || completer.isCompleted) return;
+        Datagram? datagram;
+        while ((datagram = boundSocket.receive()) != null) {
+          try {
+            final currentDatagram = datagram!;
+            final decoded = jsonDecode(utf8.decode(currentDatagram.data));
+            if (decoded is! Map) continue;
+            final body = Map<String, dynamic>.from(decoded);
+            if (body['service'] != serviceName ||
+                body['version'] != protocolVersion ||
+                body['type'] != 'pair_offer' ||
+                body['requestId'] != requestId) {
+              continue;
+            }
+            final port = body['port'];
+            final fingerprint = body['tlsFingerprint'];
+            if (port is! num ||
+                port.toInt() <= 0 ||
+                fingerprint is! String ||
+                !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(fingerprint)) {
+              continue;
+            }
+            final deviceName = body['deviceName'] is String
+                ? (body['deviceName'] as String).trim()
+                : null;
+            final candidate = MediaHubPairingCandidate(
+              host: currentDatagram.address.address,
+              port: port.toInt(),
+              tlsFingerprint: fingerprint.toLowerCase(),
+              deviceName: deviceName != null && deviceName.isNotEmpty
+                  ? deviceName
+                  : null,
+            );
+            candidates[candidate.key] = candidate;
+          } catch (_) {
+            // Ignore malformed UDP packets.
+          }
+        }
+      });
+
+      await sendProbe();
+      retryTimer = Timer.periodic(
+        const Duration(milliseconds: 450),
+        (_) => unawaited(sendProbe()),
+      );
+      timeoutTimer = Timer(timeout, finish);
+      await completer.future;
+      return candidates.values.toList(growable: false);
+    } catch (_) {
+      return const <MediaHubPairingCandidate>[];
     } finally {
       retryTimer?.cancel();
       timeoutTimer?.cancel();

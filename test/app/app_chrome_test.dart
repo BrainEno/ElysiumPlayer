@@ -138,7 +138,7 @@ void main() {
       expect(find.text('对话框'), findsOneWidget);
     });
 
-    testWidgets('the player bar steps aside on the full player', (
+    testWidgets('the player bar stays persistent on the full player', (
       tester,
     ) async {
       await _pumpAt(tester, _app(desktop: true), wide);
@@ -148,7 +148,7 @@ void main() {
       Navigator.of(context).pushNamed(Routes.nowPlaying);
       await tester.pumpAndSettle();
 
-      expect(find.byType(_FakeBar), findsNothing);
+      expect(find.byType(_FakeBar), findsOneWidget);
     });
   });
 

@@ -29,6 +29,8 @@ void main() {
     KtvRecordingSession? session,
     KtvRecordingService? recordingService,
     PreviewFileProbe? probe,
+    Duration? songDuration,
+    String? originalTrackPath,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -37,6 +39,8 @@ void main() {
             initialSession: session ?? _session(),
             recordingService: recordingService ?? _FakeRecordingService(),
             previewService: preview,
+            songDuration: songDuration,
+            originalTrackPath: originalTrackPath,
             previewFileExists: probe ?? (path) async => true,
           ),
         ),
@@ -179,6 +183,44 @@ void main() {
 
     expect(service.savedPolicies, [MixHeadroomPolicy.legacy]);
   });
+
+  testWidgets('未唱完歌曲时可选择仅保留已唱片段或用原唱填充未唱部分', (tester) async {
+    final service = _FakeRecordingService(
+      exported: _session(mixedOutputPath: mixPath),
+    );
+    await pumpSheet(
+      tester,
+      session: _session(duration: const Duration(seconds: 45)),
+      recordingService: service,
+      songDuration: const Duration(minutes: 3),
+      originalTrackPath: '/projects/project-1/original.mp3',
+    );
+
+    expect(find.textContaining('已录制 00:45 / 歌曲总长 03:00'), findsOneWidget);
+    expect(find.byKey(KtvTakeResultSheet.spanModeKey), findsOneWidget);
+
+    await tester.ensureVisible(find.text('用原唱填充未唱部分'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('用原唱填充未唱部分'));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('导出 WAV 混音'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导出 WAV 混音'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(service.exportCount, 1);
+    expect(
+      service.lastExportedSession?.mixSpanMode,
+      KtvMixSpanMode.fillUnsungWithOriginal,
+    );
+    expect(
+      service.lastExportedSession?.originalTrackPath,
+      '/projects/project-1/original.mp3',
+    );
+  });
 }
 
 KtvRecordingSession _session({
@@ -261,6 +303,7 @@ class _FakeRecordingService implements KtvRecordingService {
   final KtvRecordingSession? _exported;
   final KtvRecordingSession? _remeasured;
   int exportCount = 0;
+  KtvRecordingSession? lastExportedSession;
   final List<MixHeadroomPolicy> savedPolicies = [];
 
   @override
@@ -289,6 +332,7 @@ class _FakeRecordingService implements KtvRecordingService {
     MixHeadroomPolicy policy = MixHeadroomPolicy.defaultPolicy,
   }) async {
     exportCount += 1;
+    lastExportedSession = session;
     return _exported ?? session;
   }
 

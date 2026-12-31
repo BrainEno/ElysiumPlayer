@@ -2,6 +2,8 @@ import 'dart:io';
 
 import '../../../player/domain/repositories/local_media_library_repository.dart';
 import '../../../player/domain/repositories/local_media_metadata_repository.dart';
+import '../../../project/domain/models/lyric_document.dart';
+import '../../../project/domain/repositories/project_repository.dart';
 import '../../domain/models/shared_audio_track.dart';
 import '../../domain/services/media_share_catalog.dart';
 
@@ -14,10 +16,12 @@ import '../../domain/services/media_share_catalog.dart';
 class LocalLibraryMediaShareCatalog implements MediaShareCatalog {
   final LocalMediaLibraryRepository libraryRepository;
   final LocalMediaMetadataRepository? metadataRepository;
+  final ProjectRepository? projectRepository;
 
   const LocalLibraryMediaShareCatalog({
     required this.libraryRepository,
     this.metadataRepository,
+    this.projectRepository,
   });
 
   @override
@@ -53,6 +57,7 @@ class LocalLibraryMediaShareCatalog implements MediaShareCatalog {
       final format = entry.format.trim().isNotEmpty
           ? entry.format.trim().toLowerCase()
           : _extensionFromFileName(fileName);
+      final lyrics = await _linkedLyricsFor(override?.metadata);
 
       tracks.add(
         SharedAudioTrack(
@@ -67,6 +72,7 @@ class LocalLibraryMediaShareCatalog implements MediaShareCatalog {
           duration: entry.durationMs == null
               ? null
               : Duration(milliseconds: entry.durationMs!),
+          lyrics: lyrics,
         ),
       );
     }
@@ -77,6 +83,23 @@ class LocalLibraryMediaShareCatalog implements MediaShareCatalog {
       return a.localPath.compareTo(b.localPath);
     });
     return List.unmodifiable(tracks);
+  }
+
+  Future<LyricDocument?> _linkedLyricsFor(
+    Map<String, dynamic>? metadata,
+  ) async {
+    final repo = projectRepository;
+    if (repo == null || metadata == null) return null;
+    final rawId = metadata['linkedProjectId'];
+    if (rawId is! String || rawId.trim().isEmpty) return null;
+    try {
+      final project = await repo.getProjectById(rawId.trim());
+      final doc = project?.lyricDocument;
+      if (doc == null || doc.lines.isEmpty) return null;
+      return doc;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<String?> _existingArtworkPath(String? value) async {

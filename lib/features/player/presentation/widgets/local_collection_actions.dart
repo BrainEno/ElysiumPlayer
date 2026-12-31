@@ -19,6 +19,7 @@ import 'playlist_cover_artwork.dart';
 class LocalFavoriteButton extends StatefulWidget {
   final String sourcePath;
   final double? iconSize;
+  final double? buttonSize;
   final LocalMediaCollectionRepository repository;
 
   const LocalFavoriteButton({
@@ -26,6 +27,7 @@ class LocalFavoriteButton extends StatefulWidget {
     required this.sourcePath,
     required this.repository,
     this.iconSize,
+    this.buttonSize,
   });
 
   @override
@@ -109,12 +111,22 @@ class _LocalFavoriteButtonState extends State<LocalFavoriteButton> {
   @override
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
+    final extent = widget.buttonSize ?? spec.minimumInteractiveExtent;
+    final fixedStyle = widget.buttonSize == null
+        ? null
+        : IconButton.styleFrom(
+            minimumSize: Size.square(extent),
+            fixedSize: Size.square(extent),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          );
     return SizedBox(
-      width: spec.minimumInteractiveExtent,
-      height: spec.minimumInteractiveExtent,
+      width: extent,
+      height: extent,
       child: IconButton(
         tooltip: _favorite ? '取消收藏' : '收藏歌曲',
         onPressed: _ready ? _toggle : null,
+        style: fixedStyle,
         iconSize: widget.iconSize,
         isSelected: _favorite,
         icon: AppTapPulse(

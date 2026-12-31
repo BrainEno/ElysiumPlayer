@@ -22,6 +22,7 @@ import '../../domain/models/remote_audio_track.dart';
 import '../../domain/services/media_hub_client_service.dart';
 import '../../domain/services/media_hub_connection_store.dart';
 import '../../domain/services/media_transfer_queue_service.dart';
+import '../../data/services/http_media_hub_client_service.dart';
 import '../widgets/remote_library_semantics.dart';
 import '../widgets/remote_media_artwork.dart';
 import '../widgets/remote_track_download.dart';
@@ -51,6 +52,7 @@ class _MobileRemoteMusicLibraryScreenState
   late final LocalMediaLibraryRepository _localLibrary;
   late final PlaybackSessionService _playbackSession;
 
+  final TextEditingController _pairingCodeController = TextEditingController();
   final TextEditingController _pairingController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
   final Map<String, LocalMediaLibraryEntry> _downloaded =
@@ -91,6 +93,7 @@ class _MobileRemoteMusicLibraryScreenState
   @override
   void dispose() {
     unawaited(_queueSubscription?.cancel());
+    _pairingCodeController.dispose();
     _pairingController.dispose();
     _searchController
       ..removeListener(_refreshSearch)
@@ -161,8 +164,52 @@ class _MobileRemoteMusicLibraryScreenState
     _pairingController.text = text;
   }
 
+  Future<void> _connectWithCode() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    final code = _pairingCodeController.text.replaceAll(RegExp(r'\s+'), '');
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() => _error = '请输入 6 位数字配对码。');
+      return;
+    }
+
+    final client = _client;
+    if (client is! HttpMediaHubClientService) {
+      setState(() => _error = '当前客户端不支持 6 位配对码连接，请改用扫码。');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final connection = await client.connectWithPairingCode(code: code);
+      await _connectionStore.saveConnection(connection);
+      final tracks = await _client.fetchTracks();
+      if (!mounted) return;
+      setState(() {
+        _savedConnection = connection;
+        _tracks = tracks;
+      });
+      await _syncDownloadedState();
+      final queueState = _transferQueue.currentState;
+      if (queueState.isPaused &&
+          queueState.pauseReason?.contains('尚未连接') == true) {
+        unawaited(_transferQueue.resume());
+      } else {
+        unawaited(_transferQueue.processPending());
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _connectRaw([String? value]) async {
     if (_busy) return;
+    FocusScope.of(context).unfocus();
     final raw = (value ?? _pairingController.text).trim();
     if (raw.isEmpty) return;
     try {
@@ -370,7 +417,14 @@ class _MobileRemoteMusicLibraryScreenState
           existing?.status == MediaTransferQueueStatus.transferring) {
         return;
       }
-      await _transferQueue.enqueueDownloads(<RemoteAudioTrack>[track]);
+      if (!mounted) return;
+      final options = await promptRemoteDownloadOptions(context, [track]);
+      if (options == null || !mounted) return;
+      await _transferQueue.enqueueDownloads(
+        <RemoteAudioTrack>[track],
+        includeLyrics: options.includeLyrics,
+        includeArtwork: options.includeArtwork,
+      );
       _showMessage('“${track.title}”已加入下载队列');
     } catch (error) {
       if (mounted) setState(() => _error = '加入下载队列失败：$error');
@@ -435,7 +489,14 @@ class _MobileRemoteMusicLibraryScreenState
 
     setState(() => _error = null);
     try {
-      await _transferQueue.enqueueDownloads(pending);
+      if (!mounted) return;
+      final options = await promptRemoteDownloadOptions(context, pending);
+      if (options == null || !mounted) return;
+      await _transferQueue.enqueueDownloads(
+        pending,
+        includeLyrics: options.includeLyrics,
+        includeArtwork: options.includeArtwork,
+      );
       await _transferQueue.resume();
       if (mounted && _selectionMode) _exitSelection();
       _showMessage('已将 ${pending.length} 首歌曲加入离线下载队列');
@@ -488,7 +549,7 @@ class _MobileRemoteMusicLibraryScreenState
                 onPressed: _exitSelection,
                 icon: const Icon(Icons.close_rounded),
               )
-            : null,
+            : (Navigator.of(context).canPop() ? const BackButton() : null),
         backgroundColor: AppColors.bgBase,
         title: Text(
           _selectionMode ? '已选 ${_selectedTrackIds.length} 首' : '桌面音乐库',
@@ -587,85 +648,160 @@ class _MobileRemoteMusicLibraryScreenState
 
   Widget _buildConnectState() {
     final layout = AppResponsive.of(context);
-    return Center(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(layout.pageGutter),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Container(
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            decoration: BoxDecoration(
-              color: AppColors.bgElevated,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
-              border: Border.all(color: AppColors.borderMuted),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Icon(Icons.devices_rounded, size: 54, color: AppColors.accent),
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  '连接你的桌面音乐库',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  '同一 Wi-Fi 或手机开热点连电脑即可零流量高速互传；配对过一次后换 IP 会自动局域网重连。',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Center(
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.all(layout.pageGutter),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Container(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              decoration: BoxDecoration(
+                color: AppColors.bgElevated,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+                border: Border.all(color: AppColors.borderMuted),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(
+                    Icons.devices_rounded,
+                    size: 54,
+                    color: AppColors.accent,
                   ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _scan,
-                  icon: const Icon(Icons.qr_code_scanner_rounded),
-                  label: const Text('扫描桌面二维码'),
-                ),
-                if (_savedConnection != null) ...[
-                  const SizedBox(height: AppSpacing.sm),
-                  OutlinedButton.icon(
-                    onPressed: _busy
-                        ? null
-                        : () => _connectTo(_savedConnection!),
-                    icon: const Icon(Icons.history_rounded),
-                    label: Text('重新连接 ${_savedConnection!.host}'),
-                  ),
-                ],
-                const SizedBox(height: AppSpacing.lg),
-                TextField(
-                  controller: _pairingController,
-                  minLines: 2,
-                  maxLines: 3,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: '配对信息',
-                    suffixIcon: IconButton(
-                      tooltip: '粘贴',
-                      onPressed: _paste,
-                      icon: const Icon(Icons.content_paste_rounded),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    '连接你的桌面音乐库',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                ),
-                if (_error != null) ...[
                   const SizedBox(height: AppSpacing.sm),
-                  TransferErrorBanner(
-                    message: _error!,
-                    onDismiss: _dismissError,
+                  Text(
+                    '同一 Wi-Fi 或手机开热点连电脑即可零流量高速互传；配对过一次后换 IP 会自动局域网重连。',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _scan,
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    label: const Text('扫描桌面二维码'),
+                  ),
+                  if (_savedConnection != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _connectTo(_savedConnection!),
+                      icon: const Icon(Icons.history_rounded),
+                      label: Text('重新连接 ${_savedConnection!.host}'),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.lg),
+                  Text(
+                    '或输入 6 位配对码',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  TextField(
+                    controller: _pairingCodeController,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _connectWithCode(),
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                    maxLength: 6,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      letterSpacing: 8,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      counterText: '',
+                      hintText: '000000',
+                      prefixIcon: const Icon(Icons.pin_rounded),
+                      suffixIcon: IconButton(
+                        tooltip: '收起键盘',
+                        onPressed: () => FocusScope.of(context).unfocus(),
+                        icon: const Icon(Icons.keyboard_hide_rounded),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  FilledButton.tonalIcon(
+                    onPressed: _busy ? null : _connectWithCode,
+                    icon: _busy
+                        ? const AppButtonSpinner()
+                        : const Icon(Icons.verified_user_outlined),
+                    label: Text(_busy ? '连接中…' : '使用 6 位配对码连接'),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    TransferErrorBanner(
+                      message: _error!,
+                      onDismiss: _dismissError,
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.md),
+                  Theme(
+                    data: Theme.of(
+                      context,
+                    ).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(
+                        top: AppSpacing.xs,
+                      ),
+                      title: Text(
+                        '手动粘贴完整配对链接',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      children: [
+                        TextField(
+                          controller: _pairingController,
+                          minLines: 1,
+                          maxLines: 3,
+                          autocorrect: false,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _connectRaw(),
+                          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                          decoration: InputDecoration(
+                            labelText: '配对信息',
+                            suffixIcon: IconButton(
+                              tooltip: '粘贴',
+                              onPressed: _paste,
+                              icon: const Icon(Icons.content_paste_rounded),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _busy ? null : _connectRaw,
+                            icon: _busy
+                                ? const AppButtonSpinner()
+                                : const Icon(Icons.link_rounded),
+                            label: Text(_busy ? '连接中…' : '使用配对信息连接'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
-                const SizedBox(height: AppSpacing.md),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _connectRaw,
-                  icon: _busy
-                      ? const AppButtonSpinner()
-                      : const Icon(Icons.link_rounded),
-                  label: Text(_busy ? '连接中…' : '使用配对信息连接'),
-                ),
-              ],
+              ),
             ),
           ),
         ),

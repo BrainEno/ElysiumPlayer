@@ -43,6 +43,13 @@ class MediaHubSession {
   /// Discovery uses HMAC proof; this raw key is never transmitted over UDP.
   final String? discoveryKey;
 
+  /// Short-lived 6-digit pairing code for quick LAN pairing without QR scanning.
+  /// Verified server-side over TLS with rate limiting and expiration.
+  final String? pairingCode;
+
+  /// Expiration timestamp for [pairingCode].
+  final DateTime? pairingCodeExpiresAt;
+
   const MediaHubSession({
     required this.host,
     required this.port,
@@ -53,7 +60,16 @@ class MediaHubSession {
     this.tlsFingerprint,
     this.deviceId,
     this.discoveryKey,
+    this.pairingCode,
+    this.pairingCodeExpiresAt,
   });
+
+  /// Returns [pairingCode] formatted as `123 456` for readability.
+  String? get formattedPairingCode {
+    final code = pairingCode?.trim();
+    if (code == null || code.length != 6) return code;
+    return '${code.substring(0, 3)} ${code.substring(3)}';
+  }
 
   Uri get baseUri => Uri(
     scheme: tlsFingerprint == null ? 'http' : 'https',

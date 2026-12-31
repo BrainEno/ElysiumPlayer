@@ -8,6 +8,8 @@ abstract class MediaTransferService {
   Future<MediaTransferBatchResult> downloadRemoteTracks(
     List<RemoteAudioTrack> tracks, {
     MediaTransferProgressCallback? onProgress,
+    bool includeLyrics = true,
+    bool includeArtwork = true,
   });
 
   Future<MediaTransferBatchResult> uploadLocalFiles(

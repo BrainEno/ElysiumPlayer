@@ -1,19 +1,31 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/layout/app_responsive.dart';
+import '../../../../core/navigation/app_chrome_scope.dart';
 import '../../../../core/navigation/routes.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_empty_state.dart';
+import '../../domain/models/local_media_metadata.dart';
 import '../../domain/models/playback_state.dart';
+import '../../domain/repositories/local_media_collection_repository.dart';
+import '../../domain/repositories/local_media_metadata_repository.dart';
 import '../../domain/services/ab_loop_service.dart';
 import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/playback_lyrics_availability.dart';
-import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/playback_session_service.dart';
 import '../../domain/services/playlist_cover_storage.dart';
 import '../../domain/services/sleep_timer_service.dart';
+import '../../domain/services/song_info_update.dart';
+import '../local_library_dependencies.dart';
 import '../playback_screen_dependencies.dart';
+import '../widgets/album_cover_search_dialog.dart';
+import '../widgets/local_media_metadata_dialog.dart';
+import '../widgets/now_playing_lyrics_panel.dart';
 import '../widgets/now_playing_lyrics_project_action.dart';
 import '../widgets/playback_artwork.dart';
 import '../widgets/playback_facts.dart';
@@ -31,7 +43,14 @@ class NowPlayingScreen extends StatefulWidget {
   /// Supplied by the routing table (`lib/app/playback_assembly.dart`).
   final NowPlayingDependencies dependencies;
 
-  const NowPlayingScreen({super.key, required this.dependencies});
+  /// When true, opens directly into the listening lyrics view.
+  final bool initialShowLyrics;
+
+  const NowPlayingScreen({
+    super.key,
+    required this.dependencies,
+    this.initialShowLyrics = false,
+  });
 
   @override
   State<NowPlayingScreen> createState() => _NowPlayingScreenState();
@@ -40,6 +59,7 @@ class NowPlayingScreen extends StatefulWidget {
 class _NowPlayingScreenState extends State<NowPlayingScreen> {
   late final PlaybackSessionService _session;
   late final AudioPlayerService _audio;
+  late bool _showLyrics;
 
   @override
   void initState() {
@@ -47,6 +67,197 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final dependencies = widget.dependencies;
     _session = dependencies.playbackSession;
     _audio = dependencies.audioPlayer;
+    _showLyrics = widget.initialShowLyrics;
+  }
+
+  Future<void> _saveInlineTitle(PlaybackItem item, String nextTitle) async {
+    final trimmed = nextTitle.trim();
+    if (trimmed.isEmpty || trimmed == item.title || item.isRemoteStream) return;
+    final repo = widget.dependencies.metadataRepository;
+    if (repo == null) return;
+    try {
+      final stored = await readCompleteLocalMediaMetadataForAudio(
+        repo,
+        item.audioAsset.originalPath,
+      );
+      final updated =
+          (stored ??
+                  LocalMediaMetadata(
+                    sourcePath: item.audioAsset.originalPath,
+                    updatedAt: DateTime.now(),
+                  ))
+              .copyWith(title: trimmed, updatedAt: DateTime.now());
+      await repo.save(updated);
+      await applySongInfoUpdate(
+        saved: updated,
+        fallbackTitle: item.title,
+        session: _session,
+        projectRepository: widget.dependencies.lyricsResolver.projectRepository,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存歌名失败：$error')));
+    }
+  }
+
+  Future<void> _openMetadataDialog(PlaybackItem item) async {
+    final repo = widget.dependencies.metadataRepository;
+    if (repo == null || item.isRemoteStream) return;
+    await showLocalMediaMetadataDialog(
+      context,
+      item,
+      repository: repo,
+      session: _session,
+      projectRepository: widget.dependencies.lyricsResolver.projectRepository,
+      albumCoverSearchService: widget.dependencies.albumCoverSearchService,
+    );
+  }
+
+  Future<void> _applyCoverImagePath(
+    PlaybackItem item,
+    String imagePath, {
+    bool isTempDownloaded = false,
+  }) async {
+    final repo = widget.dependencies.metadataRepository;
+    if (repo == null || item.isRemoteStream) return;
+    try {
+      final importedPath = await repo.importArtwork(
+        sourcePath: item.audioAsset.originalPath,
+        imagePath: imagePath,
+      );
+      final stored = await readCompleteLocalMediaMetadataForAudio(
+        repo,
+        item.audioAsset.originalPath,
+      );
+      final updated =
+          (stored ??
+                  LocalMediaMetadata(
+                    sourcePath: item.audioAsset.originalPath,
+                    title: item.title,
+                    artist: item.artist,
+                    updatedAt: DateTime.now(),
+                  ))
+              .copyWith(artworkPath: importedPath, updatedAt: DateTime.now());
+      await repo.save(updated);
+      await applySongInfoUpdate(
+        saved: updated,
+        fallbackTitle: item.title,
+        session: _session,
+        projectRepository: widget.dependencies.lyricsResolver.projectRepository,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('歌曲封面已更新')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('更新封面失败：$error')));
+      }
+    } finally {
+      if (isTempDownloaded) {
+        final service = widget.dependencies.albumCoverSearchService;
+        if (service != null) {
+          unawaited(
+            service.deleteTemporaryCover(imagePath).catchError((Object _) {
+              // Best-effort cleanup of downloaded temporary cover file.
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _searchCoverOnline(PlaybackItem item) async {
+    final service = widget.dependencies.albumCoverSearchService;
+    if (service == null || item.isRemoteStream) return;
+    final album = item.audioAsset.metadata['album'];
+    final path = await showAlbumCoverSearchDialog(
+      context,
+      searchService: service,
+      albumTitle: album is String ? album : '',
+      artistName: item.artist ?? '',
+      songTitle: item.title,
+    );
+    if (path == null || path.isEmpty || !mounted) return;
+    await _applyCoverImagePath(item, path, isTempDownloaded: true);
+  }
+
+  Future<void> _pickLocalCover(PlaybackItem item) async {
+    if (item.isRemoteStream) return;
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择歌曲封面',
+      type: FileType.custom,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'],
+      allowMultiple: false,
+    );
+    final path = result?.files.single.path;
+    if (path == null || path.isEmpty || !mounted) return;
+    await _applyCoverImagePath(item, path);
+  }
+
+  Future<void> _showCoverContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+    PlaybackItem item,
+  ) async {
+    if (item.isRemoteStream || widget.dependencies.metadataRepository == null) {
+      return;
+    }
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        if (widget.dependencies.albumCoverSearchService != null)
+          const PopupMenuItem<String>(
+            value: 'search-cover',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.travel_explore_rounded, size: 20),
+              title: Text('在线搜索封面'),
+            ),
+          ),
+        const PopupMenuItem<String>(
+          value: 'pick-cover',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.image_outlined, size: 20),
+            title: Text('从本地选择封面'),
+          ),
+        ),
+        const PopupMenuItem<String>(
+          value: 'edit-info',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.edit_outlined, size: 20),
+            title: Text('编辑歌曲资料与封面'),
+          ),
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'search-cover':
+        await _searchCoverOnline(item);
+        return;
+      case 'pick-cover':
+        await _pickLocalCover(item);
+        return;
+      case 'edit-info':
+        await _openMetadataDialog(item);
+        return;
+    }
   }
 
   Future<void> _seekRelative(Duration delta) async {
@@ -197,6 +408,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   Widget build(BuildContext context) {
     final sleepTimer = widget.dependencies.sleepTimer;
     final abLoop = widget.dependencies.abLoop;
+    final hasDesktopGlobalBar =
+        AppResponsive.isDesktopTarget() &&
+        AppChromeScope.maybeOf(context) != null;
     return StreamBuilder<PlaybackSessionState>(
       stream: _session.stateStream,
       initialData: _session.currentState,
@@ -208,7 +422,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           backgroundColor: AppColors.bgBase,
           appBar: AppBar(
             backgroundColor: AppColors.bgBase,
-            title: const Text('正在播放'),
+            title: Text(
+              _showLyrics && item != null ? item.title : '正在播放',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             actions: [
               if (item != null && abLoop != null)
                 StreamBuilder<AbLoopState>(
@@ -221,29 +439,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       AbLoopPhase.pointASet => '设置 A-B 复读终点 B',
                       AbLoopPhase.active => '取消 A-B 复读',
                     };
-                    if (abState.hasPointA) {
-                      return TextButton.icon(
+                    return Tooltip(
+                      message: tooltip,
+                      child: TextButton(
                         key: const ValueKey('now-playing:ab-loop'),
                         onPressed: abLoop.toggleAtCurrentPosition,
-                        icon: Icon(
-                          Icons.repeat_rounded,
-                          size: 18,
-                          color: AppColors.accent,
-                        ),
-                        label: Text(
-                          abState.shortLabel,
-                          style: TextStyle(
-                            color: AppColors.accent,
-                            fontWeight: FontWeight.w700,
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
                           ),
+                          foregroundColor: abState.hasPointA
+                              ? AppColors.accent
+                              : AppColors.textSecondary,
                         ),
-                      );
-                    }
-                    return IconButton(
-                      key: const ValueKey('now-playing:ab-loop'),
-                      onPressed: abLoop.toggleAtCurrentPosition,
-                      tooltip: tooltip,
-                      icon: const Icon(Icons.repeat_rounded),
+                        child: Text(
+                          abState.hasPointA ? abState.shortLabel : 'A-B',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                color: abState.hasPointA
+                                    ? AppColors.accent
+                                    : AppColors.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -278,7 +498,27 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     );
                   },
                 ),
-              if (item != null)
+              if (item != null && !item.isRemoteStream && hasDesktopGlobalBar)
+                IconButton(
+                  key: const ValueKey('now-playing:view-mode-toggle'),
+                  onPressed: () => setState(() => _showLyrics = !_showLyrics),
+                  tooltip: _showLyrics ? '切换到封面视图' : '切换到歌词视图',
+                  icon: Icon(
+                    _showLyrics ? Icons.album_outlined : Icons.lyrics_outlined,
+                  ),
+                ),
+              if (item != null && !item.isRemoteStream && !hasDesktopGlobalBar)
+                IconButton(
+                  key: const ValueKey('now-playing:lyrics-toggle'),
+                  isSelected: _showLyrics,
+                  onPressed: () => setState(() => _showLyrics = !_showLyrics),
+                  tooltip: _showLyrics ? '收起歌词' : '歌词',
+                  icon: Icon(
+                    _showLyrics ? Icons.lyrics_rounded : Icons.lyrics_outlined,
+                    color: _showLyrics ? AppColors.accent : null,
+                  ),
+                ),
+              if (item != null && !hasDesktopGlobalBar)
                 IconButton(
                   onPressed: _showQueue,
                   tooltip: '播放队列',
@@ -296,10 +536,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     builder: (context, playbackSnapshot) {
                       final playback =
                           playbackSnapshot.data ?? _audio.currentState;
+                      final canEditMetadata =
+                          !item.isRemoteStream &&
+                          widget.dependencies.metadataRepository != null;
                       return _NowPlayingBody(
                         item: item,
                         lyricsResolver: widget.dependencies.lyricsResolver,
                         immersiveKtv: widget.dependencies.immersiveKtv,
+                        lyricsImport: widget.dependencies.lyricsImport,
                         collectionRepository:
                             widget.dependencies.localCollectionRepository,
                         playlistCoverStorage:
@@ -309,10 +553,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         session: _session,
                         audio: _audio,
                         abLoop: abLoop,
+                        showLyrics: _showLyrics,
+                        hasDesktopGlobalBar: hasDesktopGlobalBar,
+                        canEditMetadata: canEditMetadata,
+                        onToggleLyrics: () =>
+                            setState(() => _showLyrics = !_showLyrics),
                         onSeekBack: () =>
                             _seekRelative(const Duration(seconds: -10)),
                         onSeekForward: () =>
                             _seekRelative(const Duration(seconds: 10)),
+                        onSaveInlineTitle: (nextTitle) =>
+                            _saveInlineTitle(item, nextTitle),
+                        onOpenMetadataDialog: () => _openMetadataDialog(item),
+                        onCoverContextMenu: (pos) =>
+                            _showCoverContextMenu(context, pos, item),
                       );
                     },
                   ),
@@ -354,6 +608,7 @@ class _NowPlayingBody extends StatelessWidget {
   final PlaybackItem item;
   final PlaybackLyricsResolver lyricsResolver;
   final ImmersiveKtvDependencies immersiveKtv;
+  final LyricsImportDependencies? lyricsImport;
   final LocalMediaCollectionRepository collectionRepository;
   final PlaylistCoverStorage? playlistCoverStorage;
   final PlaybackSessionState sessionState;
@@ -361,13 +616,21 @@ class _NowPlayingBody extends StatelessWidget {
   final PlaybackSessionService session;
   final AudioPlayerService audio;
   final AbLoopService? abLoop;
+  final bool showLyrics;
+  final bool hasDesktopGlobalBar;
+  final bool canEditMetadata;
+  final VoidCallback onToggleLyrics;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
+  final Future<void> Function(String nextTitle) onSaveInlineTitle;
+  final VoidCallback onOpenMetadataDialog;
+  final ValueChanged<Offset> onCoverContextMenu;
 
   const _NowPlayingBody({
     required this.item,
     required this.lyricsResolver,
     required this.immersiveKtv,
+    this.lyricsImport,
     required this.collectionRepository,
     this.playlistCoverStorage,
     required this.sessionState,
@@ -375,8 +638,15 @@ class _NowPlayingBody extends StatelessWidget {
     required this.session,
     required this.audio,
     this.abLoop,
+    required this.showLyrics,
+    required this.hasDesktopGlobalBar,
+    required this.canEditMetadata,
+    required this.onToggleLyrics,
     required this.onSeekBack,
     required this.onSeekForward,
+    required this.onSaveInlineTitle,
+    required this.onOpenMetadataDialog,
+    required this.onCoverContextMenu,
   });
 
   @override
@@ -393,12 +663,66 @@ class _NowPlayingBody extends StatelessWidget {
           session: session,
           audio: audio,
           abLoop: abLoop,
+          showLyrics: showLyrics,
+          hasDesktopGlobalBar: hasDesktopGlobalBar,
+          canEditMetadata: canEditMetadata,
+          onToggleLyrics: onToggleLyrics,
           onSeekBack: onSeekBack,
           onSeekForward: onSeekForward,
+          onSaveInlineTitle: onSaveInlineTitle,
+          onOpenMetadataDialog: onOpenMetadataDialog,
+          onCoverContextMenu: onCoverContextMenu,
         );
 
+        final lyricsPanel = NowPlayingLyricsPanel(
+          item: item,
+          playback: playback,
+          session: session,
+          lyricsResolver: lyricsResolver,
+          immersiveKtv: immersiveKtv,
+          lyricsImport: lyricsImport,
+        );
+
+        if (layout.supportsTwoPane &&
+            showLyrics &&
+            !item.isRemoteStream &&
+            hasDesktopGlobalBar) {
+          final artworkWidth = constraints.maxWidth >= 1200 ? 340.0 : 288.0;
+          final album = item.audioAsset.metadata['album'];
+          final albumText = album is String && album.trim().isNotEmpty
+              ? album.trim()
+              : null;
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: layout.contentMaxWidth),
+              child: Padding(
+                padding: EdgeInsets.all(layout.pageGutter),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: artworkWidth,
+                      child: _MinimalLyricsArtworkColumn(
+                        item: item,
+                        album: albumText,
+                        canEditMetadata: canEditMetadata,
+                        onSaveInlineTitle: onSaveInlineTitle,
+                        onOpenMetadataDialog: onOpenMetadataDialog,
+                        onCoverContextMenu: onCoverContextMenu,
+                      ),
+                    ),
+                    SizedBox(width: layout.sectionGap * 1.5),
+                    Expanded(child: lyricsPanel),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
         if (layout.supportsTwoPane) {
-          final queueHeight = constraints.maxHeight.isFinite
+          final sideHeight = constraints.maxHeight.isFinite
               ? (constraints.maxHeight - layout.pageGutter * 2)
                     .clamp(360.0, 760.0)
                     .toDouble()
@@ -416,13 +740,16 @@ class _NowPlayingBody extends StatelessWidget {
                     SizedBox(width: layout.sectionGap),
                     SizedBox(
                       width: layout.sidePanelWidth,
-                      child: PlaybackQueuePanel(
-                        session: session,
-                        collectionRepository: collectionRepository,
-                        playlistCoverStorage: playlistCoverStorage,
-                        height: queueHeight,
-                        allowClearAll: true,
-                      ),
+                      height: sideHeight,
+                      child: showLyrics && !item.isRemoteStream
+                          ? lyricsPanel
+                          : PlaybackQueuePanel(
+                              session: session,
+                              collectionRepository: collectionRepository,
+                              playlistCoverStorage: playlistCoverStorage,
+                              height: sideHeight,
+                              allowClearAll: true,
+                            ),
                     ),
                   ],
                 ),
@@ -431,11 +758,115 @@ class _NowPlayingBody extends StatelessWidget {
           );
         }
 
+        if (showLyrics && !item.isRemoteStream) {
+          if (!hasDesktopGlobalBar) {
+            return Column(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: layout.pageGutter,
+                    ),
+                    child: lyricsPanel,
+                  ),
+                ),
+                _MobileLyricsTransportBar(
+                  playback: playback,
+                  sessionState: sessionState,
+                  session: session,
+                  onToggleLyrics: onToggleLyrics,
+                ),
+              ],
+            );
+          }
+          return Padding(
+            padding: EdgeInsets.symmetric(horizontal: layout.pageGutter),
+            child: lyricsPanel,
+          );
+        }
+
         return Padding(
           padding: EdgeInsets.all(layout.pageGutter),
           child: Center(child: content),
         );
       },
+    );
+  }
+}
+
+/// Minimalist left-pane column used when lyrics are open on wide desktop
+/// screens where [GlobalPlayerBar] already provides playback controls.
+///
+/// Keeps only the square album cover and song identity so the right-side
+/// lyrics stage can expand to occupy the majority of the viewport.
+class _MinimalLyricsArtworkColumn extends StatelessWidget {
+  final PlaybackItem item;
+  final String? album;
+  final bool canEditMetadata;
+  final Future<void> Function(String nextTitle) onSaveInlineTitle;
+  final VoidCallback onOpenMetadataDialog;
+  final ValueChanged<Offset> onCoverContextMenu;
+
+  const _MinimalLyricsArtworkColumn({
+    required this.item,
+    required this.album,
+    required this.canEditMetadata,
+    required this.onSaveInlineTitle,
+    required this.onOpenMetadataDialog,
+    required this.onCoverContextMenu,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final artist = item.artist?.trim();
+    return Center(
+      key: const ValueKey('now-playing-minimal-lyrics-artwork'),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: _PlaybackArtwork(
+                item: item,
+                canEditMetadata: canEditMetadata,
+                onCoverContextMenu: onCoverContextMenu,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            _EditableSongTitle(
+              title: item.title,
+              canEdit: canEditMetadata,
+              onSaveTitle: onSaveInlineTitle,
+              onOpenMetadataDialog: onOpenMetadataDialog,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              artist?.isNotEmpty == true ? artist! : '未知艺人',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (album != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                album!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: AppColors.textTertiary),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.sm),
+            PlaybackFactBadges(item: item, showMissingLyrics: false),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -449,8 +880,15 @@ class _NowPlayingCard extends StatelessWidget {
   final PlaybackSessionService session;
   final AudioPlayerService audio;
   final AbLoopService? abLoop;
+  final bool showLyrics;
+  final bool hasDesktopGlobalBar;
+  final bool canEditMetadata;
+  final VoidCallback onToggleLyrics;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
+  final Future<void> Function(String nextTitle) onSaveInlineTitle;
+  final VoidCallback onOpenMetadataDialog;
+  final ValueChanged<Offset> onCoverContextMenu;
 
   const _NowPlayingCard({
     required this.item,
@@ -461,8 +899,15 @@ class _NowPlayingCard extends StatelessWidget {
     required this.session,
     required this.audio,
     this.abLoop,
+    required this.showLyrics,
+    required this.hasDesktopGlobalBar,
+    required this.canEditMetadata,
+    required this.onToggleLyrics,
     required this.onSeekBack,
     required this.onSeekForward,
+    required this.onSaveInlineTitle,
+    required this.onOpenMetadataDialog,
+    required this.onCoverContextMenu,
   });
 
   @override
@@ -503,8 +948,19 @@ class _NowPlayingCard extends StatelessWidget {
               session: session,
               audio: audio,
               abLoop: abLoop,
+              showLyrics: showLyrics,
+              hasDesktopGlobalBar: hasDesktopGlobalBar,
+              canEditMetadata: canEditMetadata,
+              onToggleLyrics: onToggleLyrics,
               onSeekBack: onSeekBack,
               onSeekForward: onSeekForward,
+              onSaveInlineTitle: onSaveInlineTitle,
+              onOpenMetadataDialog: onOpenMetadataDialog,
+            );
+            final artwork = _PlaybackArtwork(
+              item: item,
+              canEditMetadata: canEditMetadata,
+              onCoverContextMenu: onCoverContextMenu,
             );
             if (vertical) {
               final artworkExtent = constraints.maxHeight.isFinite
@@ -522,7 +978,7 @@ class _NowPlayingCard extends StatelessWidget {
                       child: SizedBox(
                         width: artworkExtent,
                         height: artworkExtent,
-                        child: _PlaybackArtwork(item: item),
+                        child: artwork,
                       ),
                     ),
                   ),
@@ -535,11 +991,7 @@ class _NowPlayingCard extends StatelessWidget {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                SizedBox(
-                  width: 300,
-                  height: 300,
-                  child: _PlaybackArtwork(item: item),
-                ),
+                SizedBox(width: 300, height: 300, child: artwork),
                 const SizedBox(width: AppSpacing.xl),
                 Expanded(child: details),
               ],
@@ -562,8 +1014,14 @@ class _NowPlayingDetails extends StatelessWidget {
   final PlaybackSessionService session;
   final AudioPlayerService audio;
   final AbLoopService? abLoop;
+  final bool showLyrics;
+  final bool hasDesktopGlobalBar;
+  final bool canEditMetadata;
+  final VoidCallback onToggleLyrics;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
+  final Future<void> Function(String nextTitle) onSaveInlineTitle;
+  final VoidCallback onOpenMetadataDialog;
 
   const _NowPlayingDetails({
     required this.item,
@@ -576,8 +1034,14 @@ class _NowPlayingDetails extends StatelessWidget {
     required this.session,
     required this.audio,
     this.abLoop,
+    required this.showLyrics,
+    required this.hasDesktopGlobalBar,
+    required this.canEditMetadata,
+    required this.onToggleLyrics,
     required this.onSeekBack,
     required this.onSeekForward,
+    required this.onSaveInlineTitle,
+    required this.onOpenMetadataDialog,
   });
 
   @override
@@ -595,14 +1059,11 @@ class _NowPlayingDetails extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.xs),
-        Text(
-          item.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w900,
-            height: 1.08,
-          ),
+        _EditableSongTitle(
+          title: item.title,
+          canEdit: canEditMetadata,
+          onSaveTitle: onSaveInlineTitle,
+          onOpenMetadataDialog: onOpenMetadataDialog,
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
@@ -645,14 +1106,43 @@ class _NowPlayingDetails extends StatelessWidget {
         else
           SeekableProgressBar(state: playback, onSeek: session.seek),
         const SizedBox(height: AppSpacing.sm),
-        SessionTransportBar(
-          session: session,
-          playback: playback,
-          queue: sessionState,
-          onSeekBack: onSeekBack,
-          onSeekForward: onSeekForward,
-        ),
-        const SizedBox(height: AppSpacing.sm),
+        if (!hasDesktopGlobalBar) ...[
+          SizedBox(
+            width: double.infinity,
+            child: Center(
+              child: SessionTransportBar(
+                key: const ValueKey('now-playing:transport-bar'),
+                session: session,
+                playback: playback,
+                queue: sessionState,
+                onSeekBack: onSeekBack,
+                onSeekForward: onSeekForward,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ] else ...[
+          SizedBox(
+            width: double.infinity,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: '快退 10 秒',
+                  onPressed: onSeekBack,
+                  icon: const Icon(Icons.replay_10_rounded),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                IconButton(
+                  tooltip: '快进 10 秒',
+                  onPressed: onSeekForward,
+                  icon: const Icon(Icons.forward_10_rounded),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+        ],
         Row(
           children: [
             Icon(
@@ -675,20 +1165,247 @@ class _NowPlayingDetails extends StatelessWidget {
             ),
           ],
         ),
-        Row(
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!hasDesktopGlobalBar) ...[
+                    PlaybackModeControls(session: session, compact: true),
+                    const SizedBox(width: AppSpacing.xs),
+                  ],
+                  _PlaybackSpeedButton(speed: playback.speed, audio: audio),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!item.isRemoteStream)
+                    TextButton.icon(
+                      key: const ValueKey('now-playing:lyrics-cta'),
+                      onPressed: onToggleLyrics,
+                      icon: Icon(
+                        item.hasLyrics
+                            ? Icons.lyrics_rounded
+                            : Icons.lyrics_outlined,
+                      ),
+                      label: Text(
+                        showLyrics
+                            ? '收起歌词'
+                            : item.hasLyrics
+                            ? '查看歌词'
+                            : '搜索歌词',
+                      ),
+                    ),
+                  NowPlayingLyricsProjectAction(
+                    item: item,
+                    lyricsResolver: lyricsResolver,
+                    immersiveKtv: immersiveKtv,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditableSongTitle extends StatefulWidget {
+  final String title;
+  final bool canEdit;
+  final Future<void> Function(String nextTitle) onSaveTitle;
+  final VoidCallback onOpenMetadataDialog;
+
+  const _EditableSongTitle({
+    required this.title,
+    required this.canEdit,
+    required this.onSaveTitle,
+    required this.onOpenMetadataDialog,
+  });
+
+  @override
+  State<_EditableSongTitle> createState() => _EditableSongTitleState();
+}
+
+class _EditableSongTitleState extends State<_EditableSongTitle> {
+  bool _editing = false;
+  late TextEditingController _controller;
+  late FocusNode _focusNode;
+  late FocusNode _keyListenerFocusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.title);
+    _focusNode = FocusNode();
+    _keyListenerFocusNode = FocusNode();
+  }
+
+  @override
+  void didUpdateWidget(covariant _EditableSongTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.title != widget.title) {
+      _controller.text = widget.title;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    _keyListenerFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _startEditing() {
+    if (!widget.canEdit) return;
+    setState(() {
+      _editing = true;
+      _controller.text = widget.title;
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _controller.text.length,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  void _cancelEditing() {
+    setState(() {
+      _editing = false;
+      _controller.text = widget.title;
+    });
+  }
+
+  Future<void> _submitEditing() async {
+    final value = _controller.text.trim();
+    setState(() => _editing = false);
+    if (value.isNotEmpty && value != widget.title) {
+      await widget.onSaveTitle(value);
+    }
+  }
+
+  Future<void> _showContextMenu(Offset globalPosition) async {
+    if (!widget.canEdit) return;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem<String>(
+          value: 'rename',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.drive_file_rename_outline_rounded, size: 20),
+            title: Text('编辑歌名'),
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'edit-info',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.edit_outlined, size: 20),
+            title: Text('编辑歌曲资料与封面'),
+          ),
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'rename') {
+      _startEditing();
+    } else if (choice == 'edit-info') {
+      widget.onOpenMetadataDialog();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.headlineSmall?.copyWith(
+      fontWeight: FontWeight.w900,
+      height: 1.08,
+    );
+    if (_editing) {
+      return KeyboardListener(
+        focusNode: _keyListenerFocusNode,
+        onKeyEvent: (event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            _cancelEditing();
+          }
+        },
+        child: Row(
           children: [
-            PlaybackModeControls(session: session, compact: true),
-            const SizedBox(width: AppSpacing.xs),
-            _PlaybackSpeedButton(speed: playback.speed, audio: audio),
-            const Spacer(),
-            NowPlayingLyricsProjectAction(
-              item: item,
-              lyricsResolver: lyricsResolver,
-              immersiveKtv: immersiveKtv,
+            Expanded(
+              child: TextField(
+                key: const ValueKey('now-playing:inline-title-field'),
+                controller: _controller,
+                focusNode: _focusNode,
+                style: style,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _submitEditing(),
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('now-playing:inline-title-save'),
+              tooltip: '保存歌名',
+              onPressed: _submitEditing,
+              icon: const Icon(Icons.check_rounded),
+            ),
+            IconButton(
+              tooltip: '取消',
+              onPressed: _cancelEditing,
+              icon: const Icon(Icons.close_rounded),
             ),
           ],
         ),
-      ],
+      );
+    }
+
+    final text = Text(
+      widget.title,
+      key: const ValueKey('now-playing:song-title'),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (!widget.canEdit) return text;
+
+    return Tooltip(
+      message: '双击或右键编辑歌名',
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onDoubleTap: _startEditing,
+          onSecondaryTapDown: (details) =>
+              _showContextMenu(details.globalPosition),
+          child: text,
+        ),
+      ),
     );
   }
 }
@@ -805,13 +1522,123 @@ class _PlaybackSpeedButton extends StatelessWidget {
 
 class _PlaybackArtwork extends StatelessWidget {
   final PlaybackItem item;
+  final bool canEditMetadata;
+  final ValueChanged<Offset> onCoverContextMenu;
 
-  const _PlaybackArtwork({required this.item});
+  const _PlaybackArtwork({
+    required this.item,
+    required this.canEditMetadata,
+    required this.onCoverContextMenu,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: PlaybackArtwork(item: item, borderRadius: AppSpacing.radiusXLarge),
+    final artwork = RepaintBoundary(
+      child: PlaybackArtwork(
+        key: const ValueKey('now-playing:artwork'),
+        item: item,
+        borderRadius: AppSpacing.radiusXLarge,
+      ),
+    );
+    if (!canEditMetadata) return artwork;
+    return Tooltip(
+      message: '右键更换或在线搜索封面',
+      waitDuration: const Duration(milliseconds: 600),
+      child: GestureDetector(
+        onSecondaryTapDown: (details) =>
+            onCoverContextMenu(details.globalPosition),
+        child: artwork,
+      ),
+    );
+  }
+}
+
+/// Compact fixed bottom transport bar shown in mobile lyrics view (where
+/// [GlobalPlayerBar] is hidden on [Routes.nowPlaying]).
+class _MobileLyricsTransportBar extends StatelessWidget {
+  const _MobileLyricsTransportBar({
+    required this.playback,
+    required this.sessionState,
+    required this.session,
+    required this.onToggleLyrics,
+  });
+
+  final PlaybackState playback;
+  final PlaybackSessionState sessionState;
+  final PlaybackSessionService session;
+  final VoidCallback onToggleLyrics;
+
+  @override
+  Widget build(BuildContext context) {
+    final isBusy = playback.isLoading || playback.isBuffering;
+    return Container(
+      key: const ValueKey('now-playing:mobile-lyrics-transport'),
+      decoration: BoxDecoration(
+        color: AppColors.bgElevated,
+        border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SeekableProgressBar(state: playback, onSeek: session.seek),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              CompactPlaybackModeButton(
+                session: session,
+                sessionState: sessionState,
+                iconSize: 20,
+                buttonSize: 40,
+              ),
+              IconButton(
+                tooltip: '上一首',
+                onPressed: sessionState.canSkipPrevious
+                    ? session.skipPrevious
+                    : null,
+                icon: const Icon(Icons.skip_previous_rounded, size: 26),
+              ),
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: IconButton(
+                  tooltip: playback.isPlaying ? '暂停' : '播放',
+                  onPressed: isBusy ? null : session.togglePlayPause,
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.textPrimary,
+                    foregroundColor: AppColors.bgBase,
+                    disabledBackgroundColor: AppColors.bgSurface,
+                    disabledForegroundColor: AppColors.textTertiary,
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: Icon(
+                    playback.isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 26,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '下一首',
+                onPressed: sessionState.canSkipNext ? session.skipNext : null,
+                icon: const Icon(Icons.skip_next_rounded, size: 26),
+              ),
+              IconButton(
+                tooltip: '收起歌词',
+                onPressed: onToggleLyrics,
+                icon: const Icon(Icons.album_outlined, size: 22),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

@@ -318,7 +318,10 @@ class _SectionStripState extends State<_SectionStrip> {
   Widget build(BuildContext context) {
     final sections = widget.sections;
     final layout = AppResponsive.of(context);
-    final gutter = layout.pageGutter.clamp(12, 24).toDouble();
+    // Parent chrome bar sits closer to window edges than the child content
+    // gutter below (docs/DESIGN.md §1.1).
+    final double chromeGutter = layout.isCompact ? 12 : AppSpacing.md;
+    const double actionHeight = 36;
     // Material, not Container: the section chips need a Material ancestor, and
     // the wide layout of this screen no longer sits inside a Scaffold.
     // The strip is the top of the page on phones, so it keeps clear of the
@@ -331,9 +334,9 @@ class _SectionStripState extends State<_SectionStrip> {
           border: Border(bottom: BorderSide(color: AppColors.borderSubtle)),
         ),
         padding: EdgeInsets.fromLTRB(
-          gutter + insets.left,
+          chromeGutter + insets.left,
           AppSpacing.sm + insets.top,
-          gutter + insets.right,
+          chromeGutter + insets.right,
           AppSpacing.sm,
         ),
         child: Row(
@@ -344,10 +347,11 @@ class _SectionStripState extends State<_SectionStrip> {
                 child: Row(
                   children: [
                     for (var index = 0; index < sections.length; index++) ...[
-                      if (index > 0) const SizedBox(width: AppSpacing.xs),
+                      if (index > 0) const SizedBox(width: AppSpacing.sm),
                       ChoiceChip(
                         key: _chipKeys[index],
                         selected: index == widget.selectedIndex,
+                        showCheckmark: false,
                         onSelected: (_) => widget.onSelected(index),
                         avatar: AppTapPulse(
                           trigger: widget.presses[index] ?? 0,
@@ -366,30 +370,40 @@ class _SectionStripState extends State<_SectionStrip> {
                 ),
               ),
             ),
-            const SizedBox(width: AppSpacing.sm),
+            const SizedBox(width: AppSpacing.md),
             if (!layout.isCompactOrMedium) ...[
               FilledButton.tonalIcon(
                 key: LocalMusicLibraryShell.discoverDownloadButtonKey,
                 onPressed: widget.onOpenPlaylistDownload,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, actionHeight),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                ),
                 icon: const Icon(Icons.cloud_download_outlined, size: 18),
                 label: const Text('歌单下载'),
               ),
-              const SizedBox(width: AppSpacing.xs),
+              const SizedBox(width: AppSpacing.sm),
             ],
             // Shown only where the app offers the global search (D-065).
-            AppSearchButton(
+            const AppSearchButton(
               filledTonal: true,
-              size: layout.minimumInteractiveExtent,
-              trailingGap: AppSpacing.xs,
+              size: actionHeight,
+              trailingGap: AppSpacing.sm,
             ),
             IconButton.filledTonal(
               key: LocalMusicLibraryShell.transferButtonKey,
               tooltip: TransferEntry.label,
               onPressed: widget.onOpenTransfer,
               style: IconButton.styleFrom(
-                minimumSize: Size.square(layout.minimumInteractiveExtent),
+                minimumSize: const Size.square(actionHeight),
+                fixedSize: const Size.square(actionHeight),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              icon: const Icon(TransferEntry.icon),
+              icon: const Icon(TransferEntry.icon, size: 18),
             ),
           ],
         ),

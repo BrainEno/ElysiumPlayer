@@ -535,20 +535,6 @@ class _PlayerContentState extends State<_PlayerContent> {
           ],
         ),
         actions: [
-          // The project page is part of the desktop workbench (D-058).
-          if (AppCapabilities.lyricWorkbench)
-            SizedBox(
-              width: spec.minimumInteractiveExtent,
-              height: spec.minimumInteractiveExtent,
-              child: IconButton(
-                tooltip: '工程详情',
-                onPressed: () => Navigator.pushNamed(
-                  context,
-                  Routes.projectDetailPath(widget.project.id),
-                ),
-                icon: const Icon(Icons.info_outline_rounded),
-              ),
-            ),
           if (timedLyrics)
             SizedBox(
               width: spec.minimumInteractiveExtent,

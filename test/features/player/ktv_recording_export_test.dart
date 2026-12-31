@@ -73,16 +73,63 @@ void main() {
       expect(args.last, '/tmp/mix.wav');
     },
   );
+
+  test(
+    'FFmpeg mix plan fills unsung prefix and suffix with original track when requested',
+    () {
+      final midTake = _session().copyWith(
+        originalTrackPath: '/music/original.mp3',
+        mixSpanMode: KtvMixSpanMode.fillUnsungWithOriginal,
+      );
+      final midArgs = buildKtvMixFfmpegArguments(
+        midTake,
+        outputPath: '/tmp/mix_full.wav',
+      );
+      expect(
+        midArgs,
+        containsAllInOrder(<String>[
+          '-i',
+          '/music/instrumental.wav',
+          '-i',
+          '/takes/voice.wav',
+          '-i',
+          '/music/original.mp3',
+          '-filter_complex',
+        ]),
+      );
+      final midFilter = midArgs[midArgs.indexOf('-filter_complex') + 1];
+      expect(midFilter, contains('[2:a]asplit=2[orig_pre][orig_post]'));
+      expect(midFilter, contains('atrim=start=0:duration=12.345000'));
+      expect(midFilter, contains('atrim=start=17.777000'));
+      expect(midFilter, contains('concat=n=3:v=0:a=1[out]'));
+      expect(midArgs, containsAllInOrder(<String>['-map', '[out]']));
+
+      final fromZeroTake = _session(startPosition: Duration.zero).copyWith(
+        originalTrackPath: '/music/original.mp3',
+        mixSpanMode: KtvMixSpanMode.fillUnsungWithOriginal,
+      );
+      final zeroArgs = buildKtvMixFfmpegArguments(
+        fromZeroTake,
+        outputPath: '/tmp/mix_zero.wav',
+      );
+      final zeroFilter = zeroArgs[zeroArgs.indexOf('-filter_complex') + 1];
+      expect(zeroFilter, isNot(contains('asplit=2')));
+      expect(zeroFilter, contains('[2:a]atrim=start=5.432000'));
+      expect(zeroFilter, contains('concat=n=2:v=0:a=1[out]'));
+    },
+  );
 }
 
-KtvRecordingSession _session() => KtvRecordingSession(
+KtvRecordingSession _session({
+  Duration startPosition = const Duration(milliseconds: 12345),
+}) => KtvRecordingSession(
   id: 'take-1',
   projectId: 'project-1',
   startedAt: DateTime.utc(2026, 10, 9, 4, 0),
   completedAt: DateTime.utc(2026, 10, 9, 4, 1),
   backingSource: AudioSourceType.instrumental,
   backingPath: '/music/instrumental.wav',
-  startPosition: const Duration(milliseconds: 12345),
+  startPosition: startPosition,
   duration: const Duration(milliseconds: 5432),
   micStemPath: '/takes/voice.wav',
   manifestPath: '/takes/session.json',

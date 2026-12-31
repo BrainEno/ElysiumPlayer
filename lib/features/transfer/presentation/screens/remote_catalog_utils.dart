@@ -58,8 +58,7 @@ bool remoteTrackMatchesDownloadedEntry(
 ) {
   final segments = entry.sourcePath.replaceAll('\\', '/').split('/');
   final fileName = segments.isEmpty ? entry.sourcePath : segments.last;
-  final id = track.id.trim();
-  final suffix = id.length > 8 ? id.substring(0, 8) : id;
+  final suffix = remoteTrackIdFileSuffix(track.id);
   final format = track.format.trim().toLowerCase().isEmpty
       ? 'audio'
       : track.format.trim().toLowerCase();

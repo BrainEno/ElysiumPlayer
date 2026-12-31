@@ -51,11 +51,12 @@ void main() {
       );
     }
 
-    testWidgets('shows the icon and name of the theme in use', (tester) async {
+    testWidgets('shows the target theme icon and tooltip', (tester) async {
       await tester.pumpWidget(host());
 
       expect(find.byKey(AppThemeMenuButton.buttonKey), findsOneWidget);
-      expect(find.byIcon(AppThemeVariant.dark.icon), findsOneWidget);
+      // In dark mode, show sun icon indicating clicking switches to light.
+      expect(find.byIcon(AppThemeVariant.light.icon), findsOneWidget);
       expect(
         find.byTooltip(AppThemeMenuButton.tooltipFor(AppThemeVariant.dark)),
         findsOneWidget,
@@ -69,79 +70,38 @@ void main() {
       );
       expect(
         AppThemeMenuButton.tooltipFor(AppThemeVariant.dark),
-        contains('切换主题'),
+        contains('切换'),
       );
     });
 
-    testWidgets('opens a list of every theme, the current one checked', (
+    testWidgets('tapping directly toggles between dark and light and saves it', (
       tester,
     ) async {
       await tester.pumpWidget(host());
       await tester.tap(find.byKey(AppThemeMenuButton.buttonKey));
       await tester.pumpAndSettle();
 
-      for (final variant in AppThemeVariant.values) {
-        expect(find.byKey(AppThemeMenuButton.itemKey(variant)), findsOneWidget);
-        expect(find.text('${variant.label}主题'), findsOneWidget);
-      }
-      final checks = find.descendant(
-        of: find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.dark)),
-        matching: find.byIcon(Icons.check_rounded),
-      );
-      expect(checks, findsOneWidget);
+      // No popup menu appears.
       expect(
-        find.descendant(
-          of: find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.light)),
-          matching: find.byIcon(Icons.check_rounded),
-        ),
+        find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.light)),
         findsNothing,
       );
-    });
-
-    testWidgets('picking a theme switches the app and saves it', (
-      tester,
-    ) async {
-      await tester.pumpWidget(host());
-      await tester.tap(find.byKey(AppThemeMenuButton.buttonKey));
-      await tester.pumpAndSettle();
-
-      await tester.tap(
-        find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.light)),
-      );
-      await tester.pumpAndSettle();
-
       expect(controller.variant, AppThemeVariant.light);
       expect(store.saved, AppThemeVariant.light);
       expect(AppColors.palette, same(AppPalette.light));
-      // The menu closed and the button now shows the light theme.
-      expect(
-        find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.dark)),
-        findsNothing,
-      );
-      expect(find.byIcon(AppThemeVariant.light.icon), findsOneWidget);
+      // Now in light mode, show moon icon indicating clicking switches to dark.
+      expect(find.byIcon(AppThemeVariant.dark.icon), findsOneWidget);
       expect(
         find.byTooltip(AppThemeMenuButton.tooltipFor(AppThemeVariant.light)),
         findsOneWidget,
       );
-    });
 
-    testWidgets('a second press closes the menu', (tester) async {
-      await tester.pumpWidget(host());
+      // A second tap switches back to dark immediately.
       await tester.tap(find.byKey(AppThemeMenuButton.buttonKey));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.light)),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.byKey(AppThemeMenuButton.buttonKey));
-      await tester.pumpAndSettle();
-
-      expect(
-        find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.light)),
-        findsNothing,
-      );
       expect(controller.variant, AppThemeVariant.dark);
+      expect(store.saved, AppThemeVariant.dark);
+      expect(AppColors.palette, same(AppPalette.dark));
     });
 
     testWidgets('the wide form shows the theme name as a label', (
@@ -223,10 +183,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the wide rail labels the theme button', (tester) async {
+    testWidgets('the wide rail keeps the theme button icon-only', (
+      tester,
+    ) async {
       await pumpAt(tester, rail(withAppearance: true), const Size(1400, 900));
 
-      expect(find.text('外观 · 深色'), findsOneWidget);
+      expect(find.textContaining('外观 ·'), findsNothing);
       final button = tester.getRect(find.byKey(AppThemeMenuButton.buttonKey));
       expect(button.right, lessThanOrEqualTo(AppNavigationRail.extendedWidth));
     });
@@ -251,13 +213,16 @@ void main() {
 
       await tester.tap(find.byKey(AppThemeMenuButton.buttonKey));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(AppThemeMenuButton.itemKey(AppThemeVariant.light)),
-      );
-      await tester.pumpAndSettle();
 
       expect(controller.variant, AppThemeVariant.light);
       expect(railColor(), AppPalette.light.bgElevated);
+    });
+
+    testWidgets('the wide rail left-aligns the theme button', (tester) async {
+      await pumpAt(tester, rail(withAppearance: true), const Size(1400, 900));
+
+      final button = tester.getRect(find.byKey(AppThemeMenuButton.buttonKey));
+      expect(button.left, lessThan(AppNavigationRail.extendedWidth / 3));
     });
   });
 }

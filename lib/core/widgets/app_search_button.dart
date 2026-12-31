@@ -47,8 +47,16 @@ class AppSearchButton extends StatelessWidget {
     final tooltip = tooltipFor(Theme.of(context).platform);
     final style = size == null
         ? null
-        : IconButton.styleFrom(minimumSize: Size.square(size!));
-    const icon = Icon(Icons.search_rounded);
+        : IconButton.styleFrom(
+            minimumSize: Size.square(size!),
+            fixedSize: Size.square(size!),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          );
+    final icon = Icon(
+      Icons.search_rounded,
+      size: size != null && size! <= 36 ? 18 : 22,
+    );
     final button = filledTonal
         ? IconButton.filledTonal(
             key: buttonKey,

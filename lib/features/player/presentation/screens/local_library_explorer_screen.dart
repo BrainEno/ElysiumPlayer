@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/layout/app_responsive.dart';
 import '../../../../core/navigation/routes.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/color_tokens.dart';
 import '../../../../core/theme/spacing_tokens.dart';
 import '../../../../core/widgets/app_loading_state.dart';
@@ -70,6 +71,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
   late final PlaybackSessionService _session;
   late final TextEditingController _searchController;
   StreamSubscription<int>? _collectionSubscription;
+  StreamSubscription<int>? _metadataSubscription;
 
   List<LocalLibraryExplorerSong> _songs = const [];
   bool _loading = true;
@@ -102,6 +104,9 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
     _collectionSubscription = _collections.changes.listen((_) {
       unawaited(_reload(showLoading: false));
     });
+    _metadataSubscription = localMediaMetadataChangesOf(_metadata).listen((_) {
+      unawaited(_reload(showLoading: false));
+    });
     unawaited(_reload(linkLyricFiles: true));
     unawaited(_runBackgroundWatchedSync(LibrarySyncTrigger.appStartup));
   }
@@ -118,6 +123,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     unawaited(_collectionSubscription?.cancel());
+    unawaited(_metadataSubscription?.cancel());
     super.dispose();
   }
 
@@ -561,7 +567,6 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final layout = AppResponsive.of(context);
     final songs = _visibleSongs;
     final playableCount = songs.where((song) => song.playable).length;
     final missingCount = _smartCount(LocalLibrarySmartView.missingFiles);
@@ -569,203 +574,330 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
         ? null
         : _unpair;
 
-    final grid = _gridChoice ?? !layout.isCompact;
-    final compactMenu = layout.isCompact
-        ? PopupMenuButton<String>(
-            tooltip: '音乐库操作',
-            position: PopupMenuPosition.under,
-            offset: const Offset(0, 6),
-            onSelected: _working ? null : _handleCompactAppAction,
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'refresh', child: Text('刷新音乐文件夹')),
-              const PopupMenuItem(value: 'tags', child: Text('重新读取音频标签')),
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'files',
-                child: Text(
-                  widget.dependencies.mediaImport == null
-                      ? '添加音乐文件'
-                      : '导入音频或视频',
-                ),
-              ),
-              if (_offersFolder)
-                const PopupMenuItem(value: 'folder', child: Text('添加音乐文件夹')),
-              if (widget.dependencies.watchedFolderSyncEngine != null)
-                const PopupMenuItem(
-                  value: 'watched_folders',
-                  child: Text('自动同步文件夹'),
-                ),
-            ],
-            icon: Icon(Icons.more_vert_rounded, color: AppColors.textSecondary),
-          )
-        : null;
-
     return Scaffold(
       backgroundColor: AppColors.bgBase,
       // The phone has the section strip above; its menu sits in the
       // header's toolbar instead of an app bar of its own (D-059).
-      appBar: layout.isCompact
-          ? null
-          : AppBar(
-              toolbarHeight: 52,
-              scrolledUnderElevation: 0,
-              surfaceTintColor: Colors.transparent,
-              backgroundColor: AppColors.bgBase,
-              title: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    LibraryExplorerHeader.smartLabel(_smartView),
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (!_loading) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    Text(
-                      '${songs.length} 首',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: AppColors.textTertiary,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              actions: [
-                Tooltip(
-                  message: widget.dependencies.mediaImport == null
-                      ? '添加音乐文件'
-                      : '导入音频或视频',
-                  child: TextButton.icon(
-                    onPressed: _working ? null : _importMedia,
-                    icon: const Icon(Icons.library_add_rounded, size: 18),
-                    label: const Text('导入音乐'),
-                  ),
-                ),
-                if (_offersFolder)
-                  IconButton(
-                    tooltip: '添加音乐文件夹',
-                    onPressed: _working ? null : _addFolder,
-                    icon: const Icon(Icons.create_new_folder_rounded),
-                  ),
-                if (widget.dependencies.watchedFolderSyncEngine != null)
-                  IconButton(
-                    key: LocalLibraryExplorerScreen.watchedFoldersButtonKey,
-                    tooltip: '自动同步文件夹',
-                    onPressed: _working ? null : _openWatchedFoldersSheet,
-                    icon: const Icon(Icons.folder_copy_rounded),
-                  ),
-                IconButton(
-                  tooltip: '刷新音乐文件夹',
-                  onPressed: _working
-                      ? null
-                      : () => _withWork(
-                          () => _reload(rescan: true, showLoading: false),
-                        ),
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-                IconButton(
-                  tooltip: '重新读取音频标签',
-                  onPressed: _working
-                      ? null
-                      : () => _withWork(
-                          () => _reload(forceTags: true, showLoading: false),
-                        ),
-                  icon: const Icon(Icons.manage_search_rounded),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-              ],
-            ),
       body: SafeArea(
-        child: Column(
-          children: [
-            LibraryExplorerHeader(
-              controller: _searchController,
-              query: _query,
-              total: _songs.length,
-              visible: songs.length,
-              playable: playableCount,
-              smartView: _smartView,
-              sortMode: _sortMode,
-              grid: grid,
-              countFor: _smartCount,
-              onQuery: (value) => setState(() => _query = value),
-              onClearQuery: () {
-                _searchController.clear();
-                setState(() => _query = '');
-              },
-              onSmartView: _selectSmartView,
-              onSortMode: (value) => setState(() => _sortMode = value),
-              onGrid: (value) => setState(() => _gridChoice = value),
-              onPlayAll: playableCount == 0 ? null : _playAll,
-              onShuffle: playableCount < 2
-                  ? null
-                  : () => _playAll(shuffle: true),
-              menu: compactMenu,
-              onCleanMissing: missingCount == 0 ? null : _cleanMissing,
-            ),
-            if (_working) const LinearProgressIndicator(minHeight: 2),
-            if (_storeIssues.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: layout.pageGutter),
-                child: LocalStoreIntegrityBanner(
-                  issues: _storeIssues,
-                  busy: _working,
-                  onRepair: (issue) => unawaited(_repairStore(issue)),
-                ),
-              ),
-            if (_error != null)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: layout.pageGutter),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: AppColors.errorText),
-                ),
-              ),
-            Expanded(
-              child: _loading
-                  ? const AppLoadingState()
-                  : _songs.isEmpty
-                  ? LocalLibraryExplorerEmptyState(
-                      onFiles: _importMedia,
-                      onFolder: _offersFolder ? _addFolder : null,
-                      importsMedia: widget.dependencies.mediaImport != null,
-                    )
-                  : songs.isEmpty
-                  ? const LocalLibraryExplorerNoResults()
-                  : grid
-                  ? LocalLibraryExplorerGrid(
-                      songs: songs,
-                      onPlay: _play,
-                      onPlayNext: _playNext,
-                      onEnqueue: _enqueue,
-                      onAddToPlaylist: _addToPlaylist,
-                      onEdit: _edit,
-                      onLyrics: _lyrics,
-                      onUnpair: unpair,
-                      onRelink: _relinkMissing,
-                      onRemove: _remove,
-                    )
-                  : NowPlayingListener(
-                      playbackSession: _session,
-                      audioPlayer: widget.dependencies.audioPlayer,
-                      builder: (context, nowPlaying) =>
-                          LocalLibraryExplorerList(
-                            songs: songs,
-                            nowPlaying: nowPlaying,
-                            onPlay: _play,
-                            onPlayNext: _playNext,
-                            onEnqueue: _enqueue,
-                            onAddToPlaylist: _addToPlaylist,
-                            onEdit: _edit,
-                            onLyrics: _lyrics,
-                            onUnpair: unpair,
-                            onRelink: _relinkMissing,
-                            onRemove: _remove,
-                          ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Compute gutter from this pane's own width so Row 2, Row 3
+            // (LibraryExplorerHeader), and the song grid/list align to the
+            // exact same pixel (docs/DESIGN.md §1.2).
+            final layout = AppResponsive.fromConstraints(constraints);
+            final grid = _gridChoice ?? !layout.isCompact;
+            final compactMenu = layout.isCompact
+                ? PopupMenuButton<String>(
+                    tooltip: '音乐库操作',
+                    position: PopupMenuPosition.under,
+                    offset: const Offset(0, 6),
+                    onSelected: _working ? null : _handleCompactAppAction,
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'refresh',
+                        child: Text('刷新音乐文件夹'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'tags',
+                        child: Text('重新读取音频标签'),
+                      ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'files',
+                        child: Text(
+                          widget.dependencies.mediaImport == null
+                              ? '添加音乐文件'
+                              : '导入音频或视频',
+                        ),
+                      ),
+                      if (_offersFolder)
+                        const PopupMenuItem(
+                          value: 'folder',
+                          child: Text('添加音乐文件夹'),
+                        ),
+                      if (widget.dependencies.watchedFolderSyncEngine != null)
+                        const PopupMenuItem(
+                          value: 'watched_folders',
+                          child: Text('自动同步文件夹'),
+                        ),
+                    ],
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      color: AppColors.textSecondary,
                     ),
-            ),
-          ],
+                  )
+                : null;
+
+            return Column(
+              children: [
+                if (!layout.isCompact)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      layout.pageGutter,
+                      AppSpacing.md,
+                      layout.pageGutter,
+                      AppSpacing.xs,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          LibraryExplorerHeader.smartLabel(_smartView),
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        if (!_loading) ...[
+                          const SizedBox(width: AppSpacing.sm),
+                          Text(
+                            '${songs.length} 首',
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(color: AppColors.textTertiary),
+                          ),
+                        ],
+                        const SizedBox(width: AppSpacing.md),
+                        FilledButton.icon(
+                          key: LibraryExplorerHeader.playAllKey,
+                          style: AppTheme.vinylFilled.copyWith(
+                            minimumSize: const WidgetStatePropertyAll(
+                              Size(0, 34),
+                            ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: const WidgetStatePropertyAll(
+                              StadiumBorder(),
+                            ),
+                            padding: const WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                            ),
+                          ),
+                          onPressed: playableCount == 0 ? null : _playAll,
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(
+                            LibraryExplorerHeader.playLabel(
+                              visible: songs.length,
+                              total: _songs.length,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (playableCount >= 2) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          IconButton.filledTonal(
+                            key: LibraryExplorerHeader.shuffleKey,
+                            tooltip: LibraryExplorerHeader.shuffleTooltip,
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size.square(34),
+                              fixedSize: const Size.square(34),
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () => _playAll(shuffle: true),
+                            icon: const Icon(Icons.shuffle_rounded, size: 18),
+                          ),
+                        ],
+                        const Spacer(),
+                        Tooltip(
+                          message: widget.dependencies.mediaImport == null
+                              ? '添加音乐文件'
+                              : '导入音频或视频',
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, 34),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.sm,
+                              ),
+                            ),
+                            onPressed: _working ? null : _importMedia,
+                            icon: const Icon(
+                              Icons.library_add_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('导入音乐'),
+                          ),
+                        ),
+                        if (_offersFolder) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          IconButton(
+                            tooltip: '添加音乐文件夹',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 34,
+                              height: 34,
+                            ),
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _working ? null : _addFolder,
+                            icon: const Icon(
+                              Icons.create_new_folder_rounded,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                        if (widget.dependencies.watchedFolderSyncEngine !=
+                            null) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          IconButton(
+                            key: LocalLibraryExplorerScreen
+                                .watchedFoldersButtonKey,
+                            tooltip: '自动同步文件夹',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 34,
+                              height: 34,
+                            ),
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _working
+                                ? null
+                                : _openWatchedFoldersSheet,
+                            icon: const Icon(
+                              Icons.folder_copy_rounded,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: AppSpacing.xs),
+                        IconButton(
+                          tooltip: '刷新音乐文件夹',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 34,
+                            height: 34,
+                          ),
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _working
+                              ? null
+                              : () => _withWork(
+                                  () =>
+                                      _reload(rescan: true, showLoading: false),
+                                ),
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        IconButton(
+                          tooltip: '重新读取音频标签',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 34,
+                            height: 34,
+                          ),
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _working
+                              ? null
+                              : () => _withWork(
+                                  () => _reload(
+                                    forceTags: true,
+                                    showLoading: false,
+                                  ),
+                                ),
+                          icon: const Icon(
+                            Icons.manage_search_rounded,
+                            size: 20,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                LibraryExplorerHeader(
+                  controller: _searchController,
+                  query: _query,
+                  total: _songs.length,
+                  visible: songs.length,
+                  playable: playableCount,
+                  smartView: _smartView,
+                  sortMode: _sortMode,
+                  grid: grid,
+                  showPlayActions: layout.isCompact,
+                  countFor: _smartCount,
+                  onQuery: (value) => setState(() => _query = value),
+                  onClearQuery: () {
+                    _searchController.clear();
+                    setState(() => _query = '');
+                  },
+                  onSmartView: _selectSmartView,
+                  onSortMode: (value) => setState(() => _sortMode = value),
+                  onGrid: (value) => setState(() => _gridChoice = value),
+                  onPlayAll: playableCount == 0 ? null : _playAll,
+                  onShuffle: playableCount < 2
+                      ? null
+                      : () => _playAll(shuffle: true),
+                  menu: compactMenu,
+                  onCleanMissing: missingCount == 0 ? null : _cleanMissing,
+                ),
+                if (_working) const LinearProgressIndicator(minHeight: 2),
+                if (_storeIssues.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: layout.pageGutter,
+                    ),
+                    child: LocalStoreIntegrityBanner(
+                      issues: _storeIssues,
+                      busy: _working,
+                      onRepair: (issue) => unawaited(_repairStore(issue)),
+                    ),
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: layout.pageGutter,
+                    ),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: AppColors.errorText),
+                    ),
+                  ),
+                Expanded(
+                  child: _loading
+                      ? const AppLoadingState()
+                      : _songs.isEmpty
+                      ? LocalLibraryExplorerEmptyState(
+                          onFiles: _importMedia,
+                          onFolder: _offersFolder ? _addFolder : null,
+                          importsMedia: widget.dependencies.mediaImport != null,
+                        )
+                      : songs.isEmpty
+                      ? const LocalLibraryExplorerNoResults()
+                      : grid
+                      ? LocalLibraryExplorerGrid(
+                          songs: songs,
+                          onPlay: _play,
+                          onPlayNext: _playNext,
+                          onEnqueue: _enqueue,
+                          onAddToPlaylist: _addToPlaylist,
+                          onEdit: _edit,
+                          onLyrics: _lyrics,
+                          onUnpair: unpair,
+                          onRelink: _relinkMissing,
+                          onRemove: _remove,
+                        )
+                      : NowPlayingListener(
+                          playbackSession: _session,
+                          audioPlayer: widget.dependencies.audioPlayer,
+                          builder: (context, nowPlaying) =>
+                              LocalLibraryExplorerList(
+                                songs: songs,
+                                nowPlaying: nowPlaying,
+                                onPlay: _play,
+                                onPlayNext: _playNext,
+                                onEnqueue: _enqueue,
+                                onAddToPlaylist: _addToPlaylist,
+                                onEdit: _edit,
+                                onLyrics: _lyrics,
+                                onUnpair: unpair,
+                                onRelink: _relinkMissing,
+                                onRemove: _remove,
+                              ),
+                        ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

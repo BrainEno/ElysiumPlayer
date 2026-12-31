@@ -18,12 +18,17 @@ class PlayerLyricsPane extends StatefulWidget {
   final bool untimed;
   final String? sourceLabel;
   final bool ktvMode;
+
+  /// Clean listening-mode lyrics presentation (centered, no timestamps,
+  /// no redundant header chrome, soft vertical fade).
+  final bool immersiveListening;
   final int? currentIndex;
   final ValueChanged<LyricLine> onLyricTap;
   final VoidCallback? onOpenFullScreenKtv;
   final Future<void> Function()? onOpenLyricEditor;
   final Future<void> Function()? onRecognizeLocally;
   final ValueChanged<LyricsSourceChoice?>? onAddLyrics;
+  final VoidCallback? onReplaceLyrics;
   final bool onlineLyricsAvailable;
 
   const PlayerLyricsPane({
@@ -32,12 +37,14 @@ class PlayerLyricsPane extends StatefulWidget {
     required this.untimed,
     required this.sourceLabel,
     required this.ktvMode,
+    this.immersiveListening = false,
     required this.currentIndex,
     required this.onLyricTap,
     required this.onOpenFullScreenKtv,
     required this.onOpenLyricEditor,
     this.onRecognizeLocally,
     required this.onAddLyrics,
+    this.onReplaceLyrics,
     required this.onlineLyricsAvailable,
   });
 
@@ -71,80 +78,99 @@ class _PlayerLyricsPaneState extends State<PlayerLyricsPane> {
     final spec = AppResponsive.of(context);
     final gutter = spec.pageGutter.clamp(12, 28).toDouble();
     final hasBilingual = hasBilingualLyricLines(widget.lyrics);
+    final showHeader =
+        !widget.immersiveListening ||
+        hasBilingual ||
+        (widget.ktvMode && widget.onOpenFullScreenKtv != null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            spec.isShort ? 6 : AppSpacing.md,
-            gutter,
-            spec.isShort ? 4 : AppSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.ktvMode ? 'KTV 歌词' : '同步歌词',
-                  style:
-                      (spec.isCompact || spec.isShort
-                              ? Theme.of(context).textTheme.titleMedium
-                              : Theme.of(context).textTheme.titleLarge)
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-              if (hasBilingual) ...[
-                InkWell(
-                  key: const ValueKey('player-lyrics-pane-bilingual-toggle'),
-                  onTap: () => setState(() => _showSecondary = !_showSecondary),
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _showSecondary
-                          ? AppColors.accent.withAlpha(24)
-                          : AppColors.bgElevated,
-                      borderRadius: BorderRadius.circular(
-                        AppSpacing.radiusSmall,
-                      ),
-                      border: Border.all(
-                        color: _showSecondary
-                            ? AppColors.accent.withAlpha(110)
-                            : AppColors.borderMuted,
-                      ),
-                    ),
+        if (showHeader)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              spec.isShort ? 6 : AppSpacing.sm,
+              gutter,
+              spec.isShort ? 4 : AppSpacing.xs,
+            ),
+            child: Row(
+              children: [
+                if (!widget.immersiveListening)
+                  Expanded(
                     child: Text(
-                      _showSecondary ? '双语' : '仅原文',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      widget.ktvMode ? 'KTV 歌词' : '同步歌词',
+                      style:
+                          (spec.isCompact || spec.isShort
+                                  ? Theme.of(context).textTheme.titleMedium
+                                  : Theme.of(context).textTheme.titleLarge)
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                if (hasBilingual) ...[
+                  InkWell(
+                    key: const ValueKey('player-lyrics-pane-bilingual-toggle'),
+                    onTap: () =>
+                        setState(() => _showSecondary = !_showSecondary),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
                         color: _showSecondary
-                            ? AppColors.accent
-                            : AppColors.textSecondary,
-                        fontWeight: FontWeight.w600,
+                            ? AppColors.accent.withAlpha(24)
+                            : AppColors.bgElevated,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusSmall,
+                        ),
+                        border: Border.all(
+                          color: _showSecondary
+                              ? AppColors.accent.withAlpha(110)
+                              : AppColors.borderMuted,
+                        ),
+                      ),
+                      child: Text(
+                        _showSecondary ? '双语' : '仅原文',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: _showSecondary
+                              ? AppColors.accent
+                              : AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: AppSpacing.xs),
+                  const SizedBox(width: AppSpacing.xs),
+                ],
+                if (!widget.immersiveListening &&
+                    widget.onReplaceLyrics != null) ...[
+                  IconButton(
+                    key: const ValueKey('player-lyrics-pane-replace-lyrics'),
+                    tooltip: '更换歌词',
+                    onPressed: widget.onReplaceLyrics,
+                    icon: const Icon(Icons.travel_explore_rounded, size: 20),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                ],
+                if (widget.ktvMode && widget.onOpenFullScreenKtv != null)
+                  spec.isCompact
+                      ? IconButton(
+                          tooltip: '全屏 KTV',
+                          onPressed: widget.onOpenFullScreenKtv,
+                          icon: const Icon(Icons.fullscreen_rounded),
+                        )
+                      : TextButton.icon(
+                          onPressed: widget.onOpenFullScreenKtv,
+                          icon: const Icon(Icons.fullscreen_rounded),
+                          label: const Text('全屏'),
+                        ),
               ],
-              if (widget.ktvMode && widget.onOpenFullScreenKtv != null)
-                spec.isCompact
-                    ? IconButton(
-                        tooltip: '全屏 KTV',
-                        onPressed: widget.onOpenFullScreenKtv,
-                        icon: const Icon(Icons.fullscreen_rounded),
-                      )
-                    : TextButton.icon(
-                        onPressed: widget.onOpenFullScreenKtv,
-                        icon: const Icon(Icons.fullscreen_rounded),
-                        label: const Text('全屏'),
-                      ),
-            ],
+            ),
           ),
-        ),
         Expanded(
           child: widget.ktvMode
               ? _KtvFocusLyrics(
@@ -157,6 +183,7 @@ class _PlayerLyricsPaneState extends State<PlayerLyricsPane> {
                   lyrics: widget.lyrics,
                   currentIndex: widget.currentIndex,
                   showSecondary: _showSecondary,
+                  immersiveListening: widget.immersiveListening,
                   onLyricTap: widget.onLyricTap,
                 ),
         ),
@@ -169,12 +196,14 @@ class _ScrollableLyrics extends StatefulWidget {
   final List<LyricLine> lyrics;
   final int? currentIndex;
   final bool showSecondary;
+  final bool immersiveListening;
   final ValueChanged<LyricLine> onLyricTap;
 
   const _ScrollableLyrics({
     required this.lyrics,
     required this.currentIndex,
     required this.showSecondary,
+    required this.immersiveListening,
     required this.onLyricTap,
   });
 
@@ -215,7 +244,7 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
 
       final position = _scrollController.position;
       final rawTarget =
-          index * _estimatedRowExtent - position.viewportDimension * 0.4;
+          index * _estimatedRowExtent - position.viewportDimension * 0.38;
       final target = rawTarget
           .clamp(position.minScrollExtent, position.maxScrollExtent)
           .toDouble();
@@ -223,7 +252,7 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
 
       _scrollController.animateTo(
         target,
-        duration: const Duration(milliseconds: 240),
+        duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       );
     });
@@ -232,14 +261,19 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
   @override
   Widget build(BuildContext context) {
     final spec = AppResponsive.of(context);
-    final gutter = spec.pageGutter.clamp(10, 28).toDouble();
-    return ListView.builder(
+    final gutter = spec.pageGutter.clamp(12, 32).toDouble();
+    final immersive = widget.immersiveListening;
+    final list = ListView.builder(
       controller: _scrollController,
       padding: EdgeInsets.fromLTRB(
         gutter,
-        spec.isShort ? 4 : AppSpacing.sm,
+        immersive
+            ? (spec.isShort ? AppSpacing.md : AppSpacing.xl)
+            : AppSpacing.sm,
         gutter,
-        spec.isShort ? AppSpacing.md : AppSpacing.xxl,
+        immersive
+            ? AppSpacing.xxl * 2
+            : (spec.isShort ? AppSpacing.md : AppSpacing.xxl),
       ),
       itemCount: widget.lyrics.length,
       itemBuilder: (context, index) {
@@ -247,94 +281,231 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
         final current = widget.currentIndex == index;
         final parts = splitBilingualLyricText(line.text);
         final showTranslation = widget.showSecondary && parts.hasSecondary;
-        return Material(
-          color: current ? AppColors.accent.withAlpha(18) : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
-          child: AppTapTarget(
-            label: PlayerLyricSemantics.listRow(
-              time: _formatTime(line.startTime),
-              text: line.text,
-              chorus: line.isChorus,
-              current: current,
-            ),
-            hint: PlayerLyricSemantics.seekHint,
-            selected: current,
+        if (immersive) {
+          return _buildImmersiveRow(
+            context,
+            spec: spec,
+            line: line,
+            parts: parts,
+            current: current,
+            showTranslation: showTranslation,
+          );
+        }
+        return _buildStandardRow(
+          context,
+          spec: spec,
+          line: line,
+          parts: parts,
+          current: current,
+          showTranslation: showTranslation,
+        );
+      },
+    );
+
+    if (!immersive) return list;
+
+    return ShaderMask(
+      shaderCallback: (bounds) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Colors.transparent,
+          AppColors.textPrimary,
+          AppColors.textPrimary,
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.08, 0.88, 1.0],
+      ).createShader(bounds),
+      blendMode: BlendMode.dstIn,
+      child: list,
+    );
+  }
+
+  Widget _buildImmersiveRow(
+    BuildContext context, {
+    required AppLayoutSpec spec,
+    required LyricLine line,
+    required BilingualLyricParts parts,
+    required bool current,
+    required bool showTranslation,
+  }) {
+    final textTheme = Theme.of(context).textTheme;
+    final activeStyle =
+        (spec.isCompact || spec.isShort
+                ? textTheme.titleLarge
+                : textTheme.headlineSmall)
+            ?.copyWith(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w800,
+              height: 1.45,
+            ) ??
+        const TextStyle(fontWeight: FontWeight.w800);
+    final inactiveStyle =
+        (spec.isCompact || spec.isShort
+                ? textTheme.bodyLarge
+                : textTheme.titleMedium)
+            ?.copyWith(
+              color: AppColors.textSecondary.withAlpha(155),
+              fontWeight: FontWeight.w500,
+              height: 1.45,
+            ) ??
+        const TextStyle(fontWeight: FontWeight.w500);
+
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: spec.isShort ? 4 : AppSpacing.xs),
+      child: Material(
+        color: current ? AppColors.accent.withAlpha(16) : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+        child: AppTapTarget(
+          label: PlayerLyricSemantics.listRow(
+            time: _formatTime(line.startTime),
+            text: line.text,
+            chorus: line.isChorus,
+            current: current,
+          ),
+          hint: PlayerLyricSemantics.seekHint,
+          selected: current,
+          onTap: () => widget.onLyricTap(line),
+          child: InkWell(
             onTap: () => widget.onLyricTap(line),
-            child: InkWell(
-              onTap: () => widget.onLyricTap(line),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
-              child: Container(
-                constraints: BoxConstraints(
-                  minHeight: spec.minimumInteractiveExtent,
-                ),
-                padding: EdgeInsets.symmetric(
-                  horizontal: spec.isCompact ? AppSpacing.sm : AppSpacing.md,
-                  vertical: spec.isShort ? 6 : AppSpacing.sm,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: spec.isCompact ? 48 : 58,
-                      child: Text(
-                        _formatTime(line.startTime),
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: current
-                              ? AppColors.accent
-                              : AppColors.textTertiary,
-                        ),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusLarge),
+            hoverColor: AppColors.accent.withAlpha(12),
+            splashColor: AppColors.accent.withAlpha(24),
+            highlightColor: Colors.transparent,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: spec.isShort ? AppSpacing.xs : AppSpacing.sm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    style: current ? activeStyle : inactiveStyle,
+                    textAlign: TextAlign.center,
+                    child: Text(parts.primary, textAlign: TextAlign.center),
+                  ),
+                  if (showTranslation) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      parts.secondary!,
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: current
+                            ? AppColors.accent
+                            : AppColors.textTertiary.withAlpha(170),
+                        height: 1.35,
                       ),
                     ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            parts.primary,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  color: current
-                                      ? AppColors.textPrimary
-                                      : AppColors.textSecondary,
-                                  fontWeight: current
-                                      ? FontWeight.w800
-                                      : FontWeight.w500,
-                                  height: spec.isShort ? 1.3 : 1.45,
-                                ),
-                          ),
-                          if (showTranslation) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              parts.secondary!,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: current
-                                        ? AppColors.textSecondary
-                                        : AppColors.textTertiary,
-                                    height: 1.35,
-                                  ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (line.isChorus && !spec.isCompact)
-                      Padding(
-                        padding: EdgeInsets.only(left: AppSpacing.sm),
-                        child: Icon(
-                          Icons.queue_music_rounded,
-                          size: 18,
-                          color: AppColors.accent,
-                        ),
-                      ),
                   ],
-                ),
+                ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStandardRow(
+    BuildContext context, {
+    required AppLayoutSpec spec,
+    required LyricLine line,
+    required BilingualLyricParts parts,
+    required bool current,
+    required bool showTranslation,
+  }) {
+    return Material(
+      color: current ? AppColors.accent.withAlpha(18) : Colors.transparent,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+      child: AppTapTarget(
+        label: PlayerLyricSemantics.listRow(
+          time: _formatTime(line.startTime),
+          text: line.text,
+          chorus: line.isChorus,
+          current: current,
+        ),
+        hint: PlayerLyricSemantics.seekHint,
+        selected: current,
+        onTap: () => widget.onLyricTap(line),
+        child: InkWell(
+          onTap: () => widget.onLyricTap(line),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+          hoverColor: AppColors.accent.withAlpha(12),
+          highlightColor: Colors.transparent,
+          child: Container(
+            constraints: BoxConstraints(
+              minHeight: spec.minimumInteractiveExtent,
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: spec.isCompact ? AppSpacing.sm : AppSpacing.md,
+              vertical: spec.isShort ? 6 : AppSpacing.sm,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: spec.isCompact ? 48 : 58,
+                  child: Text(
+                    _formatTime(line.startTime),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: current
+                          ? AppColors.accent
+                          : AppColors.textTertiary,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        parts.primary,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: current
+                                  ? AppColors.textPrimary
+                                  : AppColors.textSecondary,
+                              fontWeight: current
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                              height: spec.isShort ? 1.3 : 1.45,
+                            ),
+                      ),
+                      if (showTranslation) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          parts.secondary!,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: current
+                                    ? AppColors.textSecondary
+                                    : AppColors.textTertiary,
+                                height: 1.35,
+                              ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (line.isChorus && !spec.isCompact)
+                  Padding(
+                    padding: const EdgeInsets.only(left: AppSpacing.sm),
+                    child: Icon(
+                      Icons.queue_music_rounded,
+                      size: 18,
+                      color: AppColors.accent,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -517,10 +688,7 @@ class _NoLyricsState extends StatelessWidget {
               color: AppColors.textTertiary,
             ),
             const SizedBox(height: AppSpacing.md),
-            Text(
-              AppCapabilities.lyricWorkbench ? '这个工程还没有歌词' : '这首歌还没有歌词',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text('这首歌还没有歌词', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: AppSpacing.xs),
             Text(
               !hasActions

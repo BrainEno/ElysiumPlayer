@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -189,6 +191,18 @@ class DesktopHubPairingCard extends StatelessWidget {
           style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
         ),
         const SizedBox(height: AppSpacing.md),
+        if (session.formattedPairingCode != null) ...[
+          Text(
+            DesktopTransferHubText.codeStep,
+            style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          _TotpPairingCodeBox(
+            code: session.formattedPairingCode!,
+            expiresAt: session.pairingCodeExpiresAt,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         Text(
           DesktopTransferHubText.copyStep,
           style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
@@ -472,4 +486,114 @@ class DesktopHubSharedTracksCard extends StatelessWidget {
     track.format.toUpperCase(),
     DesktopTransferHubText.fileSize(track.byteLength),
   ].join(' · ');
+}
+
+/// Authenticator-style 6-digit TOTP pairing code box with a live 30-second
+/// countdown progress bar.
+class _TotpPairingCodeBox extends StatefulWidget {
+  const _TotpPairingCodeBox({required this.code, required this.expiresAt});
+
+  final String code;
+  final DateTime? expiresAt;
+
+  @override
+  State<_TotpPairingCodeBox> createState() => _TotpPairingCodeBoxState();
+}
+
+class _TotpPairingCodeBoxState extends State<_TotpPairingCodeBox> {
+  static const int _periodSeconds = 30;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final expiresAt = widget.expiresAt;
+    int? secondsRemaining;
+    double progress = 1.0;
+    if (expiresAt != null) {
+      final diffMs = expiresAt
+          .difference(DateTime.now().toUtc())
+          .inMilliseconds;
+      final clampedMs = diffMs.clamp(0, _periodSeconds * 1000);
+      secondsRemaining = (clampedMs / 1000).ceil();
+      progress = clampedMs / (_periodSeconds * 1000);
+    }
+
+    final isExpiring = secondsRemaining != null && secondsRemaining <= 5;
+    final accentColor = isExpiring ? AppColors.warning : AppColors.accent;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.bgSurface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMedium),
+        border: Border.all(color: accentColor.withAlpha(90)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SelectableText(
+                  widget.code,
+                  style: text.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 4,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: accentColor,
+                  ),
+                ),
+              ),
+              if (secondsRemaining != null)
+                Text(
+                  '$secondsRemaining 秒后轮换',
+                  style: text.labelMedium?.copyWith(
+                    color: isExpiring
+                        ? AppColors.warning
+                        : AppColors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+            ],
+          ),
+          if (secondsRemaining != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+                backgroundColor: AppColors.borderMuted,
+                valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            DesktopTransferHubText.codeHint,
+            style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
 }
