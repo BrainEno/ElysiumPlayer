@@ -144,7 +144,7 @@ void main() {
       KtvRecordingToolbar.historyButtonKey,
       KtvRecordingToolbar.microphoneButtonKey,
     ]) {
-      final button = tester.widget<IconButton>(find.byKey(key));
+      final button = tester.widget<ButtonStyleButton>(find.byKey(key));
       expect(button.onPressed, isNotNull, reason: '$key 应当可点击');
     }
 
@@ -168,11 +168,11 @@ void main() {
     recording.emit(const KtvRecordingState(isExporting: true));
     await pumpScreen(tester);
 
-    final record = tester.widget<IconButton>(
+    final record = tester.widget<ButtonStyleButton>(
       find.byKey(KtvRecordingToolbar.recordButtonKey),
     );
     expect(record.onPressed, isNull);
-    final history = tester.widget<IconButton>(
+    final history = tester.widget<ButtonStyleButton>(
       find.byKey(KtvRecordingToolbar.historyButtonKey),
     );
     expect(history.onPressed, isNull);
@@ -262,21 +262,22 @@ void main() {
       await disposeScreen(tester);
     });
 
-    testWidgets('桌面端显示按键提示，移动端不显示', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      await pumpScreen(tester);
-      final hint = tester.widget<Text>(
-        find.byKey(ImmersiveKtvScreen.keyHintKey),
-      );
-      expect(hint.data, contains('空格 播放/暂停'));
-      expect(hint.data, contains('Ctrl+←/→'));
-      await disposeScreen(tester);
-
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      await pumpScreen(tester);
+    testWidgets('底部控制栏不再显示冗长按键说明，并提供原唱/伴奏与重唱入口', (tester) async {
+      final session = playingSession();
+      await pumpScreen(tester, session: session);
       expect(find.byKey(ImmersiveKtvScreen.keyHintKey), findsNothing);
+      expect(find.byKey(ImmersiveKtvScreen.vocalToggleKey), findsOneWidget);
+      expect(
+        find.byKey(ImmersiveKtvScreen.instrumentalToggleKey),
+        findsOneWidget,
+      );
+      expect(find.byKey(ImmersiveKtvScreen.restartButtonKey), findsOneWidget);
+
+      await tester.tap(find.byKey(ImmersiveKtvScreen.restartButtonKey));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(session.log, contains('seek:0'));
+
       await disposeScreen(tester);
-      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('空格暂停，方向键快进快退，Ctrl+方向键切歌', (tester) async {
@@ -369,6 +370,26 @@ void main() {
 
       await disposeScreen(tester);
     });
+
+    testWidgets('KTV 单曲控制台不显示上一首/下一首，切后台时自动停止麦克风监听', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await microphone.startMonitoring();
+      await pumpScreen(tester);
+
+      expect(find.byTooltip('上一首'), findsNothing);
+      expect(find.byTooltip('下一首'), findsNothing);
+      expect(find.byIcon(Icons.skip_previous_rounded), findsNothing);
+      expect(find.byIcon(Icons.skip_next_rounded), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+
+      expect(microphone.stopMonitoringCount, greaterThanOrEqualTo(1));
+      await disposeScreen(tester);
+    });
   });
 }
 
@@ -428,13 +449,18 @@ class _FakeRecordingService implements KtvRecordingService {
 }
 
 class _FakeMicrophoneService implements KtvMicrophoneService {
+  _FakeMicrophoneService({bool initialMonitoring = false})
+    : _state = KtvMicrophoneState(isMonitoring: initialMonitoring);
+
   final StreamController<KtvMicrophoneState> _states =
       StreamController<KtvMicrophoneState>.broadcast();
   final StreamController<Uint8List> _pcm =
       StreamController<Uint8List>.broadcast();
+  KtvMicrophoneState _state;
+  int stopMonitoringCount = 0;
 
   @override
-  KtvMicrophoneState get currentState => const KtvMicrophoneState();
+  KtvMicrophoneState get currentState => _state;
 
   @override
   Stream<KtvMicrophoneState> get stateStream => _states.stream;
@@ -449,10 +475,17 @@ class _FakeMicrophoneService implements KtvMicrophoneService {
   Future<void> selectInputDevice(String? deviceId) async {}
 
   @override
-  Future<void> startMonitoring() async {}
+  Future<void> startMonitoring() async {
+    _state = _state.copyWith(isMonitoring: true);
+    _states.add(_state);
+  }
 
   @override
-  Future<void> stopMonitoring() async {}
+  Future<void> stopMonitoring() async {
+    stopMonitoringCount += 1;
+    _state = _state.copyWith(isMonitoring: false);
+    _states.add(_state);
+  }
 
   @override
   Future<void> setMicGain(double gain) async {}

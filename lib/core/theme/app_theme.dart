@@ -497,6 +497,7 @@ class AppTheme {
       chipTheme: ChipThemeData(
         selectedColor: p.accentContainer,
         checkmarkColor: p.onAccentContainer,
+        showCheckmark: false,
         side: chipSideFor(p),
       ),
       // Bottom Navigation

@@ -21,7 +21,6 @@ void main() {
         Routes.review,
         '/project/abc',
         '/project/abc/lyrics',
-        '/project/abc/player',
       ]) {
         expect(
           mobileDestinationForRoute(route),
@@ -29,6 +28,11 @@ void main() {
           reason: route,
         );
       }
+      expect(
+        mobileDestinationForRoute('/project/abc/player'),
+        MobileDestination.library,
+        reason: '/project/abc/player',
+      );
     });
 
     test('every library route is 音乐库', () {

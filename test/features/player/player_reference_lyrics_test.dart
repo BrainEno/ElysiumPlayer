@@ -169,7 +169,7 @@ void main() {
 
   testWidgets('no lyrics offers paste and file import', (tester) async {
     await _showPlayer(tester, _project());
-    expect(find.text('这个工程还没有歌词'), findsOneWidget);
+    expect(find.text('这首歌还没有歌词'), findsOneWidget);
     expect(find.byKey(const ValueKey('player-paste-lyrics')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('player-import-lyrics-file')),
@@ -181,7 +181,7 @@ void main() {
 
   testWidgets('no importer keeps the old empty state', (tester) async {
     await _showPlayer(tester, _project(), withImporter: false);
-    expect(find.text('这个工程还没有歌词'), findsOneWidget);
+    expect(find.text('这首歌还没有歌词'), findsOneWidget);
     expect(find.byKey(const ValueKey('player-paste-lyrics')), findsNothing);
   });
 

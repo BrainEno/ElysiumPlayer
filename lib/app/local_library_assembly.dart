@@ -29,6 +29,7 @@ LocalLibraryDependencies assembleLocalLibraryDependencies(
     watchedFolderSyncEngine: services.watchedFolderSyncEngine,
     playlistCoverStorage: services.playlistCoverStorage,
     albumCoverSearchService: services.albumCoverSearchService,
+    immersiveKtv: assembleImmersiveKtvDependencies(services),
   );
 }
 

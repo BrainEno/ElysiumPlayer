@@ -8,6 +8,7 @@ import '../../domain/models/media_hub_session.dart';
 import '../../domain/models/shared_audio_track.dart';
 import '../../domain/services/media_hub_device_identity_store.dart';
 import '../../domain/services/media_hub_service.dart';
+import 'http_media_hub_service.dart';
 import 'media_hub_discovery_auth.dart';
 import 'udp_media_hub_discovery_service.dart';
 
@@ -28,6 +29,7 @@ class DiscoverableMediaHubService implements MediaHubService {
   MediaHubState _state = const MediaHubState.stopped();
   RawDatagramSocket? _discoverySocket;
   StreamSubscription<RawSocketEvent>? _discoverySubscription;
+  StreamSubscription<MediaHubState>? _delegateSubscription;
   final Map<String, DateTime> _seenDiscoveryRequests = <String, DateTime>{};
 
   DiscoverableMediaHubService({
@@ -54,7 +56,14 @@ class DiscoverableMediaHubService implements MediaHubService {
 
     try {
       final identity = await identityStore.loadOrCreate();
-      final raw = await delegate.startSharing(tracks);
+      final currentDelegate = delegate;
+      if (currentDelegate is HttpMediaHubService) {
+        currentDelegate.attachDiscoveryIdentity(
+          deviceId: identity.deviceId,
+          discoveryKey: identity.discoveryKey,
+        );
+      }
+      final raw = await currentDelegate.startSharing(tracks);
       final session = MediaHubSession(
         host: raw.host,
         port: raw.port,
@@ -65,8 +74,33 @@ class DiscoverableMediaHubService implements MediaHubService {
         deviceId: identity.deviceId,
         discoveryKey: identity.discoveryKey,
         tlsFingerprint: raw.tlsFingerprint,
+        pairingCode: raw.pairingCode,
+        pairingCodeExpiresAt: raw.pairingCodeExpiresAt,
       );
       await _startDiscoveryResponder(session, identity);
+      await _delegateSubscription?.cancel();
+      _delegateSubscription = currentDelegate.stateStream.listen((nextState) {
+        if (!nextState.isRunning || nextState.session == null) return;
+        final rawNext = nextState.session!;
+        _emit(
+          MediaHubState(
+            status: MediaHubStatus.running,
+            session: MediaHubSession(
+              host: rawNext.host,
+              port: rawNext.port,
+              token: rawNext.token,
+              startedAt: rawNext.startedAt,
+              trackCount: rawNext.trackCount,
+              endpoints: rawNext.endpoints,
+              deviceId: identity.deviceId,
+              discoveryKey: identity.discoveryKey,
+              tlsFingerprint: rawNext.tlsFingerprint,
+              pairingCode: rawNext.pairingCode,
+              pairingCodeExpiresAt: rawNext.pairingCodeExpiresAt,
+            ),
+          ),
+        );
+      });
       _emit(MediaHubState(status: MediaHubStatus.running, session: session));
       return session;
     } catch (error) {
@@ -123,19 +157,53 @@ class DiscoverableMediaHubService implements MediaHubService {
       if (decoded is! Map) return;
       final body = Map<String, dynamic>.from(decoded);
       final requestId = body['requestId'];
-      final proof = body['proof'];
       if (body['service'] != UdpMediaHubDiscoveryService.serviceName ||
           body['version'] != UdpMediaHubDiscoveryService.protocolVersion ||
-          body['type'] != 'discover' ||
-          body['deviceId'] != identity.deviceId ||
           requestId is! String ||
-          requestId.trim().isEmpty ||
+          requestId.trim().isEmpty) {
+        return;
+      }
+
+      final normalizedRequestId = requestId.trim();
+      final messageType = body['type'];
+
+      // Non-secret pairing discovery: only advertises endpoint & TLS pin while
+      // a short-lived 6-digit pairing code is active. Token and discoveryKey
+      // are never sent over UDP.
+      if (messageType == 'pair_discover') {
+        final activeSession = delegate.currentSession ?? session;
+        final expiresAt = activeSession.pairingCodeExpiresAt;
+        if (activeSession.pairingCode == null ||
+            expiresAt == null ||
+            DateTime.now().isAfter(expiresAt) ||
+            activeSession.tlsFingerprint == null) {
+          return;
+        }
+        if (!_acceptFreshRequest('pair:$normalizedRequestId')) return;
+
+        final payload = utf8.encode(
+          jsonEncode({
+            'service': UdpMediaHubDiscoveryService.serviceName,
+            'version': UdpMediaHubDiscoveryService.protocolVersion,
+            'type': 'pair_offer',
+            'requestId': normalizedRequestId,
+            'port': activeSession.port,
+            'tlsFingerprint': activeSession.tlsFingerprint,
+            'deviceName': Platform.localHostname,
+          }),
+        );
+        socket.send(payload, datagram.address, datagram.port);
+        return;
+      }
+
+      final proof = body['proof'];
+      if (messageType != 'discover' ||
+          body['deviceId'] != identity.deviceId ||
           proof is! String ||
           proof.trim().isEmpty) {
         return;
       }
 
-      final normalizedRequestId = requestId.trim();
       final expectedProof = mediaHubDiscoveryRequestProof(
         key: identity.discoveryKey,
         deviceId: identity.deviceId,
@@ -184,6 +252,8 @@ class DiscoverableMediaHubService implements MediaHubService {
 
   @override
   Future<void> stopSharing() async {
+    await _delegateSubscription?.cancel();
+    _delegateSubscription = null;
     await _stopDiscoveryResponder();
     await delegate.stopSharing();
     _emit(const MediaHubState.stopped());

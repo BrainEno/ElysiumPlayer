@@ -50,3 +50,19 @@ class RemoteAudioTrack {
     );
   }
 }
+
+/// Returns a collision-free filename suffix for a remote track ID.
+///
+/// Desktop library IDs have the form `library-<hex>`, so taking the first 8
+/// characters truncates every song to `library-` and makes same-format tracks
+/// collide on disk and during downloaded-file matching. Strip the `library-`
+/// prefix so the unique hash portion is always preserved.
+String remoteTrackIdFileSuffix(String rawId) {
+  final sanitized = rawId.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+  if (sanitized.isEmpty) return 'audio';
+  if (sanitized.toLowerCase().startsWith('library-')) {
+    final hash = sanitized.substring('library-'.length);
+    if (hash.isNotEmpty) return hash;
+  }
+  return sanitized.length > 8 ? sanitized.substring(0, 8) : sanitized;
+}

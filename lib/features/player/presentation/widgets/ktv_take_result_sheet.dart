@@ -37,19 +37,35 @@ Future<bool> _fileExists(String path) async =>
 /// player, so a take could play over the still-running song with no single
 /// pause control.
 class KtvTakeResultSheet extends StatefulWidget {
+  static const spanModeKey = ValueKey('ktv-result-span-mode');
+
   final KtvRecordingSession initialSession;
   final KtvRecordingService recordingService;
   final AudioPreviewService previewService;
 
+  /// Full song duration when known, used to detect partial takes and offer
+  /// filling unsung sections with the original vocal track.
+  final Duration? songDuration;
+
+  /// Optional fallback path to the song's original track when not yet recorded
+  /// on [initialSession].
+  final String? originalTrackPath;
+
   /// Overrides the on-disk check; production always uses [_fileExists].
   final PreviewFileProbe? previewFileExists;
+
+  /// Optional callback to discard and delete this take from history.
+  final Future<void> Function(KtvRecordingSession session)? onDiscardTake;
 
   const KtvTakeResultSheet({
     super.key,
     required this.initialSession,
     required this.recordingService,
     required this.previewService,
+    this.songDuration,
+    this.originalTrackPath,
     this.previewFileExists,
+    this.onDiscardTake,
   });
 
   @override
@@ -60,7 +76,9 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
   late KtvRecordingSession _session;
   late double _voiceVolume;
   late double _backingVolume;
+  late KtvMixSpanMode _spanMode;
   bool _exporting = false;
+  bool _discarding = false;
   StreamSubscription<AudioPreviewState>? _previewSubscription;
   KtvTakePreviewKind _previewKind = KtvTakePreviewKind.voice;
   Duration _previewPosition = Duration.zero;
@@ -70,6 +88,28 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
   String? _error;
 
   bool get _hasMix => _session.mixedOutputPath != null;
+
+  String? get _resolvedOriginalTrackPath {
+    final candidate = widget.originalTrackPath ?? _session.originalTrackPath;
+    if (candidate == null || candidate.trim().isEmpty) return null;
+    return candidate.trim();
+  }
+
+  bool get _isPartialTake {
+    final total = widget.songDuration;
+    if (total == null || total <= Duration.zero) return false;
+    const tolerance = Duration(seconds: 2);
+    final startedLate = _session.startPosition > tolerance;
+    final endedEarly =
+        (_session.startPosition + _session.duration) < total - tolerance;
+    return startedLate || endedEarly;
+  }
+
+  bool get _showSpanModeSelector =>
+      _resolvedOriginalTrackPath != null &&
+      (_isPartialTake ||
+          widget.songDuration == null ||
+          _session.mixSpanMode == KtvMixSpanMode.fillUnsungWithOriginal);
 
   String? _previewPathFor(KtvTakePreviewKind kind) =>
       kind == KtvTakePreviewKind.mix
@@ -85,6 +125,7 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
     _session = widget.initialSession;
     _voiceVolume = 1.0;
     _backingVolume = _session.backingVolume;
+    _spanMode = _session.mixSpanMode;
     _previewKind = _hasMix ? KtvTakePreviewKind.mix : KtvTakePreviewKind.voice;
     _previewDuration = _session.duration;
     // Takes exported before peak measurement existed get their verdict
@@ -224,8 +265,15 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
       _error = null;
     });
     try {
+      final resolvedOriginal = _resolvedOriginalTrackPath;
+      final exportSession = _session.copyWith(
+        mixSpanMode: resolvedOriginal == null
+            ? KtvMixSpanMode.recordedOnly
+            : _spanMode,
+        originalTrackPath: resolvedOriginal,
+      );
       final exported = await widget.recordingService.exportMix(
-        _session,
+        exportSession,
         voiceVolume: _voiceVolume,
         backingVolume: _backingVolume,
         policy: _policy,
@@ -241,6 +289,27 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
       setState(() {
         _exporting = false;
         _error = error.toString();
+      });
+    }
+  }
+
+  Future<void> _discardTake() async {
+    final onDiscard = widget.onDiscardTake;
+    if (onDiscard == null || _discarding || _exporting) return;
+    setState(() {
+      _discarding = true;
+      _error = null;
+    });
+    try {
+      await widget.previewService.stop();
+      await onDiscard(_session);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _discarding = false;
+        _error = '舍弃录音失败：$error';
       });
     }
   }
@@ -296,6 +365,15 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
                 '人声 stem（${formatRecordingTime(_session.duration)}）',
                 style: Theme.of(context).textTheme.labelLarge,
               ),
+              if (_isPartialTake) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  '已录制 ${formatRecordingTime(_session.duration)} / 歌曲总长 ${formatRecordingTime(widget.songDuration!)}，可直接保留已唱片段，或导出时用原唱填充未唱部分。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
               const SizedBox(height: AppSpacing.xs),
               SelectableText(
                 _session.micStemPath,
@@ -427,6 +505,34 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
                     ? null
                     : (value) => setState(() => _backingVolume = value),
               ),
+              if (_showSpanModeSelector) ...[
+                const SizedBox(height: AppSpacing.sm),
+                KtvControlLabel(
+                  title: '未唱部分处理',
+                  value: _spanMode == KtvMixSpanMode.fillUnsungWithOriginal
+                      ? '用原唱填充'
+                      : '仅保留已唱',
+                ),
+                SegmentedButton<KtvMixSpanMode>(
+                  key: KtvTakeResultSheet.spanModeKey,
+                  segments: const [
+                    ButtonSegment(
+                      value: KtvMixSpanMode.recordedOnly,
+                      label: Text('仅保留已唱片段'),
+                    ),
+                    ButtonSegment(
+                      value: KtvMixSpanMode.fillUnsungWithOriginal,
+                      label: Text('用原唱填充未唱部分'),
+                    ),
+                  ],
+                  selected: {_spanMode},
+                  onSelectionChanged: _exporting
+                      ? null
+                      : (selection) {
+                          setState(() => _spanMode = selection.first);
+                        },
+                ),
+              ],
               const SizedBox(height: AppSpacing.sm),
               KtvControlLabel(
                 title: '导出保护',
@@ -462,7 +568,8 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
               ],
               const SizedBox(height: AppSpacing.lg),
               FilledButton.icon(
-                onPressed: !_session.alignmentReliable || _exporting
+                onPressed:
+                    !_session.alignmentReliable || _exporting || _discarding
                     ? null
                     : _exportMix,
                 icon: _exporting
@@ -471,6 +578,45 @@ class _KtvTakeResultSheetState extends State<KtvTakeResultSheet> {
                 label: Text(
                   _session.mixedOutputPath == null ? '导出 WAV 混音' : '重新导出混音',
                 ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: [
+                  if (widget.onDiscardTake != null) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('ktv-result-discard-button'),
+                        onPressed: _exporting || _discarding
+                            ? null
+                            : _discardTake,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.errorText,
+                          side: BorderSide(
+                            color: AppColors.errorText.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        icon: _discarding
+                            ? const AppButtonSpinner()
+                            : const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 18,
+                              ),
+                        label: const Text('舍弃本次录音'),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('ktv-result-keep-button'),
+                      onPressed: _exporting || _discarding
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: const Text('保留到演唱历史'),
+                    ),
+                  ),
+                ],
               ),
               if (_session.mixPeakStats != null) ...[
                 const SizedBox(height: AppSpacing.sm),

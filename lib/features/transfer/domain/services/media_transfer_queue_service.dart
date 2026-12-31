@@ -9,7 +9,11 @@ abstract class MediaTransferQueueService {
 
   Future<void> initialize();
 
-  Future<void> enqueueDownloads(List<RemoteAudioTrack> tracks);
+  Future<void> enqueueDownloads(
+    List<RemoteAudioTrack> tracks, {
+    bool includeLyrics = true,
+    bool includeArtwork = true,
+  });
 
   Future<void> enqueueUploads(List<String> sourcePaths);
 

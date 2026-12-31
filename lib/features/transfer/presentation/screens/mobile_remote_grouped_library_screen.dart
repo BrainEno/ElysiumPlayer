@@ -18,6 +18,7 @@ import '../../domain/services/media_hub_client_service.dart';
 import '../../domain/services/media_transfer_queue_service.dart';
 import '../widgets/remote_library_semantics.dart';
 import '../widgets/remote_media_artwork.dart';
+import '../widgets/remote_track_download.dart';
 import '../widgets/transfer_list_states.dart';
 import 'remote_catalog_utils.dart';
 
@@ -236,7 +237,13 @@ class _MobileRemoteGroupedLibraryScreenState
       return;
     }
     try {
-      await _queue.enqueueDownloads(pending);
+      final options = await promptRemoteDownloadOptions(context, pending);
+      if (options == null || !mounted) return;
+      await _queue.enqueueDownloads(
+        pending,
+        includeLyrics: options.includeLyrics,
+        includeArtwork: options.includeArtwork,
+      );
       await _queue.resume();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -389,6 +396,7 @@ class _MobileRemoteGroupedLibraryScreenState
       appBar: AppBar(
         backgroundColor: AppColors.bgBase,
         automaticallyImplyLeading: false,
+        leading: Navigator.of(context).canPop() ? const BackButton() : null,
         title: Text(_title),
         actions: [
           IconButton(

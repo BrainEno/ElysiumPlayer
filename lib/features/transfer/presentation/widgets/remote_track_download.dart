@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../domain/models/media_transfer_queue.dart';
+import '../../domain/models/remote_audio_track.dart';
 import 'remote_library_semantics.dart';
 
 /// Where one desktop song stands on the phone, worked out once for the
@@ -149,4 +150,80 @@ class RemoteTrackDownload {
   @override
   String toString() =>
       'RemoteTrackDownload($state, fraction: $fraction, error: $error)';
+}
+
+/// Prompts the user to optionally bundle lyrics and album artwork when
+/// downloading desktop tracks that carry them.
+///
+/// Returns `null` if the user cancels. When none of [tracks] have lyrics or
+/// artwork, returns `(includeLyrics: false, includeArtwork: false)` immediately
+/// without interrupting the download.
+Future<({bool includeLyrics, bool includeArtwork})?>
+promptRemoteDownloadOptions(
+  BuildContext context,
+  List<RemoteAudioTrack> tracks,
+) async {
+  final lyricsCount = tracks.where((t) => t.hasLyrics).length;
+  final artworkCount = tracks.where((t) => t.hasArtwork).length;
+  if (lyricsCount == 0 && artworkCount == 0) {
+    return (includeLyrics: false, includeArtwork: false);
+  }
+
+  var includeLyrics = lyricsCount > 0;
+  var includeArtwork = artworkCount > 0;
+
+  return showDialog<({bool includeLyrics, bool includeArtwork})>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setDialogState) {
+        final isSingle = tracks.length == 1;
+        return AlertDialog(
+          title: Text(isSingle ? '一并下载附带内容？' : '下载附带歌词与封面？'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isSingle
+                    ? '电脑端这首歌已包含以下内容，是否一起下载到手机？'
+                    : '所选 ${tracks.length} 首歌曲中有部分在电脑端已配好歌词或封面，是否一并下载？',
+              ),
+              const SizedBox(height: 12),
+              if (lyricsCount > 0)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: includeLyrics,
+                  onChanged: (value) =>
+                      setDialogState(() => includeLyrics = value ?? false),
+                  title: const Text('同时下载歌词'),
+                  subtitle: isSingle ? null : Text('$lyricsCount 首有歌词'),
+                ),
+              if (artworkCount > 0)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: includeArtwork,
+                  onChanged: (value) =>
+                      setDialogState(() => includeArtwork = value ?? false),
+                  title: const Text('同时下载专辑封面'),
+                  subtitle: isSingle ? null : Text('$artworkCount 首有封面'),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(null),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop((
+                includeLyrics: includeLyrics,
+                includeArtwork: includeArtwork,
+              )),
+              child: const Text('开始下载'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }

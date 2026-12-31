@@ -143,7 +143,7 @@ class _ChromeLayout extends StatelessWidget {
     );
   }
 
-  Widget? _playerBarFor(String? routeName) =>
+  Widget? _mobilePlayerBarFor(String? routeName) =>
       routeName == Routes.nowPlaying ? null : chrome.playerBar;
 
   Widget _mobile(BuildContext context, String? routeName, bool immersive) {
@@ -154,7 +154,7 @@ class _ChromeLayout extends StatelessWidget {
     // transport — so the mini player would only repeat it (D-041).
     final playerBar = destination == MobileDestination.listen
         ? null
-        : _playerBarFor(routeName);
+        : _mobilePlayerBarFor(routeName);
     final showPlayerBar = showChrome && playerBar != null;
     final showNavigation = showChrome && destination != null;
     // Only the lowest piece keeps the home-indicator inset. The pages and the
@@ -213,7 +213,9 @@ class _ChromeLayout extends StatelessWidget {
 
   Widget _desktop(BuildContext context, String? routeName, bool immersive) {
     final destination = destinationForRoute(routeName);
-    final playerBar = _playerBarFor(routeName);
+    // Keep the unified desktop player bar persistent across all sub-pages
+    // including Now Playing / Lyrics so transport controls never shift.
+    final playerBar = chrome.playerBar;
     final queueBar = chrome.queueBar;
     final content = Column(
       children: [

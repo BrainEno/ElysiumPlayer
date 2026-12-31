@@ -119,6 +119,11 @@ class PlayerBarQueueToggle extends StatelessWidget {
         child: TextButton.icon(
           key: toggleKey,
           onPressed: onToggle,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
           icon: Icon(
             expanded
                 ? Icons.keyboard_arrow_down_rounded

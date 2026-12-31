@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -53,6 +54,7 @@ class _LocalArtistAlbumBrowserScreenState
   String? _error;
   String? _selectedArtist;
   String? _selectedAlbumKey;
+  StreamSubscription<int>? _metadataSubscription;
 
   @override
   void initState() {
@@ -61,7 +63,16 @@ class _LocalArtistAlbumBrowserScreenState
     _library = dependencies.libraryRepository;
     _metadata = dependencies.metadataRepository;
     _session = dependencies.playbackSession;
+    _metadataSubscription = localMediaMetadataChangesOf(_metadata).listen((_) {
+      unawaited(_reload());
+    });
     _reload();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_metadataSubscription?.cancel());
+    super.dispose();
   }
 
   @override

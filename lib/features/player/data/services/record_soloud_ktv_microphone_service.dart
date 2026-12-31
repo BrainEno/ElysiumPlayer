@@ -37,6 +37,7 @@ class RecordSoloudKtvMicrophoneService implements KtvMicrophoneService {
   SoundHandle? _monitorHandle;
   KtvMicrophoneState _state = const KtvMicrophoneState();
   int _lastLevelUpdateMs = 0;
+  int _lastMonitorDropLogMs = -5000;
   bool _initializedSoloud = false;
   Future<void>? _preferenceLoadFuture;
 
@@ -215,7 +216,7 @@ class RecordSoloudKtvMicrophoneService implements KtvMicrophoneService {
       final monitorSource = _soloud.setBufferStream(
         bufferingType: BufferingType.released,
         bufferingTimeNeeds: 0.02,
-        maxBufferSizeDuration: const Duration(milliseconds: 250),
+        maxBufferSizeDuration: const Duration(seconds: 2),
         sampleRate: _sampleRate,
         channels: Channels.mono,
         format: BufferType.s16le,
@@ -329,8 +330,15 @@ class RecordSoloudKtvMicrophoneService implements KtvMicrophoneService {
       try {
         _soloud.addAudioDataStream(source, output);
       } catch (error) {
-        _handleInputError(error, StackTrace.current);
-        return;
+        // Live monitor playback must never abort raw PCM capture or KTV
+        // recording: CoreAudio mic/speaker clock drift can temporarily fill
+        // SoLoud's ring buffer, in which case dropping the monitor chunk keeps
+        // the WAV recording uninterrupted.
+        final dropMs = _levelClock.elapsedMilliseconds;
+        if (dropMs - _lastMonitorDropLogMs >= 5000) {
+          _lastMonitorDropLogMs = dropMs;
+          bestEffortSync(_logTag, '跳过溢出的返听帧', () => throw error);
+        }
       }
     }
 

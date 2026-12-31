@@ -27,6 +27,7 @@ class PlaybackQueuePanel extends StatefulWidget {
   final double height;
   final bool allowClearAll;
   final bool showBorder;
+  final VoidCallback? onClose;
 
   const PlaybackQueuePanel({
     super.key,
@@ -37,6 +38,7 @@ class PlaybackQueuePanel extends StatefulWidget {
     this.height = 360,
     this.allowClearAll = false,
     this.showBorder = true,
+    this.onClose,
   });
 
   @override
@@ -173,6 +175,7 @@ class _PlaybackQueuePanelState extends State<PlaybackQueuePanel> {
             onClearAll: state.queue.isNotEmpty && widget.allowClearAll
                 ? () => _clearWithUndo(context, state, keepCurrent: false)
                 : null,
+            onClose: widget.onClose,
           ),
           Divider(height: 1, color: AppColors.borderMuted),
           Expanded(
@@ -349,6 +352,7 @@ class _QueueHeader extends StatelessWidget {
   final VoidCallback? onSaveQueue;
   final VoidCallback? onClearUpcoming;
   final VoidCallback? onClearAll;
+  final VoidCallback? onClose;
 
   const _QueueHeader({
     required this.session,
@@ -361,6 +365,7 @@ class _QueueHeader extends StatelessWidget {
     required this.onSaveQueue,
     required this.onClearUpcoming,
     required this.onClearAll,
+    this.onClose,
   });
 
   @override
@@ -411,6 +416,15 @@ class _QueueHeader extends StatelessWidget {
                 sessionState: state,
                 compact: true,
               ),
+              if (onClose != null)
+                IconButton(
+                  key: const ValueKey('queue-panel:close'),
+                  tooltip: '关闭播放队列',
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close_rounded),
+                  iconSize: 20,
+                  visualDensity: VisualDensity.compact,
+                ),
             ],
           ),
           Row(

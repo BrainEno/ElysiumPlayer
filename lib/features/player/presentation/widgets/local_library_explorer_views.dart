@@ -103,88 +103,94 @@ class LocalLibraryExplorerList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final layout = AppResponsive.of(context);
-    return ListView.separated(
-      padding: EdgeInsets.symmetric(
-        horizontal: layout.isCompact ? AppSpacing.sm : layout.pageGutter,
-        vertical: AppSpacing.sm,
-      ),
-      itemCount: songs.length,
-      separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
-      itemBuilder: (context, index) {
-        final song = songs[index];
-        final unpair = onUnpair;
-        final playNext = onPlayNext;
-        final addToPlaylist = onAddToPlaylist;
-        final menu = _SongMenuCallbacks(
-          onPlayNext: playNext == null ? null : () => playNext(song),
-          onEnqueue: () => onEnqueue(song),
-          onAddToPlaylist: addToPlaylist == null
-              ? null
-              : () => addToPlaylist(song),
-          onEdit: () => onEdit(song),
-          onLyrics: () => onLyrics(song),
-          onUnpair: unpair == null ? null : () => unpair(song),
-          onRelink: () => onRelink(song),
-          onRemove: () => onRemove(song),
-        );
-        final songMenu = _SongMenu(
-          song: song,
-          onPlayNext: menu.onPlayNext,
-          onEnqueue: menu.onEnqueue,
-          onAddToPlaylist: menu.onAddToPlaylist,
-          onEdit: menu.onEdit,
-          onLyrics: menu.onLyrics,
-          onUnpair: menu.onUnpair,
-          onRelink: menu.onRelink,
-          onRemove: menu.onRemove,
-        );
-        final Widget trailing =
-            !layout.isCompact && song.playable && menu.onAddToPlaylist != null
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    key: ValueKey(
-                      'library-song-add-to-playlist:${song.entry.sourcePath}',
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final layout = AppResponsive.fromConstraints(constraints);
+        return ListView.separated(
+          padding: EdgeInsets.symmetric(
+            horizontal: layout.isCompact ? AppSpacing.sm : layout.pageGutter,
+            vertical: AppSpacing.sm,
+          ),
+          itemCount: songs.length,
+          separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.xs),
+          itemBuilder: (context, index) {
+            final song = songs[index];
+            final unpair = onUnpair;
+            final playNext = onPlayNext;
+            final addToPlaylist = onAddToPlaylist;
+            final menu = _SongMenuCallbacks(
+              onPlayNext: playNext == null ? null : () => playNext(song),
+              onEnqueue: () => onEnqueue(song),
+              onAddToPlaylist: addToPlaylist == null
+                  ? null
+                  : () => addToPlaylist(song),
+              onEdit: () => onEdit(song),
+              onLyrics: () => onLyrics(song),
+              onUnpair: unpair == null ? null : () => unpair(song),
+              onRelink: () => onRelink(song),
+              onRemove: () => onRemove(song),
+            );
+            final songMenu = _SongMenu(
+              song: song,
+              onPlayNext: menu.onPlayNext,
+              onEnqueue: menu.onEnqueue,
+              onAddToPlaylist: menu.onAddToPlaylist,
+              onEdit: menu.onEdit,
+              onLyrics: menu.onLyrics,
+              onUnpair: menu.onUnpair,
+              onRelink: menu.onRelink,
+              onRemove: menu.onRemove,
+            );
+            final Widget trailing =
+                !layout.isCompact &&
+                    song.playable &&
+                    menu.onAddToPlaylist != null
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: ValueKey(
+                          'library-song-add-to-playlist:${song.entry.sourcePath}',
+                        ),
+                        tooltip: '添加到歌单',
+                        onPressed: menu.onAddToPlaylist,
+                        icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                      ),
+                      songMenu,
+                    ],
+                  )
+                : songMenu;
+            return AppSongRow(
+              key: ValueKey('library-song:${song.entry.sourcePath}'),
+              title: song.title,
+              subtitle: song.secondary,
+              unavailable: !song.playable,
+              unavailableLabel: '文件不可用 · 引用仍保留',
+              artwork: song.playable
+                  ? AppArtwork(
+                      path: song.artworkPath,
+                      borderRadius: AppArtwork.rowRadius,
+                    )
+                  : AppArtwork.missing(
+                      path: song.artworkPath,
+                      borderRadius: AppArtwork.rowRadius,
                     ),
-                    tooltip: '添加到歌单',
-                    onPressed: menu.onAddToPlaylist,
-                    icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                  ),
-                  songMenu,
-                ],
-              )
-            : songMenu;
-        return AppSongRow(
-          key: ValueKey('library-song:${song.entry.sourcePath}'),
-          title: song.title,
-          subtitle: song.secondary,
-          unavailable: !song.playable,
-          unavailableLabel: '文件不可用 · 引用仍保留',
-          artwork: song.playable
-              ? AppArtwork(
-                  path: song.artworkPath,
-                  borderRadius: AppArtwork.rowRadius,
-                )
-              : AppArtwork.missing(
-                  path: song.artworkPath,
-                  borderRadius: AppArtwork.rowRadius,
-                ),
-          badges: [
-            if (song.hasLyrics)
-              const AppSongRowBadge(icon: Icons.lyrics_rounded),
-            if (song.hasUserOverride)
-              const AppSongRowBadge(icon: Icons.edit_note_rounded),
-          ],
-          playback: song.playable
-              ? nowPlaying.playbackForPath(song.entry.sourcePath)
-              : AppSongRowPlayback.none,
-          onTap: () => onPlay(song),
-          semanticLabel: _songLabel(song),
-          semanticHint: LocalLibrarySemantics.playHint,
-          semanticActions: _songActions(song, menu),
-          trailing: trailing,
+              badges: [
+                if (song.hasLyrics)
+                  const AppSongRowBadge(icon: Icons.lyrics_rounded),
+                if (song.hasUserOverride)
+                  const AppSongRowBadge(icon: Icons.edit_note_rounded),
+              ],
+              playback: song.playable
+                  ? nowPlaying.playbackForPath(song.entry.sourcePath)
+                  : AppSongRowPlayback.none,
+              onTap: () => onPlay(song),
+              semanticLabel: _songLabel(song),
+              semanticHint: LocalLibrarySemantics.playHint,
+              semanticActions: _songActions(song, menu),
+              trailing: trailing,
+            );
+          },
         );
       },
     );

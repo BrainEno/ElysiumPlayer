@@ -244,6 +244,7 @@ class _MobileDownloadManagerScreenState
       backgroundColor: AppColors.bgBase,
       appBar: AppBar(
         automaticallyImplyLeading: false,
+        leading: Navigator.of(context).canPop() ? const BackButton() : null,
         backgroundColor: AppColors.bgBase,
         title: const Text('下载'),
         actions: [

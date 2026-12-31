@@ -137,7 +137,11 @@ class FileMediaTransferQueueService implements MediaTransferQueueService {
   }
 
   @override
-  Future<void> enqueueDownloads(List<RemoteAudioTrack> tracks) async {
+  Future<void> enqueueDownloads(
+    List<RemoteAudioTrack> tracks, {
+    bool includeLyrics = true,
+    bool includeArtwork = true,
+  }) async {
     await _ensureInitialized();
     if (tracks.isEmpty) return;
     final now = DateTime.now();
@@ -155,6 +159,8 @@ class FileMediaTransferQueueService implements MediaTransferQueueService {
             status: MediaTransferQueueStatus.queued,
             updatedAt: now,
             bytesTransferred: 0,
+            includeLyrics: includeLyrics,
+            includeArtwork: includeArtwork,
             clearError: true,
             clearDestinationPath: true,
           );
@@ -173,6 +179,8 @@ class FileMediaTransferQueueService implements MediaTransferQueueService {
           updatedAt: now,
           remoteTrack: track,
           totalBytes: track.byteLength > 0 ? track.byteLength : null,
+          includeLyrics: includeLyrics,
+          includeArtwork: includeArtwork,
         ),
       );
     }
@@ -267,9 +275,12 @@ class FileMediaTransferQueueService implements MediaTransferQueueService {
       if (initial.direction == MediaTransferDirection.downloadFromDesktop) {
         final track = initial.remoteTrack;
         if (track == null) throw StateError('下载任务缺少远程歌曲信息');
-        result = await transfers.downloadRemoteTracks([
-          track,
-        ], onProgress: (progress) => _applyProgress(initial.id, progress));
+        result = await transfers.downloadRemoteTracks(
+          [track],
+          onProgress: (progress) => _applyProgress(initial.id, progress),
+          includeLyrics: initial.includeLyrics,
+          includeArtwork: initial.includeArtwork,
+        );
       } else {
         final path = initial.sourcePath;
         if (path == null || path.isEmpty) {

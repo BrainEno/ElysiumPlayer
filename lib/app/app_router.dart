@@ -10,6 +10,7 @@ import '../features/import/presentation/screens/transcription_ready_import_scree
 import '../features/lyrics/presentation/screens/lyric_editor_screen.dart';
 import '../features/lyrics/presentation/screens/review_inbox_screen.dart';
 import '../features/player/domain/models/play_history.dart';
+import '../features/player/presentation/playback_screen_dependencies.dart';
 import '../features/player/presentation/screens/listen_home_screen.dart';
 import '../features/player/presentation/screens/local_music_library_shell.dart';
 import '../features/player/presentation/screens/mobile_lyrics_screen.dart';
@@ -149,9 +150,13 @@ class AppRouter {
         return _fadeRoute(screen, settings);
 
       case Routes.nowPlaying:
+        final args = settings.arguments is NowPlayingRouteArgs
+            ? settings.arguments as NowPlayingRouteArgs
+            : const NowPlayingRouteArgs();
         return _fadeRoute(
           NowPlayingScreen(
             dependencies: assembleNowPlayingDependencies(services),
+            initialShowLyrics: args.showLyrics,
           ),
           settings,
         );

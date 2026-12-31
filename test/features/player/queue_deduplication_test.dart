@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyric_forge_ktv/features/player/data/services/default_playback_session_service.dart';
@@ -102,6 +103,49 @@ void main() {
       expect(session.canUndoQueueChange, isFalse);
     },
   );
+
+  test(
+    'DefaultPlaybackSessionService deduplicates identical local audio files by SHA-256 while preserving distinct versions with the same title',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp('queue_hash_test_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final fileA = File('${tempDir.path}/song_original.mp3');
+      final fileACopy = File('${tempDir.path}/song_copy.mp3');
+      final fileBVersion = File('${tempDir.path}/song_live.mp3');
+      await fileA.writeAsBytes(List<int>.generate(256, (i) => i % 251));
+      await fileACopy.writeAsBytes(List<int>.generate(256, (i) => i % 251));
+      await fileBVersion.writeAsBytes(
+        List<int>.generate(256, (i) => (i * 7 + 3) % 251),
+      );
+
+      final audio = _FakeAudioPlayer();
+      final session = DefaultPlaybackSessionService(audio);
+      addTearDown(() async {
+        await session.dispose();
+        await audio.close();
+      });
+
+      PlaybackItem track(String id, String path) => PlaybackItem(
+        id: id,
+        title: '你說之後會找我',
+        audioAsset: AudioAsset(originalPath: path, format: 'mp3'),
+      );
+
+      await session.playItem(track('orig', fileA.path));
+      await session.enqueue(track('copy', fileACopy.path));
+      await session.enqueue(track('live', fileBVersion.path));
+
+      expect(session.currentState.queue.map((e) => e.id).toList(), [
+        'orig',
+        'live',
+      ]);
+    },
+  );
 }
 
 class _FakeAudioPlayer implements AudioPlayerService {
@@ -117,6 +161,15 @@ class _FakeAudioPlayer implements AudioPlayerService {
 
   @override
   Stream<Duration> get positionStream => const Stream.empty();
+
+  @override
+  Future<void> loadProjectAudio({
+    required AudioAsset audioAsset,
+    AudioSourceType preferredSource = AudioSourceType.original,
+  }) async {
+    _state = _state.copyWith(currentSource: preferredSource);
+    _controller.add(_state);
+  }
 
   @override
   Future<void> loadAudioUri({

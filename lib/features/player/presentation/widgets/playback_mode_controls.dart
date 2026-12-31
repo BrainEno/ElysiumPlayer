@@ -85,3 +85,96 @@ class PlaybackModeControls extends StatelessWidget {
     );
   }
 }
+
+/// Single-icon cycle button for compact bars:
+/// 顺序播放 -> 列表循环 -> 单曲循环 -> 随机播放 -> 顺序播放.
+class CompactPlaybackModeButton extends StatelessWidget {
+  final PlaybackSessionService session;
+  final PlaybackSessionState? sessionState;
+  final double? iconSize;
+  final double? buttonSize;
+
+  const CompactPlaybackModeButton({
+    super.key,
+    required this.session,
+    this.sessionState,
+    this.iconSize,
+    this.buttonSize,
+  });
+
+  Future<void> _cycle(PlaybackSessionState state) async {
+    if (state.shuffleEnabled) {
+      await session.setShuffleEnabled(false);
+      await session.setRepeatMode(PlaybackRepeatMode.off);
+      return;
+    }
+    switch (state.repeatMode) {
+      case PlaybackRepeatMode.off:
+        await session.setRepeatMode(PlaybackRepeatMode.all);
+        return;
+      case PlaybackRepeatMode.all:
+        await session.setRepeatMode(PlaybackRepeatMode.one);
+        return;
+      case PlaybackRepeatMode.one:
+        await session.setRepeatMode(PlaybackRepeatMode.all);
+        await session.setShuffleEnabled(true);
+        return;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provided = sessionState;
+    if (provided != null) return _buildForState(context, provided);
+    return StreamBuilder<PlaybackSessionState>(
+      stream: session.stateStream,
+      initialData: session.currentState,
+      builder: (context, snapshot) =>
+          _buildForState(context, snapshot.data ?? session.currentState),
+    );
+  }
+
+  Widget _buildForState(BuildContext context, PlaybackSessionState state) {
+    final activeColor = Theme.of(context).colorScheme.primary;
+    final inactiveColor = AppColors.textTertiary;
+
+    final IconData icon;
+    final String tooltip;
+    final Color color;
+    if (state.shuffleEnabled) {
+      icon = Icons.shuffle_rounded;
+      tooltip = '随机播放 · 点击切换顺序播放';
+      color = activeColor;
+    } else if (state.repeatMode == PlaybackRepeatMode.one) {
+      icon = Icons.repeat_one_rounded;
+      tooltip = '单曲循环 · 点击切换随机播放';
+      color = activeColor;
+    } else if (state.repeatMode == PlaybackRepeatMode.all) {
+      icon = Icons.repeat_rounded;
+      tooltip = '列表循环 · 点击切换单曲循环';
+      color = activeColor;
+    } else {
+      icon = Icons.repeat_rounded;
+      tooltip = '顺序播放 · 点击切换列表循环';
+      color = inactiveColor;
+    }
+
+    final fixedStyle = buttonSize == null
+        ? null
+        : IconButton.styleFrom(
+            minimumSize: Size.square(buttonSize!),
+            fixedSize: Size.square(buttonSize!),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          );
+    return IconButton(
+      key: const ValueKey('playback-mode:compact-cycle'),
+      visualDensity: buttonSize == null ? VisualDensity.compact : null,
+      style: fixedStyle,
+      tooltip: tooltip,
+      color: color,
+      onPressed: state.currentItem == null ? null : () => _cycle(state),
+      icon: Icon(icon, size: iconSize),
+    );
+  }
+}

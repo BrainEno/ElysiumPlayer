@@ -10,11 +10,13 @@ import '../../domain/models/remote_project.dart';
 import '../../domain/services/media_hub_client_service.dart';
 import '../../domain/services/media_hub_discovery_service.dart';
 import 'media_hub_tls_identity_store.dart';
+import 'udp_media_hub_discovery_service.dart';
 
 typedef MediaHubConnectionResolvedCallback =
     FutureOr<void> Function(MediaHubConnection connection);
 
-class HttpMediaHubClientService implements MediaHubClientService {
+class HttpMediaHubClientService
+    implements MediaHubClientService, PairingCodeMediaHubClient {
   final HttpClient _httpClient;
   final MediaHubDiscoveryService? discoveryService;
   final MediaHubConnectionResolvedCallback? onConnectionResolved;
@@ -50,6 +52,97 @@ class HttpMediaHubClientService implements MediaHubClientService {
     final connection = MediaHubConnection.fromPairingUri(pairingUri);
     await connectTo(connection);
     return _connection ?? connection;
+  }
+
+  /// Pairs with a desktop Media Hub on the same LAN using its 6-digit code.
+  ///
+  /// Discovers active desktops via UDP `pair_discover` (carrying only
+  /// non-secret host, port, and TLS fingerprint), then exchanges the 6-digit
+  /// code over certificate-pinned HTTPS `POST /v1/pair`.
+  @override
+  Future<MediaHubConnection> connectWithPairingCode({
+    required String code,
+    UdpMediaHubDiscoveryService? pairingDiscovery,
+  }) async {
+    final normalized = code.replaceAll(RegExp(r'\s+'), '');
+    if (!RegExp(r'^\d{6}$').hasMatch(normalized)) {
+      throw const MediaHubClientException('请输入 6 位数字配对码。');
+    }
+
+    final discovery =
+        pairingDiscovery ??
+        (discoveryService is UdpMediaHubDiscoveryService
+            ? discoveryService as UdpMediaHubDiscoveryService
+            : UdpMediaHubDiscoveryService());
+    final candidates = await discovery.discoverPairingCandidates();
+    if (candidates.isEmpty) {
+      throw const MediaHubClientException(
+        '未在局域网发现已开启传输服务的电脑，请确认电脑端已启动服务且与手机在同一网络。',
+      );
+    }
+
+    MediaHubClientException? lastError;
+    for (final candidate in candidates) {
+      _pinnedTlsFingerprints[_pinKey(candidate.host, candidate.port)] =
+          candidate.tlsFingerprint.toLowerCase();
+      final uri = Uri(
+        scheme: 'https',
+        host: candidate.host,
+        port: candidate.port,
+        path: '/v1/pair',
+      );
+
+      try {
+        final request = await _httpClient.postUrl(uri);
+        request.headers.contentType = ContentType.json;
+        final payload = utf8.encode(jsonEncode({'code': normalized}));
+        request.contentLength = payload.length;
+        request.add(payload);
+        final response = await request.close();
+        final body = await utf8.decoder.bind(response).join();
+
+        if (response.statusCode == HttpStatus.ok) {
+          final decoded = jsonDecode(body);
+          if (decoded is! Map<String, dynamic>) {
+            throw const MediaHubClientException('桌面端返回了无效的配对响应。');
+          }
+          final connection = MediaHubConnection.fromJson({
+            ...decoded,
+            'host': candidate.host,
+            'port': candidate.port,
+            'tlsFingerprint': candidate.tlsFingerprint,
+          });
+          await _connectExact(connection);
+          return connection;
+        }
+
+        if (response.statusCode == HttpStatus.tooManyRequests) {
+          lastError = const MediaHubClientException(
+            '输错次数过多，配对已暂时锁定，请在电脑端刷新或重新开启传输服务。',
+          );
+          break;
+        }
+        if (response.statusCode == HttpStatus.gone) {
+          lastError = const MediaHubClientException(
+            '配对码已过期，请在电脑端重新开启传输服务获取新配对码。',
+          );
+          continue;
+        }
+        if (response.statusCode == HttpStatus.unauthorized) {
+          lastError = const MediaHubClientException('6 位配对码不正确，请核对电脑端显示的数字。');
+          continue;
+        }
+        lastError = MediaHubClientException('配对失败，HTTP ${response.statusCode}');
+      } catch (error) {
+        if (error is MediaHubClientException) {
+          lastError = error;
+        } else {
+          lastError = MediaHubClientException('配对连接失败: $error');
+        }
+      }
+    }
+
+    throw lastError ?? const MediaHubClientException('6 位配对码验证失败，请重试或改用扫码配对。');
   }
 
   @override

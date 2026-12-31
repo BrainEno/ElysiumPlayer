@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'app_appearance.dart';
@@ -32,6 +36,10 @@ class AppAppearanceHost extends StatefulWidget {
 }
 
 class _AppAppearanceHostState extends State<AppAppearanceHost> {
+  static const MethodChannel _windowAppearanceChannel = MethodChannel(
+    'lyric_forge/window_appearance',
+  );
+
   late AppThemeVariant _variant;
 
   @override
@@ -39,6 +47,7 @@ class _AppAppearanceHostState extends State<AppAppearanceHost> {
     super.initState();
     _variant = widget.controller.variant;
     AppColors.usePalette(_variant.palette);
+    _syncNativeWindowAppearance(_variant);
     widget.controller.addListener(_onChanged);
   }
 
@@ -52,6 +61,7 @@ class _AppAppearanceHostState extends State<AppAppearanceHost> {
       if (next != _variant) {
         _variant = next;
         AppColors.usePalette(next.palette);
+        _syncNativeWindowAppearance(next);
         rebuildAllBelow(context);
       }
     }
@@ -63,10 +73,29 @@ class _AppAppearanceHostState extends State<AppAppearanceHost> {
     super.dispose();
   }
 
+  void _syncNativeWindowAppearance(AppThemeVariant variant) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    final isDark = variant.palette.brightness == Brightness.dark;
+    unawaited(_invokeWindowAppearance(isDark));
+  }
+
+  Future<void> _invokeWindowAppearance(bool isDark) async {
+    try {
+      await _windowAppearanceChannel.invokeMethod<void>('setAppearance', {
+        'dark': isDark,
+      });
+    } on MissingPluginException catch (error) {
+      debugPrint('Window appearance channel unavailable: $error');
+    } on PlatformException catch (error) {
+      debugPrint('Failed to sync macOS window appearance: $error');
+    }
+  }
+
   void _onChanged() {
     final next = widget.controller.variant;
     if (next == _variant) return;
     AppColors.usePalette(next.palette);
+    _syncNativeWindowAppearance(next);
     setState(() => _variant = next);
     rebuildAllBelow(context);
   }

@@ -23,6 +23,43 @@ int? fullscreenKtvCurrentLyricIndex(
   return 0;
 }
 
+/// Returns the number of lit lead-in countdown dots (3, 2, or 1) during the
+/// final 3 seconds before vocal entry (song intro or after a >= 4 s
+/// instrumental interlude), or 0 when no countdown is active.
+int ktvLeadInCountdownDots(LyricDocument? document, Duration position) {
+  final lines = document?.lines;
+  if (lines == null || lines.isEmpty || document!.isUntimed) return 0;
+  final offset = document.globalOffset ?? Duration.zero;
+  Duration effectiveStart(LyricLine line) {
+    final shifted = line.startTime + offset;
+    return shifted.isNegative ? Duration.zero : shifted;
+  }
+
+  final firstStart = effectiveStart(lines.first);
+  if (position < firstStart) {
+    final remainingMs = (firstStart - position).inMilliseconds;
+    if (remainingMs > 0 && remainingMs <= 3000) {
+      return ((remainingMs - 1) ~/ 1000) + 1;
+    }
+    return 0;
+  }
+
+  for (var i = 1; i < lines.length; i++) {
+    final nextStart = effectiveStart(lines[i]);
+    if (nextStart <= position) continue;
+    final prevLine = lines[i - 1];
+    final prevEndRaw = prevLine.endTime + offset;
+    final prevEnd = prevEndRaw.isNegative ? Duration.zero : prevEndRaw;
+    final gapMs = (nextStart - prevEnd).inMilliseconds;
+    final remainingMs = (nextStart - position).inMilliseconds;
+    if (gapMs >= 4000 && remainingMs > 0 && remainingMs <= 3000) {
+      return ((remainingMs - 1) ~/ 1000) + 1;
+    }
+    break;
+  }
+  return 0;
+}
+
 class FullscreenKtvLyricStage extends StatelessWidget {
   final LyricDocument? document;
   final Duration position;
@@ -121,6 +158,7 @@ class FullscreenKtvLyricStage extends StatelessWidget {
       height: 1.3,
     );
     final currentStart = current.startTime.inMilliseconds;
+    final leadInDots = ktvLeadInCountdownDots(document, position);
 
     return Center(
       child: ConstrainedBox(
@@ -142,6 +180,11 @@ class FullscreenKtvLyricStage extends StatelessWidget {
                 showSecondary: showSecondary,
               ),
               SizedBox(height: gap),
+              SizedBox(
+                height: 22,
+                child: Center(child: _KtvLeadInDots(activeDots: leadInDots)),
+              ),
+              const SizedBox(height: AppSpacing.sm),
               _AnimatedLyricLine(
                 slot: 'current',
                 line: current,
@@ -258,6 +301,50 @@ class _AnimatedLyricLine extends StatelessWidget {
         ),
       ),
       child: child,
+    );
+  }
+}
+
+/// Classic 3-beat KTV lead-in countdown dots (`● ● ●` -> `● ● ○` -> `● ○ ○`).
+class _KtvLeadInDots extends StatelessWidget {
+  final int activeDots;
+
+  const _KtvLeadInDots({required this.activeDots});
+
+  @override
+  Widget build(BuildContext context) {
+    if (activeDots <= 0) {
+      return const SizedBox.shrink();
+    }
+    final lit = activeDots.clamp(1, 3);
+    return Row(
+      key: const ValueKey('ktv-lead-in-dots'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var index = 0; index < 3; index++) ...[
+          if (index > 0) const SizedBox(width: AppSpacing.sm),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            width: index < lit ? 10 : 8,
+            height: index < lit ? 10 : 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: index < lit
+                  ? AppColors.accent
+                  : AppColors.borderMuted.withValues(alpha: 0.55),
+              boxShadow: index < lit
+                  ? [
+                      BoxShadow(
+                        color: AppColors.accent.withValues(alpha: 0.55),
+                        blurRadius: 8,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

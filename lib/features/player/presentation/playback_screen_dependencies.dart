@@ -6,6 +6,7 @@ import '../../project/domain/repositories/project_repository.dart';
 import '../domain/repositories/local_media_collection_repository.dart';
 import '../domain/repositories/local_media_metadata_repository.dart';
 import '../domain/services/ab_loop_service.dart';
+import '../domain/services/album_cover_search_service.dart';
 import '../domain/services/audio_path_canonicalizer.dart';
 import '../domain/services/audio_player_service.dart';
 import '../domain/services/audio_preview_service.dart';
@@ -16,6 +17,7 @@ import '../domain/services/playback_lyrics_availability.dart';
 import '../domain/services/playback_session_service.dart';
 import '../domain/services/playlist_cover_storage.dart';
 import '../domain/services/sleep_timer_service.dart';
+import 'local_library_dependencies.dart';
 
 /// What the lyric-project player screen needs, decided outside of it.
 ///
@@ -67,6 +69,15 @@ class PlayerScreenDependencies {
       lyricFileImport ?? songLyricsLookup?.importer;
 }
 
+/// Route arguments for [Routes.nowPlaying].
+class NowPlayingRouteArgs {
+  /// Opens Now Playing directly in lyrics mode when true (e.g. tapping the
+  /// player bar's album artwork or lyrics button).
+  final bool showLyrics;
+
+  const NowPlayingRouteArgs({this.showLyrics = false});
+}
+
 /// What the app-scoped Now Playing screen needs.
 ///
 /// Three things travel together: the session drives the transport, the audio
@@ -94,6 +105,19 @@ class NowPlayingDependencies {
   /// Persists custom playlist cover images when creating a playlist from queue.
   final PlaylistCoverStorage? playlistCoverStorage;
 
+  /// Edits song title, artist, album and cover directly from Now Playing.
+  final LocalMediaMetadataRepository? metadataRepository;
+
+  /// Online album cover search service for cover right-click / edit dialog.
+  final AlbumCoverSearchService? albumCoverSearchService;
+
+  /// Lyrics import / online lookup bundle for direct listening lyrics.
+  final LyricsImportDependencies? lyricsImport;
+
+  /// Desktop local AI recognition entry point (creates a lyric project only
+  /// when explicitly requested).
+  final ProjectLyricRetranscriber? lyricRetranscriber;
+
   const NowPlayingDependencies({
     required this.playbackSession,
     required this.audioPlayer,
@@ -103,6 +127,10 @@ class NowPlayingDependencies {
     this.sleepTimer,
     this.abLoop,
     this.playlistCoverStorage,
+    this.metadataRepository,
+    this.albumCoverSearchService,
+    this.lyricsImport,
+    this.lyricRetranscriber,
   });
 }
 

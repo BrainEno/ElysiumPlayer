@@ -265,7 +265,9 @@ void main() {
         'lib/features/player/presentation/screens/immersive_ktv_screen.dart',
       ).readAsStringSync();
       expect(immersive, contains('required this.dependencies'));
-      expect(immersive, contains('KtvRecordingToolbar('));
+      expect(immersive, contains('KtvRecordingToolbar.microphoneButtonKey'));
+      expect(immersive, contains('KtvRecordingToolbar.historyButtonKey'));
+      expect(immersive, contains('KtvRecordingToolbar.recordButtonKey'));
       expect(immersive, contains('KtvTakeHistorySheet('));
     });
 

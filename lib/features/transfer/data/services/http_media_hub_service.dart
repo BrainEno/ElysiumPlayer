@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:uuid/uuid.dart';
 
@@ -9,6 +10,7 @@ import '../../domain/models/shared_audio_track.dart';
 import '../../domain/models/shared_project_package.dart';
 import '../../domain/models/shared_project_summary.dart';
 import '../../domain/services/media_hub_service.dart';
+import '../../domain/services/media_share_catalog.dart';
 import '../../domain/services/project_share_catalog.dart';
 import '../../../../core/diagnostics/app_logger.dart';
 import 'http_media_hub_disk_space_probe.dart';
@@ -26,6 +28,12 @@ class HttpMediaHubService implements MediaHubService {
   static const String _logTag = 'transfer.hub';
 
   static const int preferredPort = 48517;
+  static const Duration defaultPairingCodePeriod = Duration(
+    seconds: mediaHubTotpPeriodSeconds,
+  );
+  static const Duration defaultPairingLockoutDuration = Duration(seconds: 60);
+  static const int maxPairingFailuresPerIp = 5;
+  static const int maxPairingFailuresGlobal = 10;
   static const int defaultMaxIncomingAudioBytes = 2 * 1024 * 1024 * 1024;
   static const Duration defaultIncomingUploadIdleTimeout = Duration(
     seconds: 30,
@@ -52,6 +60,12 @@ class HttpMediaHubService implements MediaHubService {
   /// KTV projects the session can transfer (Slice F of the Media Hub plan).
   /// Read live per request; null keeps the projects endpoints absent.
   final ProjectShareCatalog? projectCatalog;
+
+  /// Optional live library catalog. When provided, `GET /v1/tracks` and
+  /// `GET /v1/health` re-read newly added desktop library songs without
+  /// stopping the session or invalidating the pairing token.
+  final MediaShareCatalog? shareCatalog;
+  Future<void>? _activeCatalogRefresh;
   final int maxIncomingAudioBytes;
   final Duration incomingUploadIdleTimeout;
   final Duration incomingUploadTotalTimeout;
@@ -84,12 +98,93 @@ class HttpMediaHubService implements MediaHubService {
   Map<String, SharedAudioTrack> _tracks = const {};
   MediaHubState _state = const MediaHubState.stopped();
 
+  final Random _secureRandom = Random.secure();
+  List<int>? _pairingTotpSecret;
+  String? _pairingCode;
+  DateTime? _pairingCodeExpiresAt;
+  Timer? _pairingTotpTimer;
+  final Map<String, int> _pairingFailuresByIp = <String, int>{};
+  final Map<String, DateTime> _pairingLockedUntilByIp = <String, DateTime>{};
+  int _pairingFailuresGlobal = 0;
+  String? _discoveryDeviceId;
+  String? _discoveryKey;
+
+  /// Attaches the stable discovery identity so `POST /v1/pair` returns the
+  /// same LAN auto-reconnect credentials as the QR code.
+  void attachDiscoveryIdentity({
+    required String deviceId,
+    required String discoveryKey,
+  }) {
+    _discoveryDeviceId = deviceId.trim().isNotEmpty ? deviceId.trim() : null;
+    _discoveryKey = discoveryKey.trim().isNotEmpty ? discoveryKey.trim() : null;
+  }
+
+  /// Generates a fresh 32-byte CSPRNG TOTP secret and computes the current
+  /// 30-second pairing code. Clears brute-force counters.
+  void _resetPairingCode() {
+    _pairingTotpSecret = List<int>.generate(
+      32,
+      (_) => _secureRandom.nextInt(256),
+      growable: false,
+    );
+    _refreshTotpWindow();
+    _pairingFailuresByIp.clear();
+    _pairingLockedUntilByIp.clear();
+    _pairingFailuresGlobal = 0;
+  }
+
+  /// Recomputes the current 6-digit TOTP code and window expiration.
+  /// Returns true when the code or window rotated.
+  bool _refreshTotpWindow() {
+    final secret = _pairingTotpSecret;
+    if (secret == null) return false;
+    final now = DateTime.now();
+    final nextCode = mediaHubTotpCode(secret: secret, at: now);
+    final nextExpires = mediaHubTotpWindowEnd(at: now);
+    final changed =
+        nextCode != _pairingCode || nextExpires != _pairingCodeExpiresAt;
+    _pairingCode = nextCode;
+    _pairingCodeExpiresAt = nextExpires;
+    return changed;
+  }
+
+  void _startPairingTotpTimer() {
+    _pairingTotpTimer?.cancel();
+    _pairingTotpTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final current = _state.session;
+      if (!_state.isRunning || current == null || _pairingTotpSecret == null) {
+        return;
+      }
+      if (!_refreshTotpWindow()) return;
+      final updated = MediaHubSession(
+        host: current.host,
+        port: current.port,
+        token: current.token,
+        startedAt: current.startedAt,
+        trackCount: current.trackCount,
+        endpoints: current.endpoints,
+        tlsFingerprint: current.tlsFingerprint,
+        deviceId: current.deviceId ?? _discoveryDeviceId,
+        discoveryKey: current.discoveryKey ?? _discoveryKey,
+        pairingCode: _pairingCode,
+        pairingCodeExpiresAt: _pairingCodeExpiresAt,
+      );
+      _emit(MediaHubState(status: MediaHubStatus.running, session: updated));
+    });
+  }
+
+  void _stopPairingTotpTimer() {
+    _pairingTotpTimer?.cancel();
+    _pairingTotpTimer = null;
+  }
+
   HttpMediaHubService({
     Uuid? uuid,
     MediaHubTlsIdentityStore? tlsIdentityStore,
     this.incomingDirectory,
     this.onIncomingFile,
     this.projectCatalog,
+    this.shareCatalog,
     this.maxIncomingAudioBytes = defaultMaxIncomingAudioBytes,
     this.incomingUploadIdleTimeout = defaultIncomingUploadIdleTimeout,
     this.incomingUploadTotalTimeout = defaultIncomingUploadTotalTimeout,
@@ -156,44 +251,14 @@ class HttpMediaHubService implements MediaHubService {
     _emit(const MediaHubState(status: MediaHubStatus.starting));
 
     try {
-      final validated = <String, SharedAudioTrack>{};
-      for (final track in tracks) {
-        if (validated.containsKey(track.id)) {
-          throw MediaHubException('存在重复的曲目 ID: ${track.id}');
-        }
-
-        final file = File(track.localPath);
-        if (!await file.exists()) {
-          throw MediaHubException('音频文件不存在: ${track.title}');
-        }
-
-        String? artworkPath;
-        final requestedArtwork = track.artworkPath?.trim();
-        if (requestedArtwork != null && requestedArtwork.isNotEmpty) {
-          final artwork = File(requestedArtwork);
-          if (await artwork.exists()) artworkPath = artwork.path;
-        }
-
-        final actualLength = await file.length();
-        validated[track.id] = SharedAudioTrack(
-          id: track.id,
-          title: track.title,
-          artist: track.artist,
-          album: track.album,
-          localPath: track.localPath,
-          artworkPath: artworkPath,
-          format: track.format,
-          byteLength: actualLength,
-          duration: track.duration,
-          lyrics: track.lyrics,
-        );
-      }
+      final validated = await _validateTracks(tracks);
 
       final tlsIdentity = await _tlsIdentityStore.loadOrCreate();
       final bound = await _bindServers(tlsIdentity);
       _servers.addAll(bound.servers);
       final endpoints = bound.endpoints;
       final preferredEndpoint = endpoints.first;
+      _resetPairingCode();
       final session = MediaHubSession(
         host: preferredEndpoint.host,
         port: preferredEndpoint.port,
@@ -202,9 +267,14 @@ class HttpMediaHubService implements MediaHubService {
         trackCount: validated.length,
         endpoints: endpoints,
         tlsFingerprint: tlsIdentity.fingerprint,
+        deviceId: _discoveryDeviceId,
+        discoveryKey: _discoveryKey,
+        pairingCode: _pairingCode,
+        pairingCodeExpiresAt: _pairingCodeExpiresAt,
       );
 
       _tracks = Map.unmodifiable(validated);
+      _startPairingTotpTimer();
       _emit(MediaHubState(status: MediaHubStatus.running, session: session));
 
       for (final server in _servers) {
@@ -232,8 +302,110 @@ class HttpMediaHubService implements MediaHubService {
     final servers = List<HttpServer>.from(_servers);
     _servers.clear();
     _tracks = const {};
+    _stopPairingTotpTimer();
+    _pairingTotpSecret = null;
+    _pairingCode = null;
+    _pairingCodeExpiresAt = null;
+    _pairingFailuresByIp.clear();
+    _pairingLockedUntilByIp.clear();
+    _pairingFailuresGlobal = 0;
     await Future.wait(servers.map((server) => server.close(force: true)));
     _emit(const MediaHubState.stopped());
+  }
+
+  Future<Map<String, SharedAudioTrack>> _validateTracks(
+    List<SharedAudioTrack> tracks, {
+    bool skipMissing = false,
+  }) async {
+    final validated = <String, SharedAudioTrack>{};
+    for (final track in tracks) {
+      if (validated.containsKey(track.id)) {
+        if (skipMissing) continue;
+        throw MediaHubException('存在重复的曲目 ID: ${track.id}');
+      }
+
+      final file = File(track.localPath);
+      if (!await file.exists()) {
+        if (skipMissing) continue;
+        throw MediaHubException('音频文件不存在: ${track.title}');
+      }
+
+      String? artworkPath;
+      final requestedArtwork = track.artworkPath?.trim();
+      if (requestedArtwork != null && requestedArtwork.isNotEmpty) {
+        final artwork = File(requestedArtwork);
+        if (await artwork.exists()) artworkPath = artwork.path;
+      }
+
+      final actualLength = await file.length();
+      validated[track.id] = SharedAudioTrack(
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        localPath: track.localPath,
+        artworkPath: artworkPath,
+        format: track.format,
+        byteLength: actualLength,
+        duration: track.duration,
+        lyrics: track.lyrics,
+      );
+    }
+    return validated;
+  }
+
+  Future<void> _refreshTracksFromCatalog() async {
+    final catalog = shareCatalog;
+    if (catalog == null || !isRunning) return;
+    final inFlight = _activeCatalogRefresh;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+
+    final future = () async {
+      try {
+        final built = await catalog.build();
+        final validated = await _validateTracks(built, skipMissing: true);
+        if (!isRunning) return;
+        _tracks = Map.unmodifiable(validated);
+        final current = _state.session;
+        if (current != null && current.trackCount != validated.length) {
+          _emit(
+            MediaHubState(
+              status: MediaHubStatus.running,
+              session: MediaHubSession(
+                host: current.host,
+                port: current.port,
+                token: current.token,
+                startedAt: current.startedAt,
+                trackCount: validated.length,
+                endpoints: current.endpoints,
+                tlsFingerprint: current.tlsFingerprint,
+                deviceId: current.deviceId ?? _discoveryDeviceId,
+                discoveryKey: current.discoveryKey ?? _discoveryKey,
+                pairingCode: current.pairingCode,
+                pairingCodeExpiresAt: current.pairingCodeExpiresAt,
+              ),
+            ),
+          );
+        }
+      } catch (error) {
+        appLog.warning(
+          _logTag,
+          'Failed to live-refresh shared catalog: $error',
+        );
+      }
+    }();
+
+    _activeCatalogRefresh = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_activeCatalogRefresh, future)) {
+        _activeCatalogRefresh = null;
+      }
+    }
   }
 
   Future<void> dispose() async {
@@ -377,6 +549,15 @@ class HttpMediaHubService implements MediaHubService {
     }
 
     try {
+      final segments = request.uri.pathSegments;
+      if (request.method == 'POST' &&
+          segments.length == 2 &&
+          segments[0] == 'v1' &&
+          segments[1] == 'pair') {
+        await _handlePairRequest(request, session);
+        return;
+      }
+
       if (!_isAuthorized(request, session.token)) {
         await _writeJson(request.response, HttpStatus.unauthorized, {
           'error': 'unauthorized',
@@ -384,12 +565,11 @@ class HttpMediaHubService implements MediaHubService {
         return;
       }
 
-      final segments = request.uri.pathSegments;
-
       if (request.method == 'GET' &&
           segments.length == 2 &&
           segments[0] == 'v1' &&
           segments[1] == 'health') {
+        await _refreshTracksFromCatalog();
         await _writeJson(request.response, HttpStatus.ok, {
           'status': 'ok',
           'protocolVersion': 2,
@@ -408,6 +588,7 @@ class HttpMediaHubService implements MediaHubService {
           segments.length == 2 &&
           segments[0] == 'v1' &&
           segments[1] == 'tracks') {
+        await _refreshTracksFromCatalog();
         await _writeJson(request.response, HttpStatus.ok, {
           'tracks': _tracks.values.map(_trackPublicJson).toList(),
         });
@@ -688,6 +869,167 @@ class HttpMediaHubService implements MediaHubService {
       if (track.hasLyrics) 'lyricsPath': '/v1/tracks/$encodedId/lyrics',
       if (track.hasArtwork) 'artworkPath': '/v1/tracks/$encodedId/artwork',
     };
+  }
+
+  /// Rotates the active 6-digit pairing code while sharing is running.
+  MediaHubSession? rotatePairingCode() {
+    final current = _state.session;
+    if (!_state.isRunning || current == null) return null;
+    _resetPairingCode();
+    final updated = MediaHubSession(
+      host: current.host,
+      port: current.port,
+      token: current.token,
+      startedAt: current.startedAt,
+      trackCount: current.trackCount,
+      endpoints: current.endpoints,
+      tlsFingerprint: current.tlsFingerprint,
+      deviceId: current.deviceId ?? _discoveryDeviceId,
+      discoveryKey: current.discoveryKey ?? _discoveryKey,
+      pairingCode: _pairingCode,
+      pairingCodeExpiresAt: _pairingCodeExpiresAt,
+    );
+    _emit(MediaHubState(status: MediaHubStatus.running, session: updated));
+    return updated;
+  }
+
+  Future<void> _handlePairRequest(
+    HttpRequest request,
+    MediaHubSession session,
+  ) async {
+    final clientIp = request.connectionInfo?.remoteAddress.address ?? 'unknown';
+    final now = DateTime.now();
+
+    final lockedUntil = _pairingLockedUntilByIp[clientIp];
+    if (lockedUntil != null && now.isBefore(lockedUntil)) {
+      await _writeJson(request.response, HttpStatus.tooManyRequests, {
+        'error': 'pairing_rate_limited',
+      });
+      return;
+    }
+
+    final secret = _pairingTotpSecret;
+    if (secret == null) {
+      await _writeJson(request.response, HttpStatus.gone, {
+        'error': 'pairing_code_expired',
+      });
+      return;
+    }
+
+    String rawBody;
+    try {
+      final bytes = <int>[];
+      await for (final chunk in request) {
+        bytes.addAll(chunk);
+        if (bytes.length > 2048) {
+          await _writeJson(request.response, HttpStatus.requestEntityTooLarge, {
+            'error': 'payload_too_large',
+          });
+          return;
+        }
+      }
+      rawBody = utf8.decode(bytes);
+    } on FormatException {
+      await _writeJson(request.response, HttpStatus.badRequest, {
+        'error': 'invalid_utf8',
+      });
+      return;
+    }
+
+    String? submitted;
+    try {
+      final decoded = jsonDecode(rawBody);
+      if (decoded is Map && decoded['code'] is String) {
+        submitted = (decoded['code'] as String).replaceAll(RegExp(r'\s+'), '');
+      }
+    } on FormatException {
+      // Fall through to 400 below.
+    }
+
+    if (submitted == null || !RegExp(r'^\d{6}$').hasMatch(submitted)) {
+      await _writeJson(request.response, HttpStatus.badRequest, {
+        'error': 'invalid_pairing_code',
+      });
+      return;
+    }
+
+    // Accept current 30s window and previous window (t - 1) so submitting
+    // right as the code rotates on desktop still succeeds.
+    final currentCode = mediaHubTotpCode(secret: secret, at: now);
+    final previousCode = mediaHubTotpCode(
+      secret: secret,
+      at: now,
+      stepOffset: -1,
+    );
+    final matchesCurrent = mediaHubConstantTimeEquals(submitted, currentCode);
+    final matchesPrevious = mediaHubConstantTimeEquals(submitted, previousCode);
+    if (!matchesCurrent && !matchesPrevious) {
+      final ipFailures = (_pairingFailuresByIp[clientIp] ?? 0) + 1;
+      _pairingFailuresByIp[clientIp] = ipFailures;
+      _pairingFailuresGlobal += 1;
+
+      if (ipFailures >= maxPairingFailuresPerIp) {
+        _pairingLockedUntilByIp[clientIp] = now.add(
+          defaultPairingLockoutDuration,
+        );
+      }
+
+      if (_pairingFailuresGlobal >= maxPairingFailuresGlobal) {
+        _stopPairingTotpTimer();
+        _pairingTotpSecret = null;
+        _pairingCode = null;
+        _pairingCodeExpiresAt = null;
+        _emit(
+          MediaHubState(
+            status: MediaHubStatus.running,
+            session: MediaHubSession(
+              host: session.host,
+              port: session.port,
+              token: session.token,
+              startedAt: session.startedAt,
+              trackCount: session.trackCount,
+              endpoints: session.endpoints,
+              tlsFingerprint: session.tlsFingerprint,
+              deviceId: session.deviceId ?? _discoveryDeviceId,
+              discoveryKey: session.discoveryKey ?? _discoveryKey,
+            ),
+          ),
+        );
+        await _writeJson(request.response, HttpStatus.tooManyRequests, {
+          'error': 'pairing_code_locked',
+        });
+        return;
+      }
+
+      await _writeJson(request.response, HttpStatus.unauthorized, {
+        'error': 'pairing_code_mismatch',
+      });
+      return;
+    }
+
+    _pairingFailuresByIp.remove(clientIp);
+    _pairingLockedUntilByIp.remove(clientIp);
+    _pairingFailuresGlobal = 0;
+
+    final deviceId = session.deviceId ?? _discoveryDeviceId;
+    final discoveryKey = session.discoveryKey ?? _discoveryKey;
+    final localAddress = request.connectionInfo?.localPort == session.port
+        ? request.requestedUri.host
+        : session.host;
+    final resolvedHost = localAddress.trim().isNotEmpty
+        ? localAddress.trim()
+        : session.host;
+
+    await _writeJson(request.response, HttpStatus.ok, {
+      'host': resolvedHost,
+      'port': session.port,
+      'token': session.token,
+      if (session.tlsFingerprint != null)
+        'tlsFingerprint': session.tlsFingerprint,
+      'transport': session.remoteAccessAvailable ? 'tailscale' : 'lan',
+      'deviceId': ?deviceId,
+      'discoveryKey': ?discoveryKey,
+    });
   }
 
   bool _isAuthorized(HttpRequest request, String token) {

@@ -69,4 +69,35 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'does not collide distinct desktop library-<hex> tracks of same format',
+    () {
+      final now = DateTime(2026, 12, 31);
+      final doorsEntry = LocalMediaLibraryEntry(
+        sourcePath:
+            '/docs/LyricForge/Downloads/The Doors - Riders On The Storm_85bad1a.m4a',
+        format: 'm4a',
+        addedAt: now,
+        lastSeenAt: now,
+      );
+      final doorsTrack = track(
+        id: 'library-85bad1a',
+        title: 'The Doors - Riders On The Storm',
+        format: 'm4a',
+      );
+      final japaneseTrack = track(
+        id: 'library-583e82b',
+        title: 'Japanese Song',
+        format: 'm4a',
+      );
+      expect(remoteTrackMatchesDownloadedEntry(doorsTrack, doorsEntry), isTrue);
+      expect(
+        remoteTrackMatchesDownloadedEntry(japaneseTrack, doorsEntry),
+        isFalse,
+      );
+      expect(remoteTrackIdFileSuffix('library-85bad1a'), '85bad1a');
+      expect(remoteTrackIdFileSuffix('library-583e82b'), '583e82b');
+    },
+  );
 }

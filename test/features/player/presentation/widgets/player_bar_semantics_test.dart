@@ -315,6 +315,12 @@ class _Library implements LocalMediaLibraryRepository {
 
 class _Collections implements LocalMediaCollectionRepository {
   @override
+  Stream<int> get changes => const Stream<int>.empty();
+
+  @override
+  Future<bool> isFavorite(String audioPath) async => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

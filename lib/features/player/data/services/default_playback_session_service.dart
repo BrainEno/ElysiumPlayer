@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
+
 import '../../domain/models/local_media_metadata.dart';
 import '../../domain/models/play_history.dart';
 import '../../domain/models/playback_session_snapshot.dart';
@@ -34,6 +36,9 @@ class DefaultPlaybackSessionService
   PlaybackSessionState _state = const PlaybackSessionState();
   StreamSubscription<PlaybackState>? _playbackSubscription;
   StreamSubscription<Duration>? _positionSubscription;
+  StreamSubscription<int>? _metadataSubscription;
+  final Map<String, ({int length, int modifiedMs, String hash})>
+  _fileHashCache = {};
   Timer? _sessionPersistTimer;
   Future<void>? _restoreFuture;
   bool _restoring = false;
@@ -99,7 +104,136 @@ class DefaultPlaybackSessionService
       }
     });
 
+    if (_localMediaMetadataRepository != null) {
+      _metadataSubscription = localMediaMetadataChangesOf(
+        _localMediaMetadataRepository,
+      ).listen((_) => unawaited(_refreshQueueMetadata()));
+    }
+
     _restoreFuture = _restorePersistedSession();
+  }
+
+  Future<void> _refreshQueueMetadata() async {
+    if (_restoring || _disposed || _state.queue.isEmpty) return;
+    var changed = false;
+    final nextQueue = <PlaybackItem>[];
+    for (final item in _state.queue) {
+      if (item.isRemoteStream) {
+        nextQueue.add(item);
+        continue;
+      }
+      final updated = await _withLocalMediaMetadata(item);
+      if (updated.title != item.title ||
+          updated.artist != item.artist ||
+          updated.artworkPath != item.artworkPath ||
+          updated.hasLyrics != item.hasLyrics) {
+        changed = true;
+      }
+      nextQueue.add(updated);
+    }
+    if (!changed || _disposed) return;
+    _emit(_state.copyWith(queue: List<PlaybackItem>.unmodifiable(nextQueue)));
+    _scheduleSessionPersist();
+  }
+
+  String _canonicalLocalPath(String rawPath) {
+    final trimmed = rawPath.trim();
+    final uri = Uri.tryParse(trimmed);
+    final path = (uri != null && uri.scheme == 'file')
+        ? uri.toFilePath()
+        : trimmed;
+    final absolute = File(path).absolute.path;
+    return Platform.isWindows ? absolute.toLowerCase() : absolute;
+  }
+
+  Future<String?> _audioFileContentHash(PlaybackItem item) async {
+    if (item.isRemoteStream) return null;
+    final raw = item.audioAsset.originalPath.trim();
+    if (raw.isEmpty || _isRemotePath(raw)) return null;
+    final uri = Uri.tryParse(raw);
+    final file = File(
+      uri != null && uri.scheme == 'file' ? uri.toFilePath() : raw,
+    );
+    try {
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.file) return null;
+      final key = _canonicalLocalPath(raw);
+      final mtime = stat.modified.millisecondsSinceEpoch;
+      final cached = _fileHashCache[key];
+      if (cached != null &&
+          cached.length == stat.size &&
+          cached.modifiedMs == mtime) {
+        return cached.hash;
+      }
+      final digest = await sha256.bind(file.openRead()).first;
+      final hash = digest.toString();
+      _fileHashCache[key] = (length: stat.size, modifiedMs: mtime, hash: hash);
+      return hash;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _localContentDedupeKey(PlaybackItem item) async {
+    if (item.isRemoteStream) return null;
+    final raw = item.audioAsset.originalPath.trim();
+    if (raw.isEmpty || _isRemotePath(raw)) return null;
+    final projectPrefix = item.projectId?.trim().isNotEmpty == true
+        ? 'project:${item.projectId!.trim()}:'
+        : '';
+    final hash = await _audioFileContentHash(item);
+    if (hash != null) return '${projectPrefix}sha256:$hash';
+    return '${projectPrefix}local:${_canonicalLocalPath(raw)}';
+  }
+
+  Future<int> _findMatchingQueueIndex(
+    List<PlaybackItem> queue,
+    PlaybackItem target,
+  ) async {
+    final idIndex = queue.indexWhere((entry) => entry.id == target.id);
+    if (idIndex >= 0) return idIndex;
+    final targetKey = await _localContentDedupeKey(target);
+    if (targetKey == null) return -1;
+    for (var i = 0; i < queue.length; i++) {
+      if (await _localContentDedupeKey(queue[i]) == targetKey) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  Future<({List<PlaybackItem> items, int startIndex})>
+  _deduplicateLocalQueueItems(List<PlaybackItem> items, int startIndex) async {
+    if (items.length < 2) {
+      return (items: items, startIndex: startIndex);
+    }
+    final safeStart = startIndex.clamp(0, items.length - 1).toInt();
+    final targetKey = await _localContentDedupeKey(items[safeStart]);
+    final seenLocalKeys = <String, int>{};
+    final result = <PlaybackItem>[];
+    var nextStart = 0;
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      final key = await _localContentDedupeKey(item);
+      if (key == null) {
+        if (i == safeStart) nextStart = result.length;
+        result.add(item);
+        continue;
+      }
+      final existingIdx = seenLocalKeys[key];
+      if (existingIdx == null) {
+        seenLocalKeys[key] = result.length;
+        if (i == safeStart) nextStart = result.length;
+        result.add(item);
+      } else if (i == safeStart || (targetKey != null && key == targetKey)) {
+        // Keep the preferred active item's metadata when deduplicating.
+        if (i == safeStart) {
+          result[existingIdx] = item;
+          nextStart = existingIdx;
+        }
+      }
+    }
+    return (items: result, startIndex: nextStart);
   }
 
   @override
@@ -147,27 +281,34 @@ class DefaultPlaybackSessionService
         snapshot.state.queue,
         snapshot.state.currentIndex,
       );
-      final restored = <PlaybackItem>[];
+      final restoredRaw = <PlaybackItem>[];
       for (final item in boundedQueue) {
         if (!await _isRestorable(item)) continue;
-        restored.add(await _withLocalMediaMetadata(item));
+        restoredRaw.add(await _withLocalMediaMetadata(item));
       }
 
-      if (restored.isEmpty) {
+      if (restoredRaw.isEmpty) {
         await store.clear();
         return;
       }
 
-      var currentIndex = originalCurrentId == null
-          ? snapshot.state.currentIndex.clamp(0, restored.length - 1).toInt()
-          : restored.indexWhere((item) => item.id == originalCurrentId);
+      var rawCurrentIndex = originalCurrentId == null
+          ? snapshot.state.currentIndex.clamp(0, restoredRaw.length - 1).toInt()
+          : restoredRaw.indexWhere((item) => item.id == originalCurrentId);
       var resumePosition = snapshot.position;
-      if (currentIndex < 0) {
-        currentIndex = snapshot.state.currentIndex
-            .clamp(0, restored.length - 1)
+      if (rawCurrentIndex < 0) {
+        rawCurrentIndex = snapshot.state.currentIndex
+            .clamp(0, restoredRaw.length - 1)
             .toInt();
         resumePosition = Duration.zero;
       }
+
+      final deduped = await _deduplicateLocalQueueItems(
+        restoredRaw,
+        rawCurrentIndex,
+      );
+      final restored = deduped.items;
+      final currentIndex = deduped.startIndex;
 
       final restoredIds = restored.map((item) => item.id).toSet();
       final savedUnshuffled = snapshot.unshuffledOrder
@@ -548,10 +689,15 @@ class DefaultPlaybackSessionService
 
     final resolved = await _withLocalMediaMetadata(item);
     final queue = List<PlaybackItem>.from(_state.queue);
-    var index = queue.indexWhere((entry) => entry.id == resolved.id);
+    var index = await _findMatchingQueueIndex(queue, resolved);
 
     if (index >= 0) {
+      final previousId = queue[index].id;
       queue[index] = resolved;
+      if (_unshuffledOrder != null && previousId != resolved.id) {
+        final pos = _unshuffledOrder!.indexOf(previousId);
+        if (pos >= 0) _unshuffledOrder![pos] = resolved.id;
+      }
     } else {
       queue.add(resolved);
       index = queue.length - 1;
@@ -587,8 +733,12 @@ class DefaultPlaybackSessionService
       return;
     }
 
-    final resolvedItems = await Future.wait(items.map(_withLocalMediaMetadata));
-    final safeIndex = startIndex.clamp(0, resolvedItems.length - 1).toInt();
+    final resolvedRaw = await Future.wait(items.map(_withLocalMediaMetadata));
+    final deduped = await _deduplicateLocalQueueItems(resolvedRaw, startIndex);
+    final resolvedItems = deduped.items;
+    final safeIndex = deduped.startIndex
+        .clamp(0, resolvedItems.length - 1)
+        .toInt();
     var queue = List<PlaybackItem>.from(resolvedItems);
     if (_state.shuffleEnabled) {
       _unshuffledOrder = queue.map((item) => item.id).toList(growable: true);
@@ -742,10 +892,13 @@ class DefaultPlaybackSessionService
       _playNextInsertedCount = 0;
     }
 
-    final existingIndex = queue.indexWhere((entry) => entry.id == resolved.id);
+    final existingIndex = await _findMatchingQueueIndex(queue, resolved);
+    if (existingIndex == _state.currentIndex) return;
     var currentIndex = _state.currentIndex;
     if (existingIndex >= 0) {
+      final removedId = queue[existingIndex].id;
       queue.removeAt(existingIndex);
+      _unshuffledOrder?.remove(removedId);
       if (existingIndex < currentIndex) {
         currentIndex--;
       } else if (existingIndex > currentIndex &&
@@ -791,7 +944,8 @@ class DefaultPlaybackSessionService
     await _awaitRestore();
     final resolved = await _withLocalMediaMetadata(item);
     final queue = List<PlaybackItem>.from(_state.queue);
-    if (queue.every((entry) => entry.id != resolved.id)) {
+    final existingIndex = await _findMatchingQueueIndex(queue, resolved);
+    if (existingIndex < 0) {
       queue.add(resolved);
       if (_state.shuffleEnabled) {
         _unshuffledOrder ??= _state.queue.map((entry) => entry.id).toList();
@@ -1143,6 +1297,7 @@ class DefaultPlaybackSessionService
     await _persistCurrentHistory();
     await _persistSessionNow();
     _disposed = true;
+    await _metadataSubscription?.cancel();
     await _positionSubscription?.cancel();
     await _playbackSubscription?.cancel();
     await _stateController.close();

@@ -107,46 +107,61 @@ class AppEmptyState extends StatelessWidget {
         ? text.bodyMedium?.copyWith(color: AppColors.textSecondary)
         : text.bodySmall?.copyWith(color: AppColors.textTertiary);
 
-    return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: maxContentWidth),
-        padding: EdgeInsets.all(padding),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: isPage ? 56 : 36,
-              color: iconColor ?? AppColors.textTertiary,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final content = Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: maxContentWidth),
+            padding: EdgeInsets.all(padding),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: isPage ? 56 : 36,
+                  color: iconColor ?? AppColors.textTertiary,
+                ),
+                SizedBox(height: isPage ? AppSpacing.md : AppSpacing.sm),
+                Semantics(
+                  header: isPage,
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: titleStyle,
+                  ),
+                ),
+                if (message != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    message!,
+                    textAlign: TextAlign.center,
+                    style: messageStyle,
+                  ),
+                ],
+                if (status != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  status!,
+                ],
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  _actionWrap(),
+                ],
+                if (footer != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  footer!,
+                ],
+              ],
             ),
-            SizedBox(height: isPage ? AppSpacing.md : AppSpacing.sm),
-            Semantics(
-              header: isPage,
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                style: titleStyle,
-              ),
-            ),
-            if (message != null) ...[
-              const SizedBox(height: AppSpacing.sm),
-              Text(message!, textAlign: TextAlign.center, style: messageStyle),
-            ],
-            if (status != null) ...[
-              const SizedBox(height: AppSpacing.md),
-              status!,
-            ],
-            if (actions.isNotEmpty) ...[
-              const SizedBox(height: AppSpacing.lg),
-              _actionWrap(),
-            ],
-            if (footer != null) ...[
-              const SizedBox(height: AppSpacing.sm),
-              footer!,
-            ],
-          ],
-        ),
-      ),
+          ),
+        );
+        if (!constraints.hasBoundedHeight) return content;
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: content,
+          ),
+        );
+      },
     );
   }
 

@@ -22,9 +22,12 @@ void main() {
       expect(destinationForRoute(Routes.dashboard), AppDestination.projects);
       expect(destinationForRoute(Routes.import), AppDestination.projects);
       expect(destinationForRoute('/project/abc'), AppDestination.projects);
+    });
+
+    test('listening player routes map to 音乐库, not 工程', () {
       expect(
         destinationForRoute('/project/abc/player'),
-        AppDestination.projects,
+        AppDestination.library,
       );
     });
 

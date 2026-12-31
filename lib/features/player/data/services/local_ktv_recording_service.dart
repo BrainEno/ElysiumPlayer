@@ -39,6 +39,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
   int _lastDurationEmitMs = 0;
   bool _alignmentReliable = true;
   String? _alignmentIssue;
+  bool _startedMonitoringForTake = false;
 
   LocalKtvRecordingService({
     required AudioPlayerService audioService,
@@ -88,19 +89,29 @@ class LocalKtvRecordingService implements KtvRecordingService {
       throw const KtvRecordingException('请先播放歌曲，确认伴唱音轨后再开始录音');
     }
 
-    if (!_microphoneService.currentState.isMonitoring) {
+    final wasMonitoring = _microphoneService.currentState.isMonitoring;
+    if (!wasMonitoring) {
       await _microphoneService.startMonitoring();
       if (!_microphoneService.currentState.isMonitoring) {
         throw KtvRecordingException(
           _microphoneService.currentState.error ?? '无法启动麦克风，请检查系统权限和输入设备',
         );
       }
+      _startedMonitoringForTake = true;
     }
 
     // Re-check playback after microphone setup before creating any take files.
     // This keeps a failed start from leaving empty take_* directories behind.
     final playback = _audioService.currentState;
     if (!playback.isPlaying || playback.isBuffering || playback.isLoading) {
+      if (_startedMonitoringForTake) {
+        _startedMonitoringForTake = false;
+        await bestEffort(
+          _logTag,
+          '录音启动取消后关闭麦克风监听',
+          _microphoneService.stopMonitoring,
+        );
+      }
       throw const KtvRecordingException('麦克风准备期间歌曲停止了播放，请重新开始录音');
     }
     final backingSource = playback.currentSource;
@@ -132,6 +143,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
       startedAt: now,
       backingSource: backingSource,
       backingPath: backingPath,
+      originalTrackPath: audioAsset.originalPath,
       startPosition: playback.position,
       duration: Duration.zero,
       micStemPath: micStemPath,
@@ -251,6 +263,16 @@ class LocalKtvRecordingService implements KtvRecordingService {
     _playbackSubscription = null;
     if (playbackSubscription != null) await playbackSubscription.cancel();
 
+    final shouldStopMonitoring = _startedMonitoringForTake;
+    _startedMonitoringForTake = false;
+    if (shouldStopMonitoring) {
+      await bestEffort(
+        _logTag,
+        '停止录音：关闭自动开启的麦克风监听',
+        _microphoneService.stopMonitoring,
+      );
+    }
+
     if (current == null || writer == null) {
       _emit(
         _state.copyWith(
@@ -314,13 +336,18 @@ class LocalKtvRecordingService implements KtvRecordingService {
     if (!await File(session.backingPath).exists()) {
       throw const KtvRecordingException('伴唱音轨文件不存在');
     }
+    if (session.mixSpanMode == KtvMixSpanMode.fillUnsungWithOriginal) {
+      final originalPath = session.originalTrackPath?.trim();
+      if (originalPath == null ||
+          originalPath.isEmpty ||
+          !await File(originalPath).exists()) {
+        throw const KtvRecordingException('原唱音频文件不存在，无法用原唱填充未唱部分');
+      }
+    }
 
     _emit(_state.copyWith(isExporting: true, clearError: true));
     try {
-      final configured = (await _loadFfmpegExecutable())?.trim();
-      final ffmpeg = configured == null || configured.isEmpty
-          ? 'ffmpeg'
-          : configured;
+      final ffmpeg = await _resolveFfmpegExecutable();
       final outputPath = _join(
         File(session.manifestPath).parent.path,
         'mix.wav',
@@ -337,6 +364,12 @@ class LocalKtvRecordingService implements KtvRecordingService {
       try {
         result = await _processRunner(ffmpeg, args);
       } on ProcessException catch (error) {
+        if (Platform.isMacOS &&
+            error.message.toLowerCase().contains('operation not permitted')) {
+          throw KtvRecordingException(
+            '无法启动 FFmpeg（macOS 应用沙盒限制了外部 FFmpeg 子进程执行）。人声录音已安全保存，待后续版本内置签名 FFmpeg 或解除沙盒限制后即可直接导出混音。\n$error',
+          );
+        }
         throw KtvRecordingException(
           '无法启动 FFmpeg。人声录音已安全保存，可在配置本地 FFmpeg 后重新导出。\n$error',
         );
@@ -356,7 +389,10 @@ class LocalKtvRecordingService implements KtvRecordingService {
         stats = await _peakVerifier.verify(
           outputPath,
           policy: policy,
-          expectedDuration: session.duration,
+          expectedDuration:
+              session.mixSpanMode == KtvMixSpanMode.fillUnsungWithOriginal
+              ? null
+              : session.duration,
         );
       } on Object catch (error) {
         stats = MixPeakStats.unmeasured('测量失败：$error');
@@ -365,6 +401,9 @@ class LocalKtvRecordingService implements KtvRecordingService {
         mixedOutputPath: outputPath,
         mixPeakStats: stats,
         mixPolicy: policy,
+        mixSpanMode: session.mixSpanMode,
+        originalTrackPath:
+            session.originalTrackPath ?? latest.originalTrackPath,
       );
       await _writeManifest(exported);
       _emit(
@@ -450,6 +489,16 @@ class LocalKtvRecordingService implements KtvRecordingService {
       () => playbackSubscription?.cancel(),
     );
 
+    final shouldStopMonitoring = _startedMonitoringForTake;
+    _startedMonitoringForTake = false;
+    if (shouldStopMonitoring) {
+      await bestEffort(
+        _logTag,
+        '回滚录音：关闭自动开启的麦克风监听',
+        _microphoneService.stopMonitoring,
+      );
+    }
+
     _writer = null;
     _recordingClock?.stop();
     _recordingClock = null;
@@ -529,6 +578,21 @@ class LocalKtvRecordingService implements KtvRecordingService {
   Future<void> setPreferredExportPolicy(MixHeadroomPolicy policy) =>
       _exportPreferences.save(policy);
 
+  Future<String> _resolveFfmpegExecutable() async {
+    final configured = (await _loadFfmpegExecutable())?.trim();
+    if (configured != null && configured.isNotEmpty) return configured;
+    if (Platform.isMacOS) {
+      for (final candidate in const [
+        '/opt/homebrew/bin/ffmpeg',
+        '/usr/local/bin/ffmpeg',
+      ]) {
+        if (await File(candidate).exists()) return candidate;
+      }
+    }
+    return 'ffmpeg';
+  }
+
+  @override
   Future<void> dispose() async {
     await stopRecording();
     await _stateController.close();
@@ -553,15 +617,56 @@ List<String> buildKtvMixFfmpegArguments(
       (session.duration.inMicroseconds / Duration.microsecondsPerSecond)
           .toStringAsFixed(6);
   final mixLabel = 'm';
-  final mapLabel = policy.mapLabel(mixLabel: mixLabel);
-  final filter =
+  final sungLabel = policy.mapLabel(mixLabel: mixLabel);
+  final sungFilter =
       '[0:a]atrim=start=$startSeconds:duration=$durationSeconds,'
       'asetpts=PTS-STARTPTS,volume=${backing.toStringAsFixed(4)}[b];'
       '[1:a]atrim=duration=$durationSeconds,asetpts=PTS-STARTPTS,'
       'volume=${voice.toStringAsFixed(4)}[v];'
       '[b][v]amix=inputs=2:duration=shortest:dropout_transition=0:'
       'normalize=0[$mixLabel]'
-      '${policy.limiterStage(input: mixLabel, output: mapLabel)}';
+      '${policy.limiterStage(input: mixLabel, output: sungLabel)}';
+
+  final originalPath = session.originalTrackPath?.trim();
+  final fillWithOriginal =
+      session.mixSpanMode == KtvMixSpanMode.fillUnsungWithOriginal &&
+      originalPath != null &&
+      originalPath.isNotEmpty;
+
+  if (!fillWithOriginal) {
+    return <String>[
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      session.backingPath,
+      '-i',
+      session.micStemPath,
+      '-filter_complex',
+      sungFilter,
+      '-map',
+      '[$sungLabel]',
+      '-c:a',
+      'pcm_s16le',
+      outputPath,
+    ];
+  }
+
+  final endSeconds =
+      ((session.startPosition + session.duration).inMicroseconds /
+              Duration.microsecondsPerSecond)
+          .toStringAsFixed(6);
+  final hasPrefix = session.startPosition > Duration.zero;
+  final fullFilter = hasPrefix
+      ? '$sungFilter;'
+            '[2:a]asplit=2[orig_pre][orig_post];'
+            '[orig_pre]atrim=start=0:duration=$startSeconds,asetpts=PTS-STARTPTS[pre];'
+            '[orig_post]atrim=start=$endSeconds,asetpts=PTS-STARTPTS[post];'
+            '[pre][$sungLabel][post]concat=n=3:v=0:a=1[out]'
+      : '$sungFilter;'
+            '[2:a]atrim=start=$endSeconds,asetpts=PTS-STARTPTS[post];'
+            '[$sungLabel][post]concat=n=2:v=0:a=1[out]';
 
   return <String>[
     '-hide_banner',
@@ -572,10 +677,12 @@ List<String> buildKtvMixFfmpegArguments(
     session.backingPath,
     '-i',
     session.micStemPath,
+    '-i',
+    originalPath,
     '-filter_complex',
-    filter,
+    fullFilter,
     '-map',
-    '[$mapLabel]',
+    '[out]',
     '-c:a',
     'pcm_s16le',
     outputPath,

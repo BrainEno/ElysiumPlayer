@@ -2,6 +2,7 @@ import '../features/lyrics/data/services/audio_file_song_tag_reader.dart';
 import '../features/player/domain/services/playback_lyrics_availability.dart';
 import '../features/player/presentation/playback_screen_dependencies.dart';
 import 'app_services.dart';
+import 'local_library_assembly.dart';
 import 'lyric_editor_assembly.dart';
 
 /// Builds the lyric resolver every playback surface shares.
@@ -47,6 +48,10 @@ NowPlayingDependencies assembleNowPlayingDependencies(AppServices services) {
     sleepTimer: services.sleepTimerService,
     abLoop: services.abLoopService,
     playlistCoverStorage: services.playlistCoverStorage,
+    metadataRepository: services.localMediaMetadataRepository,
+    albumCoverSearchService: services.albumCoverSearchService,
+    lyricsImport: assembleLyricsImportDependencies(services),
+    lyricRetranscriber: buildProjectLyricRetranscriber(services),
   );
 }
 

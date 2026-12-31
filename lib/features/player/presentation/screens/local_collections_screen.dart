@@ -54,6 +54,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
   late final PlaybackSessionService _session;
 
   StreamSubscription<int>? _collectionSubscription;
+  StreamSubscription<int>? _metadataSubscription;
   Map<String, LocalMediaLibraryEntry> _entryByPath = const {};
   Map<String, LocalMediaMetadata> _metadataByPath = const {};
   Set<String> _favoritePaths = const {};
@@ -77,6 +78,9 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
     _collectionSubscription = _collections.changes.listen((_) {
       unawaited(_reload());
     });
+    _metadataSubscription = localMediaMetadataChangesOf(_metadata).listen((_) {
+      unawaited(_reload());
+    });
     unawaited(_reload());
   }
 
@@ -96,6 +100,7 @@ class _LocalCollectionsScreenState extends State<LocalCollectionsScreen> {
   @override
   void dispose() {
     unawaited(_collectionSubscription?.cancel());
+    unawaited(_metadataSubscription?.cancel());
     super.dispose();
   }
 

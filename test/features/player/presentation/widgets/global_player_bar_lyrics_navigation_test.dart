@@ -16,6 +16,7 @@ import 'package:lyric_forge_ktv/features/player/domain/services/playback_lyrics_
 import 'package:lyric_forge_ktv/features/player/domain/services/playback_lyrics_project_resolver.dart';
 import 'package:lyric_forge_ktv/features/player/domain/services/playback_session_service.dart';
 import 'package:lyric_forge_ktv/features/player/presentation/local_library_dependencies.dart';
+import 'package:lyric_forge_ktv/features/player/presentation/playback_screen_dependencies.dart';
 import 'package:lyric_forge_ktv/features/player/presentation/widgets/global_player_bar.dart';
 import 'package:lyric_forge_ktv/features/project/data/repositories/memory_project_repository.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/audio_asset.dart';
@@ -51,13 +52,13 @@ void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
   testWidgets(
-    'desktop player bar lyrics button opens scrolling player instead of editor when lyrics exist',
+    'desktop player bar lyrics button opens NowPlaying in lyrics mode instead of a project view',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final pushedRoutes = <String>[];
+      final pushedSettings = <RouteSettings>[];
       final resolver = _StubLyricsResolver(resolvedProjectId: 'proj-qingtian');
 
       await tester.pumpWidget(
@@ -71,7 +72,7 @@ void main() {
               resolver,
             ),
           ),
-          pushedRoutes,
+          pushedSettings,
         ),
       );
       await tester.pumpAndSettle();
@@ -81,63 +82,22 @@ void main() {
       await tester.tap(btn);
       await tester.pumpAndSettle();
 
-      expect(pushedRoutes, contains(Routes.playerPath('proj-qingtian')));
-      expect(
-        pushedRoutes,
-        isNot(contains(Routes.lyricEditorPath('proj-qingtian'))),
-      );
+      expect(pushedSettings, hasLength(1));
+      expect(pushedSettings.single.name, Routes.nowPlaying);
+      final args = pushedSettings.single.arguments as NowPlayingRouteArgs?;
+      expect(args?.showLyrics, isTrue);
       debugDefaultTargetPlatformOverride = null;
     },
   );
 
   testWidgets(
-    'desktop player bar lyrics button navigates directly to scrolling player for project item',
+    'compact desktop player bar keeps lyrics button visible and opens NowPlaying in lyrics mode',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      await tester.binding.setSurfaceSize(const Size(680, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final pushedRoutes = <String>[];
-      final resolver = _StubLyricsResolver(resolvedProjectId: null);
-
-      await tester.pumpWidget(
-        _host(
-          GlobalPlayerBar(
-            dependencies: _dependencies(
-              PlaybackSessionState(
-                queue: [_localSong(hasLyrics: true, projectId: 'proj-direct')],
-                currentIndex: 0,
-              ),
-              resolver,
-            ),
-          ),
-          pushedRoutes,
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final btn = find.byKey(const ValueKey('player-bar:lyrics-button'));
-      expect(btn, findsOneWidget);
-      await tester.tap(btn);
-      await tester.pumpAndSettle();
-
-      expect(pushedRoutes, contains(Routes.playerPath('proj-direct')));
-      expect(
-        pushedRoutes,
-        isNot(contains(Routes.lyricEditorPath('proj-direct'))),
-      );
-      debugDefaultTargetPlatformOverride = null;
-    },
-  );
-
-  testWidgets(
-    'desktop player bar opens import source sheet when no lyrics project is linked',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-      await tester.binding.setSurfaceSize(const Size(1280, 800));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-
-      final pushedRoutes = <String>[];
+      final pushedSettings = <RouteSettings>[];
       final resolver = _StubLyricsResolver(resolvedProjectId: null);
 
       await tester.pumpWidget(
@@ -151,7 +111,7 @@ void main() {
               resolver,
             ),
           ),
-          pushedRoutes,
+          pushedSettings,
         ),
       );
       await tester.pumpAndSettle();
@@ -161,21 +121,22 @@ void main() {
       await tester.tap(btn);
       await tester.pumpAndSettle();
 
-      // Should open the lyrics source sheet instead of pushing a player/editor route.
-      expect(pushedRoutes, isEmpty);
-      expect(find.text('导入歌词文件'), findsWidgets);
+      expect(pushedSettings, hasLength(1));
+      expect(pushedSettings.single.name, Routes.nowPlaying);
+      final args = pushedSettings.single.arguments as NowPlayingRouteArgs?;
+      expect(args?.showLyrics, isTrue);
       debugDefaultTargetPlatformOverride = null;
     },
   );
 
   testWidgets(
-    'compact desktop bar overflow menu opens scrolling player when lyrics exist',
+    'compact desktop bar overflow menu toggles desktop lyrics without duplicate items',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       await tester.binding.setSurfaceSize(const Size(680, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final pushedRoutes = <String>[];
+      final pushedSettings = <RouteSettings>[];
       final resolver = _StubLyricsResolver(resolvedProjectId: 'proj-compact');
 
       await tester.pumpWidget(
@@ -189,29 +150,105 @@ void main() {
               resolver,
             ),
           ),
-          pushedRoutes,
+          pushedSettings,
         ),
       );
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('player-bar:song-actions')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('打开歌词'));
+
+      // Duplicates already present on the bar or useless no-ops are gone.
+      expect(find.text('收藏与播放列表'), findsNothing);
+      expect(find.text('加入播放列表'), findsNothing);
+      expect(find.text('打开歌词'), findsNothing);
+      expect(find.text('桌面歌词'), findsOneWidget);
+      expect(find.text('编辑歌曲资料与封面'), findsOneWidget);
+
+      await tester.tap(find.text('桌面歌词'));
+      await tester.pumpAndSettle();
+      await tester.pump();
+      final moreBtn = tester.widget<IconButton>(
+        find.byKey(const ValueKey('player-bar:song-actions')),
+      );
+      expect(
+        moreBtn.isSelected,
+        isTrue,
+        reason: 'desktop lyrics should be enabled',
+      );
+
+      expect(
+        find.byKey(const ValueKey('desktop-lyrics:fallback-banner')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('关闭桌面歌词'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('desktop-lyrics:fallback-banner')),
+        findsNothing,
+      );
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
+  testWidgets(
+    'vertical volume popup opens, drags smoothly, toggles mute, and dismisses cleanly',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      await tester.binding.setSurfaceSize(const Size(760, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final pushedSettings = <RouteSettings>[];
+      final resolver = _StubLyricsResolver(resolvedProjectId: 'proj-vol');
+
+      await tester.pumpWidget(
+        _host(
+          GlobalPlayerBar(
+            dependencies: _dependencies(
+              PlaybackSessionState(
+                queue: [_localSong(hasLyrics: true)],
+                currentIndex: 0,
+              ),
+              resolver,
+            ),
+          ),
+          pushedSettings,
+        ),
+      );
       await tester.pumpAndSettle();
 
-      expect(pushedRoutes, contains(Routes.playerPath('proj-compact')));
-      expect(
-        pushedRoutes,
-        isNot(contains(Routes.lyricEditorPath('proj-compact'))),
-      );
+      final volumeBtn = find.byKey(const ValueKey('player-bar:volume-button'));
+      expect(volumeBtn, findsOneWidget);
+      await tester.tap(volumeBtn);
+      await tester.pumpAndSettle();
+
+      final slider = find.byKey(const ValueKey('player-bar:volume-slider'));
+      expect(slider, findsOneWidget);
+
+      // Drag vertically across the custom vertical slider without throwing.
+      await tester.drag(slider, const Offset(0, 40));
+      await tester.pumpAndSettle();
+      await tester.drag(slider, const Offset(0, -25));
+      await tester.pumpAndSettle();
+
+      // Tap mute button inside the popup.
+      final muteBtn = find.byKey(const ValueKey('player-bar:volume-mute'));
+      expect(muteBtn, findsOneWidget);
+      await tester.tap(muteBtn);
+      await tester.pumpAndSettle();
+
+      // Dismiss by tapping outside the popup.
+      await tester.tapAt(const Offset(40, 40));
+      await tester.pumpAndSettle();
+      expect(slider, findsNothing);
       debugDefaultTargetPlatformOverride = null;
     },
   );
 }
 
-Widget _host(Widget bar, List<String> routes) => MaterialApp(
+Widget _host(Widget bar, List<RouteSettings> routes) => MaterialApp(
   onGenerateRoute: (settings) {
-    routes.add(settings.name ?? '');
+    routes.add(settings);
     return MaterialPageRoute<void>(
       settings: settings,
       builder: (_) => const Scaffold(body: Text('歌词播放页')),
@@ -281,8 +318,15 @@ class _Audio implements AudioPlayerService {
   @override
   final PlaybackState currentState;
 
+  double? lastVolume;
+
   @override
   Stream<PlaybackState> get stateStream => const Stream<PlaybackState>.empty();
+
+  @override
+  Future<void> setVolume(double volume) async {
+    lastVolume = volume;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

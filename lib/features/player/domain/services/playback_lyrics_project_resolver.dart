@@ -1,17 +1,22 @@
+import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/repositories/project_repository.dart';
 import '../models/local_media_metadata.dart';
 import '../repositories/local_media_metadata_repository.dart';
 import 'audio_path_canonicalizer.dart';
+import 'local_song_lyrics_store.dart';
 import 'playback_session_service.dart';
 
-/// Structured outcome of resolving the lyric project for one playback item.
+/// Structured outcome of resolving the lyric project or direct local lyrics for
+/// one playback item.
 ///
 /// Playback surfaces must agree on whether a song has lyrics, so the resolver
-/// reports the resolved project, whether it actually carries lyrics, and
-/// whether the persisted link was rewritten or cleared along the way.
+/// reports the resolved project (if any), any direct song lyrics saved without
+/// a project, whether the item actually carries lyrics, and whether the
+/// persisted link was rewritten or cleared along the way.
 class PlaybackLyricsResolution {
   const PlaybackLyricsResolution({
     this.projectId,
+    this.localLyrics,
     this.hasLyrics = false,
     this.repairedLink = false,
     this.clearedLink = false,
@@ -20,7 +25,11 @@ class PlaybackLyricsResolution {
   /// Project that backs the item's lyrics, if any.
   final String? projectId;
 
-  /// Whether [projectId] resolves to a project that contains a lyric document.
+  /// Lyrics stored directly on the local song without creating a project.
+  final LyricDocument? localLyrics;
+
+  /// Whether the item resolves to either direct local lyrics or a project that
+  /// contains a lyric document.
   final bool hasLyrics;
 
   /// A stale persisted link was rewritten to point at [projectId].
@@ -30,6 +39,9 @@ class PlaybackLyricsResolution {
   final bool clearedLink;
 
   bool get hasProject => projectId != null;
+
+  bool get hasLocalLyrics =>
+      localLyrics != null && localLyrics!.lines.isNotEmpty;
 
   static const empty = PlaybackLyricsResolution();
 }
@@ -69,7 +81,23 @@ Future<PlaybackLyricsResolution> resolvePlaybackLyrics({
     metadataRepository,
     audioPath,
   );
+  final directLocalLyrics = localLyricsOf(metadata);
   final linkedProjectId = _linkedProjectIdOf(metadata);
+
+  if (directLocalLyrics != null) {
+    String? validLinkedProjectId;
+    if (linkedProjectId != null) {
+      final linked = await projectRepository.getProjectById(linkedProjectId);
+      if (linked != null && linked.hasLyrics) {
+        validLinkedProjectId = linked.id;
+      }
+    }
+    return PlaybackLyricsResolution(
+      projectId: validLinkedProjectId,
+      localLyrics: directLocalLyrics,
+      hasLyrics: true,
+    );
+  }
 
   if (linkedProjectId != null) {
     final linked = await projectRepository.getProjectById(linkedProjectId);
