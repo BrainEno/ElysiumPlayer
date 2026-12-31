@@ -177,13 +177,14 @@ class _MobileRemoteMusicLibraryScreenState
       setState(() => _error = '当前客户端不支持 6 位配对码连接，请改用扫码。');
       return;
     }
+    final pairingClient = client as PairingCodeMediaHubClient;
 
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final connection = await client.connectWithPairingCode(code: code);
+      final connection = await pairingClient.connectWithPairingCode(code: code);
       await _connectionStore.saveConnection(connection);
       final tracks = await _client.fetchTracks();
       if (!mounted) return;

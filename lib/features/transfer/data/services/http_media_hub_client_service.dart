@@ -59,6 +59,7 @@ class HttpMediaHubClientService
   /// Discovers active desktops via UDP `pair_discover` (carrying only
   /// non-secret host, port, and TLS fingerprint), then exchanges the 6-digit
   /// code over certificate-pinned HTTPS `POST /v1/pair`.
+  @override
   Future<MediaHubConnection> connectWithPairingCode({
     required String code,
     UdpMediaHubDiscoveryService? pairingDiscovery,
