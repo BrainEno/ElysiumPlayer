@@ -31,6 +31,7 @@
 | [work_log.md](work_log.md) | active | 2026-12-09 | 生成的近期工作摘要，禁止手改 |
 | [handoff.md](handoff.md) | active | 2026-12-09 | 单槽位中断交接，会话结束时覆盖 |
 | [responsive-layout.md](responsive-layout.md) | active | 2026-12-09 | 响应式布局标准的权威来源 |
+| [DESIGN.md](DESIGN.md) | active | 2026-12-31 | 桌面端与移动端视觉及布局设计规范 |
 | [development-environment.md](development-environment.md) | active | 2026-12-09 | Flutter 与 Dart 开发环境 |
 | [diagnostics.md](diagnostics.md) | active | 2026-12-09 | 诊断、日志与实测数据的记录方式 |
 | [engineering_risks_roadmap.md](engineering_risks_roadmap.md) | active | 2026-12-09 | 工程风险与产品质量路线图 |

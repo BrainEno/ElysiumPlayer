@@ -635,7 +635,7 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    if (localSong)
+                    if (localSong) ...[
                       ValueListenableBuilder<bool>(
                         valueListenable: _desktopLyrics.enabled,
                         builder: (context, desktopLyricsOn, _) =>
@@ -650,8 +650,15 @@ class _GlobalPlayerBarState extends State<GlobalPlayerBar> {
                               onSelected: (value) =>
                                   _handleSongAction(context, item, value),
                             ),
-                      )
-                    else
+                      ),
+                      if (AppResponsive.isDesktopTarget() || maxWidth >= 460)
+                        PlayerBarQueueToggle(
+                          count: session.queue.length,
+                          expanded: _queueExpanded,
+                          compact: true,
+                          onToggle: () => _toggleQueueOverlay(context),
+                        ),
+                    ] else
                       PlayerBarQueueToggle(
                         count: session.queue.length,
                         expanded: _queueExpanded,

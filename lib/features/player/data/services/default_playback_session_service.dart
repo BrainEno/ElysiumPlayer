@@ -178,9 +178,12 @@ class DefaultPlaybackSessionService
     if (item.isRemoteStream) return null;
     final raw = item.audioAsset.originalPath.trim();
     if (raw.isEmpty || _isRemotePath(raw)) return null;
+    final projectPrefix = item.projectId?.trim().isNotEmpty == true
+        ? 'project:${item.projectId!.trim()}:'
+        : '';
     final hash = await _audioFileContentHash(item);
-    if (hash != null) return 'sha256:$hash';
-    return 'local:${_canonicalLocalPath(raw)}';
+    if (hash != null) return '${projectPrefix}sha256:$hash';
+    return '${projectPrefix}local:${_canonicalLocalPath(raw)}';
   }
 
   Future<int> _findMatchingQueueIndex(

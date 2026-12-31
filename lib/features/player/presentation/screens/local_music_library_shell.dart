@@ -321,7 +321,9 @@ class _SectionStripState extends State<_SectionStrip> {
     // Parent chrome bar sits closer to window edges than the child content
     // gutter below (docs/DESIGN.md §1.1).
     final double chromeGutter = layout.isCompact ? 12 : AppSpacing.md;
-    const double actionHeight = 36;
+    final double actionHeight = layout.isCompact
+        ? layout.minimumInteractiveExtent
+        : 36;
     // Material, not Container: the section chips need a Material ancestor, and
     // the wide layout of this screen no longer sits inside a Scaffold.
     // The strip is the top of the page on phones, so it keeps clear of the
@@ -376,7 +378,7 @@ class _SectionStripState extends State<_SectionStrip> {
                 key: LocalMusicLibraryShell.discoverDownloadButtonKey,
                 onPressed: widget.onOpenPlaylistDownload,
                 style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, actionHeight),
+                  minimumSize: Size(0, actionHeight),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.md,
@@ -388,7 +390,7 @@ class _SectionStripState extends State<_SectionStrip> {
               const SizedBox(width: AppSpacing.sm),
             ],
             // Shown only where the app offers the global search (D-065).
-            const AppSearchButton(
+            AppSearchButton(
               filledTonal: true,
               size: actionHeight,
               trailingGap: AppSpacing.sm,
@@ -398,8 +400,8 @@ class _SectionStripState extends State<_SectionStrip> {
               tooltip: TransferEntry.label,
               onPressed: widget.onOpenTransfer,
               style: IconButton.styleFrom(
-                minimumSize: const Size.square(actionHeight),
-                fixedSize: const Size.square(actionHeight),
+                minimumSize: Size.square(actionHeight),
+                fixedSize: Size.square(actionHeight),
                 padding: EdgeInsets.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),

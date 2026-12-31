@@ -578,7 +578,7 @@ class _TotpPairingCodeBoxState extends State<_TotpPairingCodeBox> {
           if (secondsRemaining != null) ...[
             const SizedBox(height: AppSpacing.xs),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusSmall),
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: 4,

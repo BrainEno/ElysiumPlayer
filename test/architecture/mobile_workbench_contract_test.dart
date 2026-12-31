@@ -59,7 +59,7 @@ void main() {
       ),
     );
     expect(source, containsSquashed('if (widget.onOpenLyricEditor != null)'));
-    expect(source, containsSquashed("if (AppCapabilities.lyricWorkbench)\n"));
+    expect(source, isNot(containsSquashed('Routes.projectDetailPath')));
   });
 
   test('lyrics added on a phone open in the player, not the editor', () {
@@ -67,8 +67,12 @@ void main() {
       'lib/features/player/presentation/widgets/'
       'local_song_lyrics_import_action.dart',
     );
-    expect(source, containsSquashed('timed && workbench'));
+    expect(
+      source,
+      containsSquashed('final workbench = AppCapabilities.lyricWorkbench;'),
+    );
     expect(source, containsSquashed('if (AppCapabilities.lyricWorkbench) {'));
+    expect(source, containsSquashed('Routes.nowPlaying'));
   });
 
   test('the phone router sends workbench routes to 歌词 or the player', () {
