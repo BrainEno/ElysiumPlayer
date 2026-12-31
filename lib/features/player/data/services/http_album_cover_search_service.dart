@@ -164,7 +164,9 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     for (final abort in aborts) {
       try {
         abort();
-      } catch (_) {}
+      } catch (_) {
+        // Ignore individual abort hook errors so dispose always tears down the remaining requests and client.
+      }
     }
 
     _client?.close(force: true);
@@ -690,7 +692,9 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       aborted = true;
       try {
         activeRequest?.abort();
-      } catch (_) {}
+      } catch (_) {
+        // HttpClientRequest.abort may throw if the request already closed; safe to ignore during cancellation.
+      }
     }
 
     void failWith(AlbumCoverSearchException error) {
@@ -734,7 +738,9 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
           if (aborted || _disposed) {
             try {
               req.abort();
-            } catch (_) {}
+            } catch (_) {
+              // Request may already be closed when aborting after timeout/dispose; safe to ignore.
+            }
           }
         },
       );

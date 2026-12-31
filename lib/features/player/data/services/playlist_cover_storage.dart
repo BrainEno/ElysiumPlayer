@@ -94,7 +94,9 @@ class FilePlaylistCoverStorage extends PlaylistCoverStorage {
         if (await partFile.exists()) {
           await partFile.delete();
         }
-      } catch (_) {}
+      } catch (_) {
+        // Best-effort cleanup of incomplete .part file; preserve the original copy/rename error.
+      }
       rethrow;
     }
   }

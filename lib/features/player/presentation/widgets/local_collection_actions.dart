@@ -195,7 +195,9 @@ Future<LocalPlaylist?> showCreateLocalPlaylistDialog(
   } catch (_) {
     try {
       await collections.deletePlaylist(created.id);
-    } catch (_) {}
+    } catch (_) {
+      // Best-effort rollback of the freshly created playlist; preserve the original cover import error.
+    }
     rethrow;
   }
 
@@ -208,7 +210,9 @@ Future<LocalPlaylist?> showCreateLocalPlaylistDialog(
     await _safeDeleteManagedCover(coverStorage, storedCover);
     try {
       await collections.deletePlaylist(created.id);
-    } catch (_) {}
+    } catch (_) {
+      // Best-effort rollback of the freshly created playlist; preserve the original update error.
+    }
     rethrow;
   }
 }
