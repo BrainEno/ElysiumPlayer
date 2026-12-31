@@ -411,6 +411,7 @@ class _LocalLibraryExplorerScreenState extends State<LocalLibraryExplorerScreen>
       sourcePath: song.entry.sourcePath,
       title: song.title,
       repository: _collections,
+      coverStorage: widget.dependencies.playlistCoverStorage,
       artworkForPath: _artworkForPath,
     );
     if (playlist == null || !mounted) return;

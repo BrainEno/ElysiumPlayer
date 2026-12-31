@@ -264,6 +264,7 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
     final created = await showCreateLocalPlaylistDialog(
       context,
       repository: widget.dependencies.collectionRepository,
+      coverStorage: widget.dependencies.playlistCoverStorage,
     );
     if (created == null || !mounted) return;
     await _open(Routes.playlistDetailPath(created.id));

@@ -212,6 +212,7 @@ class ElysiumPlayerApp extends StatelessWidget {
               ? (context, extended) => DesktopPlaylistSidebarSection(
                   collectionRepository: services.localMediaCollectionRepository,
                   metadataRepository: services.localMediaMetadataRepository,
+                  playlistCoverStorage: services.playlistCoverStorage,
                   extended: extended,
                   onOpenRoute: _openRoute,
                 )

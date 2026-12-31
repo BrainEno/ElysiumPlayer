@@ -38,20 +38,31 @@ typedef AlbumCoverHttpSender =
       Map<String, String> headers,
     );
 
+/// Optional asynchronous image decode hook (for example using Flutter's codec)
+/// invoked after pure-Dart magic-byte & structural validation passes.
+typedef AlbumCoverImageDecoder = Future<void> Function(Uint8List bytes);
+
 /// Production Data-layer implementation of [AlbumCoverSearchService].
 ///
 /// Enforces:
 /// - HTTPS-only standard-port (443) requests to allowlisted hosts
 /// - Manual redirect validation against the host allowlist & header scoping
 /// - Streaming byte caps for both JSON search and image download responses
-/// - Strict timeout and socket/file cleanup on failure
+/// - Strict connect & body timeouts with active request/socket/stream abort
+/// - Safe [dispose] that cancels in-flight requests and unblocks queued waiters
 /// - MusicBrainz 1 req/sec rate limiting (without blocking other sources)
-/// - Bounded TTL search result cache and bounded request concurrency
-/// - Image Content-Type + magic-byte + structural validation
+/// - Bounded LRU + TTL search result cache (never caching failed responses)
+/// - In-flight duplicate search coalescing and bounded request concurrency
+/// - Image Content-Type + magic-byte + structural dimension validation
 /// - Automatic fallback from high-resolution URL to preview URL on failure
+/// - Symlink-safe, canonicalized temporary cover cleanup
 class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
+  static const int minConcurrentRequests = 1;
+  static const int maxConcurrentRequestsCap = 8;
+
   final AlbumCoverHttpSender? _customSender;
   final HttpClient Function() _clientFactory;
+  final AlbumCoverImageDecoder? _imageDecoder;
   final Duration searchTimeout;
   final Duration downloadTimeout;
   final int maxSearchBytes;
@@ -67,47 +78,68 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
 
   HttpClient? _client;
   bool _disposed = false;
+  int _tempFileSequence = 0;
 
   /// Bounded concurrency gate.
   int _activeRequests = 0;
   final Queue<Completer<void>> _requestWaiters = Queue<Completer<void>>();
 
+  /// Active abort hooks for in-flight HTTP requests / streams so [dispose]
+  /// terminates them immediately without waiting for OS socket timeouts.
+  final Set<void Function()> _activeAborts = <void Function()>{};
+
   /// Serialized MusicBrainz rate-limit tail.
   Future<void> _musicBrainzQueue = Future<void>.value();
   DateTime? _lastMusicBrainzAt;
 
-  /// Bounded LRU-style TTL cache for search results.
+  /// Bounded LRU-style TTL cache for clean search results.
   final LinkedHashMap<String, _CachedSearchResult> _cache =
       LinkedHashMap<String, _CachedSearchResult>();
+
+  /// Coalesces identical concurrent searches so rapid duplicates do not pile up.
+  final Map<String, Future<AlbumCoverSearchResult>> _inFlightSearches =
+      <String, Future<AlbumCoverSearchResult>>{};
 
   HttpAlbumCoverSearchService({
     AlbumCoverHttpSender? httpSender,
     HttpClient Function()? clientFactory,
+    AlbumCoverImageDecoder? imageDecoder,
     this.searchTimeout = const Duration(seconds: 8),
     this.downloadTimeout = const Duration(seconds: 12),
     this.maxSearchBytes = AlbumCoverSearchPolicy.maxSearchResponseBytes,
     this.maxImageBytes = AlbumCoverSearchPolicy.maxImageBytes,
-    this.maxRedirects = AlbumCoverSearchPolicy.maxRedirects,
+    int maxRedirects = AlbumCoverSearchPolicy.maxRedirects,
     this.musicBrainzMinInterval = const Duration(milliseconds: 1100),
     this.cacheTtl = const Duration(minutes: 5),
-    this.maxCacheEntries = 48,
-    this.maxConcurrentRequests = 3,
+    int maxCacheEntries = 48,
+    int maxConcurrentRequests = 3,
     DateTime Function()? clock,
     Future<void> Function(Duration)? delay,
     Directory? defaultTempDirectory,
   }) : _customSender = httpSender,
        _clientFactory = clientFactory ?? HttpClient.new,
+       _imageDecoder = imageDecoder,
+       maxRedirects = maxRedirects.clamp(0, 10),
+       maxCacheEntries = maxCacheEntries.clamp(1, 256),
+       maxConcurrentRequests = maxConcurrentRequests.clamp(
+         minConcurrentRequests,
+         maxConcurrentRequestsCap,
+       ),
        _clock = clock ?? DateTime.now,
        _delay = delay ?? Future<void>.delayed,
        _defaultTempDirectory = defaultTempDirectory;
 
-  HttpClient _ensureClient() {
+  void _ensureNotDisposed() {
     if (_disposed) {
       throw const AlbumCoverSearchException(
         AlbumCoverErrorKind.cancelled,
         '封面搜索服务已关闭',
       );
     }
+  }
+
+  HttpClient _ensureClient() {
+    _ensureNotDisposed();
     return _client ??= (_clientFactory()..connectionTimeout = searchTimeout);
   }
 
@@ -115,9 +147,30 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+
+    const disposedError = AlbumCoverSearchException(
+      AlbumCoverErrorKind.cancelled,
+      '封面搜索服务已关闭',
+    );
+    while (_requestWaiters.isNotEmpty) {
+      final waiter = _requestWaiters.removeFirst();
+      if (!waiter.isCompleted) {
+        waiter.completeError(disposedError);
+      }
+    }
+
+    final aborts = _activeAborts.toList(growable: false);
+    _activeAborts.clear();
+    for (final abort in aborts) {
+      try {
+        abort();
+      } catch (_) {}
+    }
+
     _client?.close(force: true);
     _client = null;
     _cache.clear();
+    _inFlightSearches.clear();
   }
 
   @override
@@ -131,6 +184,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     String? artistHint,
     String? albumHint,
   }) async {
+    _ensureNotDisposed();
     final trimmed = query.trim();
     if (trimmed.isEmpty || sources.isEmpty) {
       return const AlbumCoverSearchResult(candidates: []);
@@ -140,6 +194,35 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     final cached = _readCache(cacheKey);
     if (cached != null) return cached;
 
+    final existingInFlight = _inFlightSearches[cacheKey];
+    if (existingInFlight != null) {
+      return existingInFlight;
+    }
+
+    final future = _executeSearch(
+      cacheKey: cacheKey,
+      trimmed: trimmed,
+      sources: sources,
+      artistHint: artistHint,
+      albumHint: albumHint,
+    );
+    _inFlightSearches[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightSearches[cacheKey], future)) {
+        _inFlightSearches.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<AlbumCoverSearchResult> _executeSearch({
+    required String cacheKey,
+    required String trimmed,
+    required Set<AlbumCoverSource> sources,
+    String? artistHint,
+    String? albumHint,
+  }) async {
     final futures = <AlbumCoverSource, Future<List<AlbumCoverCandidate>>>{
       for (final source in sources) source: _searchOne(source, trimmed),
     };
@@ -157,6 +240,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       }),
     );
 
+    _ensureNotDisposed();
     final ranked = AlbumCoverSearchPolicy.deduplicateAndRankCandidates(
       rawCandidates,
       query: trimmed,
@@ -167,9 +251,9 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       candidates: ranked,
       failedSources: failed,
     );
-    // Cache when at least one source succeeded so transient full outages are
-    // not stuck in cache.
-    if (failed.length < sources.length) {
+    // Only cache clean responses (no failed sources) so transient single-source
+    // or full outages never pollute the cache.
+    if (failed.isEmpty && !_disposed) {
       _writeCache(cacheKey, result);
     }
     return result;
@@ -196,8 +280,10 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       maxBytes: maxSearchBytes,
       timeout: searchTimeout,
     );
-    return AlbumCoverSearchPolicy.parseDoubanResponse(
-      utf8.decode(response.bytes),
+    return _parseResponseBody(
+      response.bytes,
+      uri: uri,
+      parser: AlbumCoverSearchPolicy.parseDoubanResponse,
     );
   }
 
@@ -213,13 +299,16 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       maxBytes: maxSearchBytes,
       timeout: searchTimeout,
     );
-    return AlbumCoverSearchPolicy.parseItunesResponse(
-      utf8.decode(response.bytes),
+    return _parseResponseBody(
+      response.bytes,
+      uri: uri,
+      parser: AlbumCoverSearchPolicy.parseItunesResponse,
     );
   }
 
   Future<List<AlbumCoverCandidate>> _searchMusicBrainz(String query) async {
     await _acquireMusicBrainzSlot();
+    _ensureNotDisposed();
     final uri = Uri.https('musicbrainz.org', '/ws/2/release/', {
       'query': query,
       'fmt': 'json',
@@ -231,18 +320,47 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       maxBytes: maxSearchBytes,
       timeout: searchTimeout,
     );
-    return AlbumCoverSearchPolicy.parseMusicBrainzResponse(
-      utf8.decode(response.bytes),
+    return _parseResponseBody(
+      response.bytes,
+      uri: uri,
+      parser: AlbumCoverSearchPolicy.parseMusicBrainzResponse,
     );
+  }
+
+  List<AlbumCoverCandidate> _parseResponseBody(
+    Uint8List bytes, {
+    required Uri uri,
+    required List<AlbumCoverCandidate> Function(String body) parser,
+  }) {
+    try {
+      final text = utf8.decode(bytes);
+      return parser(text);
+    } on AlbumCoverSearchException {
+      rethrow;
+    } on FormatException catch (error) {
+      throw AlbumCoverSearchException(
+        AlbumCoverErrorKind.parseError,
+        '返回数据格式异常：${error.message}',
+        uri: uri,
+      );
+    } catch (error) {
+      throw AlbumCoverSearchException(
+        AlbumCoverErrorKind.parseError,
+        '解析搜索结果失败：$error',
+        uri: uri,
+      );
+    }
   }
 
   /// Enforces MusicBrainz's 1 request/second rate limit without blocking other
   /// search sources.
   Future<void> _acquireMusicBrainzSlot() {
+    _ensureNotDisposed();
     final completer = Completer<void>();
     final previous = _musicBrainzQueue;
     _musicBrainzQueue = previous.then((_) async {
       try {
+        _ensureNotDisposed();
         final last = _lastMusicBrainzAt;
         if (last != null) {
           final elapsed = _clock().difference(last);
@@ -250,6 +368,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
             await _delay(musicBrainzMinInterval - elapsed);
           }
         }
+        _ensureNotDisposed();
         _lastMusicBrainzAt = _clock();
         completer.complete();
       } catch (error, stackTrace) {
@@ -264,6 +383,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     AlbumCoverCandidate candidate, {
     String? targetDirectoryPath,
   }) async {
+    _ensureNotDisposed();
     final primaryUrl = candidate.imageUrl.trim();
     final previewUrl = candidate.previewUrl.trim();
     final urlsToTry = <String>[
@@ -279,12 +399,16 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
 
     Object? lastError;
     for (final rawUrl in urlsToTry) {
+      _ensureNotDisposed();
       try {
         return await _downloadSingleUrl(
           candidateId: candidate.id,
           rawUrl: rawUrl,
           targetDirectoryPath: targetDirectoryPath,
         );
+      } on AlbumCoverSearchException catch (error) {
+        if (error.kind == AlbumCoverErrorKind.cancelled) rethrow;
+        lastError = error;
       } catch (error) {
         lastError = error;
       }
@@ -303,6 +427,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     required String rawUrl,
     String? targetDirectoryPath,
   }) async {
+    _ensureNotDisposed();
     final parsed = Uri.tryParse(rawUrl);
     if (parsed == null) {
       throw AlbumCoverSearchException(
@@ -326,18 +451,33 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       fetched.bytes,
       contentType: fetched.contentType,
     );
+    if (_imageDecoder != null) {
+      try {
+        await _imageDecoder(fetched.bytes);
+      } catch (_) {
+        throw const AlbumCoverSearchException(
+          AlbumCoverErrorKind.invalidImage,
+          '图片解码校验失败',
+        );
+      }
+    }
 
+    _ensureNotDisposed();
     final dir = await _resolveTempDirectory(targetDirectoryPath);
     final safeId = candidateId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final stamp = _clock().microsecondsSinceEpoch;
+    final seq = ++_tempFileSequence;
     final finalPath =
-        '${dir.path}${Platform.pathSeparator}cover_${safeId}_$stamp${format.extension}';
+        '${dir.path}${Platform.pathSeparator}cover_${safeId}_${stamp}_$seq${format.extension}';
     final partPath = '$finalPath.part';
     final partFile = File(partPath);
     final finalFile = File(finalPath);
 
     try {
       await partFile.writeAsBytes(fetched.bytes, flush: true);
+      if (await finalFile.exists()) {
+        await finalFile.delete();
+      }
       await partFile.rename(finalPath);
       return finalPath;
     } catch (_) {
@@ -353,10 +493,17 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     if (trimmed == null || trimmed.isEmpty) return;
     try {
       final managedDir = await _resolveTempDirectory(null);
-      final dirPrefix = '${_normalizePathForPrefix(managedDir.path)}/';
-      final fileNorm = _normalizePathForPrefix(trimmed);
+      if (!await managedDir.exists()) return;
+      final canonicalDir = await managedDir.resolveSymbolicLinks();
+      final dirPrefix = '${_normalizePathForPrefix(canonicalDir)}/';
+      // Never follow a symlink out of the managed temporary directory.
+      if (await FileSystemEntity.isLink(trimmed)) return;
+      final file = File(trimmed);
+      if (!await file.exists()) return;
+      final canonicalFile = await file.resolveSymbolicLinks();
+      final fileNorm = _normalizePathForPrefix(canonicalFile);
       if (!fileNorm.startsWith(dirPrefix)) return;
-      await _safeDeleteFile(File(trimmed));
+      await _safeDeleteFile(file);
     } catch (_) {
       // Best-effort cleanup only.
     }
@@ -381,13 +528,16 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     required int maxBytes,
     required Duration timeout,
   }) async {
-    await _acquireConcurrencySlot();
+    _ensureNotDisposed();
+    final deadline = _clock().add(timeout);
+    await _acquireConcurrencySlot(timeout, uri: initialUri);
     try {
+      _ensureNotDisposed();
       return await _fetchBytesWithRedirects(
         initialUri,
         isImageRequest: isImageRequest,
         maxBytes: maxBytes,
-        timeout: timeout,
+        deadline: deadline,
       );
     } finally {
       _releaseConcurrencySlot();
@@ -398,19 +548,19 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     Uri initialUri, {
     required bool isImageRequest,
     required int maxBytes,
-    required Duration timeout,
+    required DateTime deadline,
   }) async {
     var currentUri = AlbumCoverSearchPolicy.validateUri(
       initialUri,
       isImageRequest: isImageRequest,
     );
-    final deadline = _clock().add(timeout);
 
     for (
       var redirectCount = 0;
       redirectCount <= maxRedirects;
       redirectCount++
     ) {
+      _ensureNotDisposed();
       final remaining = deadline.difference(_clock());
       if (remaining <= Duration.zero) {
         throw AlbumCoverSearchException(
@@ -422,6 +572,11 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
 
       final headers = AlbumCoverSearchPolicy.headersForUri(currentUri);
       final response = await _sendHop(currentUri, headers, remaining);
+
+      if (_disposed) {
+        await _abortQuietly(response);
+        _ensureNotDisposed();
+      }
 
       if (_isRedirectStatus(response.statusCode)) {
         await _abortQuietly(response);
@@ -456,6 +611,16 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
         throw AlbumCoverSearchException(
           AlbumCoverErrorKind.rateLimited,
           '请求过于频繁（HTTP 429），请稍后再试',
+          statusCode: response.statusCode,
+          uri: currentUri,
+        );
+      }
+
+      if (response.statusCode == 404) {
+        await _abortQuietly(response);
+        throw AlbumCoverSearchException(
+          AlbumCoverErrorKind.notFound,
+          isImageRequest ? '封面图片不存在（HTTP 404）' : '未找到资源（HTTP 404）',
           statusCode: response.statusCode,
           uri: currentUri,
         );
@@ -515,32 +680,128 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     Map<String, String> headers,
     Duration timeout,
   ) async {
-    try {
-      final sender = _customSender ?? _defaultSendHop;
-      return await sender(uri, headers).timeout(timeout);
-    } on TimeoutException {
-      throw AlbumCoverSearchException(
-        AlbumCoverErrorKind.timeout,
-        '网络连接超时',
-        uri: uri,
+    _ensureNotDisposed();
+    final completer = Completer<AlbumCoverRawHttpResponse>();
+    var aborted = false;
+    HttpClientRequest? activeRequest;
+
+    void cancelUnderlying() {
+      if (aborted) return;
+      aborted = true;
+      try {
+        activeRequest?.abort();
+      } catch (_) {}
+    }
+
+    void failWith(AlbumCoverSearchException error) {
+      if (completer.isCompleted) return;
+      cancelUnderlying();
+      completer.completeError(error);
+    }
+
+    final timer = Timer(timeout, () {
+      failWith(
+        AlbumCoverSearchException(
+          AlbumCoverErrorKind.timeout,
+          '网络连接超时',
+          uri: uri,
+        ),
       );
-    } on AlbumCoverSearchException {
-      rethrow;
-    } catch (error) {
-      throw AlbumCoverSearchException(
-        AlbumCoverErrorKind.network,
-        '网络请求失败：$error',
-        uri: uri,
+    });
+
+    void disposeHook() {
+      timer.cancel();
+      failWith(
+        const AlbumCoverSearchException(
+          AlbumCoverErrorKind.cancelled,
+          '封面搜索服务已关闭',
+        ),
       );
     }
+
+    _activeAborts.add(disposeHook);
+
+    Future<AlbumCoverRawHttpResponse> invoke() {
+      final custom = _customSender;
+      if (custom != null) {
+        return custom(uri, headers);
+      }
+      return _defaultSendHop(
+        uri,
+        headers,
+        onRequestCreated: (req) {
+          activeRequest = req;
+          if (aborted || _disposed) {
+            try {
+              req.abort();
+            } catch (_) {}
+          }
+        },
+      );
+    }
+
+    unawaited(
+      invoke().then(
+        (response) {
+          timer.cancel();
+          _activeAborts.remove(disposeHook);
+          if (completer.isCompleted || aborted || _disposed) {
+            // Request timed out or service was disposed before response arrived:
+            // actively abort the late response so its socket is never leaked.
+            unawaited(_abortQuietly(response));
+            if (!completer.isCompleted) {
+              completer.completeError(
+                const AlbumCoverSearchException(
+                  AlbumCoverErrorKind.cancelled,
+                  '封面搜索服务已关闭',
+                ),
+              );
+            }
+            return;
+          }
+          completer.complete(response);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          timer.cancel();
+          _activeAborts.remove(disposeHook);
+          if (completer.isCompleted) return;
+          if (error is AlbumCoverSearchException) {
+            completer.completeError(error, stackTrace);
+            return;
+          }
+          if (_disposed) {
+            completer.completeError(
+              const AlbumCoverSearchException(
+                AlbumCoverErrorKind.cancelled,
+                '封面搜索服务已关闭',
+              ),
+              stackTrace,
+            );
+            return;
+          }
+          completer.completeError(
+            AlbumCoverSearchException(
+              AlbumCoverErrorKind.network,
+              '网络请求失败：$error',
+              uri: uri,
+            ),
+            stackTrace,
+          );
+        },
+      ),
+    );
+
+    return completer.future;
   }
 
   Future<AlbumCoverRawHttpResponse> _defaultSendHop(
     Uri uri,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    required void Function(HttpClientRequest request) onRequestCreated,
+  }) async {
     final client = _ensureClient();
     final request = await client.getUrl(uri);
+    onRequestCreated(request);
     request.followRedirects = false;
     request.maxRedirects = 0;
     headers.forEach(request.headers.set);
@@ -581,13 +842,30 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     late final StreamSubscription<List<int>> subscription;
     Timer? timer;
 
+    late final void Function() disposeHook;
+
+    void cleanup() {
+      timer?.cancel();
+      _activeAborts.remove(disposeHook);
+    }
+
     void fail(AlbumCoverSearchException error) {
       if (completer.isCompleted) return;
-      timer?.cancel();
+      cleanup();
       unawaited(subscription.cancel());
       unawaited(_abortQuietly(response));
       completer.completeError(error);
     }
+
+    disposeHook = () {
+      fail(
+        const AlbumCoverSearchException(
+          AlbumCoverErrorKind.cancelled,
+          '封面搜索服务已关闭',
+        ),
+      );
+    };
+    _activeAborts.add(disposeHook);
 
     timer = Timer(timeout, () {
       fail(
@@ -625,7 +903,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       },
       onDone: () {
         if (completer.isCompleted) return;
-        timer?.cancel();
+        cleanup();
         completer.complete(builder.takeBytes());
       },
       cancelOnError: true,
@@ -634,23 +912,52 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
     return completer.future;
   }
 
-  Future<void> _acquireConcurrencySlot() async {
+  Future<void> _acquireConcurrencySlot(
+    Duration timeout, {
+    required Uri uri,
+  }) async {
+    _ensureNotDisposed();
     if (_activeRequests < maxConcurrentRequests) {
       _activeRequests++;
       return;
     }
     final waiter = Completer<void>();
     _requestWaiters.addLast(waiter);
-    await waiter.future;
+    final timer = Timer(timeout, () {
+      if (!waiter.isCompleted) {
+        _requestWaiters.remove(waiter);
+        waiter.completeError(
+          AlbumCoverSearchException(
+            AlbumCoverErrorKind.timeout,
+            '请求排队超时',
+            uri: uri,
+          ),
+        );
+      }
+    });
+    try {
+      await waiter.future;
+    } finally {
+      timer.cancel();
+    }
   }
 
   void _releaseConcurrencySlot() {
-    if (_requestWaiters.isNotEmpty) {
+    while (_requestWaiters.isNotEmpty) {
       final next = _requestWaiters.removeFirst();
       if (!next.isCompleted) {
+        if (_disposed) {
+          next.completeError(
+            const AlbumCoverSearchException(
+              AlbumCoverErrorKind.cancelled,
+              '封面搜索服务已关闭',
+            ),
+          );
+          continue;
+        }
         next.complete();
+        return;
       }
-      return;
     }
     if (_activeRequests > 0) {
       _activeRequests--;
@@ -679,7 +986,7 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
       _cache.remove(key);
       return null;
     }
-    // Refresh recency.
+    // Refresh LRU recency.
     _cache.remove(key);
     _cache[key] = entry;
     return entry.result;
@@ -720,8 +1027,11 @@ class HttpAlbumCoverSearchService implements AlbumCoverSearchService {
   }
 
   static String _normalizePathForPrefix(String path) {
-    final abs = File(path).absolute.path.replaceAll('\\', '/');
-    return Platform.isWindows ? abs.toLowerCase() : abs;
+    final normalized = Uri.file(
+      File(path).absolute.path,
+      windows: Platform.isWindows,
+    ).toFilePath(windows: Platform.isWindows).replaceAll('\\', '/');
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
   }
 }
 

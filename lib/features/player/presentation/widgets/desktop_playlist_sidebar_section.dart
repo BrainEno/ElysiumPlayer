@@ -10,6 +10,7 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../domain/models/local_playlist.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/repositories/local_media_metadata_repository.dart';
+import '../../domain/services/playlist_cover_storage.dart';
 import 'local_collection_actions.dart';
 import 'playlist_cover_artwork.dart';
 
@@ -17,6 +18,7 @@ import 'playlist_cover_artwork.dart';
 class DesktopPlaylistSidebarSection extends StatefulWidget {
   final LocalMediaCollectionRepository collectionRepository;
   final LocalMediaMetadataRepository? metadataRepository;
+  final PlaylistCoverStorage? playlistCoverStorage;
   final bool extended;
   final String? currentRoute;
   final ValueChanged<String>? onOpenRoute;
@@ -27,6 +29,7 @@ class DesktopPlaylistSidebarSection extends StatefulWidget {
     required this.collectionRepository,
     required this.extended,
     this.metadataRepository,
+    this.playlistCoverStorage,
     this.currentRoute,
     this.onOpenRoute,
     this.dialogContextResolver,
@@ -132,6 +135,7 @@ class _DesktopPlaylistSidebarSectionState
     final created = await showCreateLocalPlaylistDialog(
       dialogContext,
       repository: widget.collectionRepository,
+      coverStorage: widget.playlistCoverStorage,
     );
     if (created == null || !mounted) return;
     _openRoute(Routes.playlistDetailPath(created.id));

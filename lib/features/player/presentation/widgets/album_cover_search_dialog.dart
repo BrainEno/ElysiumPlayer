@@ -65,6 +65,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
   /// Monotonic tokens to discard stale async search/download completions.
   int _searchGeneration = 0;
   int _downloadGeneration = 0;
+  String? _inFlightQuery;
   bool _disposed = false;
 
   @override
@@ -87,18 +88,24 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
     super.dispose();
   }
 
-  Future<void> _search() async {
+  Future<void> _search({bool force = false}) async {
+    if (_downloadingId != null) return;
     final query = _queryController.text.trim();
     if (query.isEmpty) {
       _searchGeneration++;
+      _inFlightQuery = null;
       setState(() {
         _loading = false;
         _error = '请输入专辑名或艺人名';
       });
       return;
     }
+    if (!force && _loading && _inFlightQuery == query) {
+      return;
+    }
 
     final requestId = ++_searchGeneration;
+    _inFlightQuery = query;
     setState(() {
       _loading = true;
       _error = null;
@@ -113,16 +120,26 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
       setState(() {
         _result = result;
         _loading = false;
+        _inFlightQuery = null;
         if (result.candidates.isEmpty && result.failedSources.isNotEmpty) {
-          _error = '暂未获取到封面，请检查网络或尝试更换关键词';
+          _error = '封面源请求失败，请检查网络或稍后重试';
         }
       });
     } catch (error) {
       if (_disposed || !mounted || requestId != _searchGeneration) return;
       setState(() {
         _loading = false;
+        _inFlightQuery = null;
         _error = '搜索封面失败：$error';
       });
+    }
+  }
+
+  Future<void> _deleteTempCoverBestEffort(String path) async {
+    try {
+      await widget.searchService.deleteTemporaryCover(path);
+    } catch (_) {
+      // Best-effort cleanup of orphan temporary cover.
     }
   }
 
@@ -137,7 +154,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
       final localPath = await widget.searchService.downloadCover(candidate);
       if (_disposed || !mounted || downloadId != _downloadGeneration) {
         // Dialog was closed or cancelled while downloading: clean up orphan.
-        unawaited(widget.searchService.deleteTemporaryCover(localPath));
+        unawaited(_deleteTempCoverBestEffort(localPath));
         return;
       }
       Navigator.of(context).pop(localPath);
@@ -161,6 +178,128 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
     final source = _selectedSource;
     if (source == null) return all;
     return all.where((item) => item.source == source).toList(growable: false);
+  }
+
+  Widget _buildEmptyOrFailureBody(
+    BuildContext context,
+    Map<AlbumCoverSource, String> failedSources,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    final selected = _selectedSource;
+    final allCandidates = _result?.candidates ?? const <AlbumCoverCandidate>[];
+
+    if (_result == null) {
+      if (_error != null) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: AppColors.errorText,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                key: const ValueKey('album-cover-search-retry'),
+                onPressed: () => unawaited(_search(force: true)),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('重试'),
+              ),
+            ],
+          ),
+        );
+      }
+      return Center(
+        child: Text(
+          '输入专辑或艺人名称开始搜索',
+          style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
+        ),
+      );
+    }
+
+    if (selected != null && failedSources.containsKey(selected)) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${selected.label} 暂时不可用：${failedSources[selected]}',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(color: AppColors.errorText),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: [
+                OutlinedButton(
+                  onPressed: () => setState(() => _selectedSource = null),
+                  child: const Text('查看全部来源'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('album-cover-search-retry'),
+                  onPressed: () => unawaited(_search(force: true)),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重试'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (allCandidates.isEmpty && failedSources.isNotEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '所有封面源均请求失败（${failedSources.keys.map((s) => s.label).join('、')}）',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(color: AppColors.errorText),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
+              key: const ValueKey('album-cover-search-retry'),
+              onPressed: () => unawaited(_search(force: true)),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('重试搜索'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (selected != null && allCandidates.isNotEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${selected.label} 暂无匹配封面',
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton(
+              onPressed: () => setState(() => _selectedSource = null),
+              child: const Text('查看全部来源'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Center(
+      child: Text(
+        '没有找到匹配的封面，可尝试简化关键词',
+        style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
+      ),
+    );
   }
 
   @override
@@ -192,6 +331,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                   child: TextField(
                     key: const ValueKey('album-cover-search-field'),
                     controller: _queryController,
+                    enabled: _downloadingId == null,
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => unawaited(_search()),
                     decoration: const InputDecoration(
@@ -204,7 +344,9 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                 const SizedBox(width: AppSpacing.sm),
                 FilledButton(
                   key: const ValueKey('album-cover-search-submit'),
-                  onPressed: () => unawaited(_search()),
+                  onPressed: _downloadingId != null
+                      ? null
+                      : () => unawaited(_search()),
                   child: _loading
                       ? const AppButtonSpinner(size: 16)
                       : const Text('搜索'),
@@ -219,14 +361,18 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
                 ChoiceChip(
                   label: const Text('全部来源'),
                   selected: _selectedSource == null,
-                  onSelected: (_) => setState(() => _selectedSource = null),
+                  onSelected: _downloadingId != null
+                      ? null
+                      : (_) => setState(() => _selectedSource = null),
                 ),
                 for (final source in AlbumCoverSource.values)
                   ChoiceChip(
                     key: ValueKey('album-cover-source:${source.name}'),
                     label: Text(source.label),
                     selected: _selectedSource == source,
-                    onSelected: (_) => setState(() => _selectedSource = source),
+                    onSelected: _downloadingId != null
+                        ? null
+                        : (_) => setState(() => _selectedSource = source),
                   ),
               ],
             ),
@@ -254,16 +400,7 @@ class _AlbumCoverSearchDialogState extends State<AlbumCoverSearchDialog> {
               child: _loading && filtered.isEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : filtered.isEmpty
-                  ? Center(
-                      child: Text(
-                        _result == null
-                            ? '输入专辑或艺人名称开始搜索'
-                            : '没有找到匹配的封面，可尝试简化关键词',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    )
+                  ? _buildEmptyOrFailureBody(context, failedSources)
                   : GridView.builder(
                       key: const ValueKey('album-cover-results-grid'),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

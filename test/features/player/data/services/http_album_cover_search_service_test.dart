@@ -191,6 +191,148 @@ void main() {
       await service.search('范特西', sources: const {AlbumCoverSource.itunes});
       expect(networkCalls, 2);
     });
+
+    test(
+      'never caches failed searches and coalesces identical in-flight searches',
+      () async {
+        var calls = 0;
+        var failNext = true;
+        final gate = Completer<void>();
+
+        final service = HttpAlbumCoverSearchService(
+          defaultTempDirectory: tempDir,
+          httpSender: (uri, headers) async {
+            calls++;
+            if (failNext) {
+              return _bytesResponse(const [], statusCode: 429);
+            }
+            await gate.future;
+            return _bytesResponse(
+              utf8.encode(
+                jsonEncode({
+                  'results': [
+                    {
+                      'collectionId': 10,
+                      'collectionName': '范特西',
+                      'artistName': '周杰伦',
+                      'artworkUrl100':
+                          'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
+                    },
+                  ],
+                }),
+              ),
+            );
+          },
+        );
+        addTearDown(service.dispose);
+
+        // 1. Failed (429) search must NOT be cached.
+        final failed = await service.search(
+          '范特西',
+          sources: const {AlbumCoverSource.itunes},
+        );
+        expect(failed.candidates, isEmpty);
+        expect(failed.failedSources[AlbumCoverSource.itunes], contains('频繁'));
+        expect(calls, 1);
+
+        // 2. Two concurrent identical searches must coalesce into 1 network call.
+        failNext = false;
+        final f1 = service.search(
+          '范特西',
+          sources: const {AlbumCoverSource.itunes},
+        );
+        final f2 = service.search(
+          '范特西',
+          sources: const {AlbumCoverSource.itunes},
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, 2);
+        gate.complete();
+        final results = await Future.wait([f1, f2]);
+        expect(results[0].candidates, hasLength(1));
+        expect(results[1].candidates, hasLength(1));
+        expect(calls, 2);
+      },
+    );
+
+    test(
+      'dispose unblocks queued concurrency waiters and rejects new calls',
+      () async {
+        final blocker = Completer<AlbumCoverRawHttpResponse>();
+        var started = 0;
+        final service = HttpAlbumCoverSearchService(
+          defaultTempDirectory: tempDir,
+          maxConcurrentRequests: 1,
+          httpSender: (uri, headers) {
+            started++;
+            return blocker.future;
+          },
+        );
+
+        final first = service.downloadCover(
+          const AlbumCoverCandidate(
+            id: 'c1',
+            source: AlbumCoverSource.itunes,
+            title: 'A',
+            artist: 'B',
+            imageUrl: 'https://is1-ssl.mzstatic.com/image/1000x1000bb.jpg',
+            previewUrl: '',
+          ),
+        );
+        final second = service.downloadCover(
+          const AlbumCoverCandidate(
+            id: 'c2',
+            source: AlbumCoverSource.itunes,
+            title: 'A',
+            artist: 'B',
+            imageUrl: 'https://is1-ssl.mzstatic.com/image/1000x1000bb.jpg',
+            previewUrl: '',
+          ),
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(started, 1);
+
+        service.dispose();
+
+        // Queued second call must unblock immediately with cancelled.
+        await expectLater(
+          second,
+          throwsA(
+            isA<AlbumCoverSearchException>().having(
+              (e) => e.kind,
+              'kind',
+              AlbumCoverErrorKind.cancelled,
+            ),
+          ),
+        );
+
+        // Complete first blocker so future settles cleanly.
+        blocker.complete(_bytesResponse(validPngBytes()));
+        await expectLater(
+          first,
+          throwsA(
+            isA<AlbumCoverSearchException>().having(
+              (e) => e.kind,
+              'kind',
+              AlbumCoverErrorKind.cancelled,
+            ),
+          ),
+        );
+
+        // Subsequent calls after dispose must fail immediately.
+        await expectLater(
+          service.search('范特西'),
+          throwsA(
+            isA<AlbumCoverSearchException>().having(
+              (e) => e.kind,
+              'kind',
+              AlbumCoverErrorKind.cancelled,
+            ),
+          ),
+        );
+      },
+    );
   });
 
   group('HttpAlbumCoverSearchService download security & validation', () {
@@ -499,6 +641,94 @@ void main() {
 
         await service.deleteTemporaryCover(externalFile.path);
         expect(await externalFile.exists(), isTrue);
+
+        // Symlink inside temp directory pointing outside must NOT delete target.
+        final linkPath =
+            '${tempDir.path}${Platform.pathSeparator}evil_link.jpg';
+        final link = Link(linkPath);
+        await link.create(externalFile.path);
+        await service.deleteTemporaryCover(linkPath);
+        expect(await externalFile.exists(), isTrue);
+      },
+    );
+
+    test(
+      'supports chunked image response without Content-Length and rejects 404/429',
+      () async {
+        final bytes = validPngBytes();
+        final service = HttpAlbumCoverSearchService(
+          defaultTempDirectory: tempDir,
+          httpSender: (uri, headers) async {
+            if (uri.path.contains('notfound')) {
+              return _bytesResponse(const [], statusCode: 404);
+            }
+            if (uri.path.contains('ratelimit')) {
+              return _bytesResponse(const [], statusCode: 429);
+            }
+            return AlbumCoverRawHttpResponse(
+              statusCode: 200,
+              headers: const {'content-type': 'image/png'},
+              contentLength: -1,
+              byteStream: Stream<List<int>>.fromIterable([
+                bytes.sublist(0, 16),
+                bytes.sublist(16),
+              ]),
+            );
+          },
+        );
+        addTearDown(service.dispose);
+
+        final path = await service.downloadCover(
+          const AlbumCoverCandidate(
+            id: 'chunked',
+            source: AlbumCoverSource.itunes,
+            title: 'A',
+            artist: 'B',
+            imageUrl: 'https://is1-ssl.mzstatic.com/image/chunked.png',
+            previewUrl: '',
+          ),
+        );
+        expect(await File(path).readAsBytes(), bytes);
+
+        await expectLater(
+          service.downloadCover(
+            const AlbumCoverCandidate(
+              id: '404',
+              source: AlbumCoverSource.itunes,
+              title: 'A',
+              artist: 'B',
+              imageUrl: 'https://is1-ssl.mzstatic.com/image/notfound.png',
+              previewUrl: '',
+            ),
+          ),
+          throwsA(
+            isA<AlbumCoverSearchException>().having(
+              (e) => e.kind,
+              'kind',
+              AlbumCoverErrorKind.notFound,
+            ),
+          ),
+        );
+
+        await expectLater(
+          service.downloadCover(
+            const AlbumCoverCandidate(
+              id: '429',
+              source: AlbumCoverSource.itunes,
+              title: 'A',
+              artist: 'B',
+              imageUrl: 'https://is1-ssl.mzstatic.com/image/ratelimit.png',
+              previewUrl: '',
+            ),
+          ),
+          throwsA(
+            isA<AlbumCoverSearchException>().having(
+              (e) => e.kind,
+              'kind',
+              AlbumCoverErrorKind.rateLimited,
+            ),
+          ),
+        );
       },
     );
   });

@@ -5,6 +5,7 @@ import '../../../../core/theme/spacing_tokens.dart';
 import '../../domain/models/local_playlist.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../../domain/services/playlist_cover_storage.dart';
 import 'local_collection_actions.dart';
 
 class QueuePlaylistSaveResult {
@@ -40,6 +41,7 @@ Future<QueuePlaylistSaveResult?> savePlaybackQueueToPlaylist(
   BuildContext context,
   PlaybackSessionState state, {
   required LocalMediaCollectionRepository repository,
+  PlaylistCoverStorage? coverStorage,
 }) async {
   final paths = localQueuePlaylistPaths(state);
   if (paths.isEmpty) return null;
@@ -142,6 +144,7 @@ Future<QueuePlaylistSaveResult?> savePlaybackQueueToPlaylist(
     playlist = await showCreateLocalPlaylistDialog(
       context,
       repository: collections,
+      coverStorage: coverStorage,
     );
   }
   if (playlist == null) return null;

@@ -15,7 +15,9 @@ enum AlbumCoverSource {
 enum AlbumCoverErrorKind {
   network,
   timeout,
+  notFound,
   httpStatus,
+  parseError,
   responseTooLarge,
   invalidUrl,
   disallowedHost,
@@ -450,6 +452,12 @@ final class AlbumCoverSearchPolicy {
         '下载的封面数据为空或不完整',
       );
     }
+    if (bytes.length > maxImageBytes) {
+      throw const AlbumCoverSearchException(
+        AlbumCoverErrorKind.responseTooLarge,
+        '封面文件超过大小限制',
+      );
+    }
     if (contentType != null && contentType.trim().isNotEmpty) {
       final mime = contentType.split(';').first.trim().toLowerCase();
       final allowedMime =
@@ -475,7 +483,8 @@ final class AlbumCoverSearchPolicy {
   }
 
   /// Deduplicates candidates and ranks them by relevance to [query],
-  /// [albumHint], and [artistHint], keeping deterministic source order on ties.
+  /// [albumHint], and [artistHint], preserving distinct release years and
+  /// editions while suppressing duplicate covers.
   static List<AlbumCoverCandidate> deduplicateAndRankCandidates(
     List<AlbumCoverCandidate> candidates, {
     required String query,
@@ -483,23 +492,36 @@ final class AlbumCoverSearchPolicy {
     String? artistHint,
   }) {
     final seenUrls = <String>{};
-    final seenKeys = <String>{};
-    final deduped = <AlbumCoverCandidate>[];
+    final bySemanticKey = <String, AlbumCoverCandidate>{};
+    final semanticOrder = <String>[];
+
+    int resolutionArea(AlbumCoverCandidate c) =>
+        (c.width ?? 0) * (c.height ?? 0);
 
     for (final candidate in candidates) {
       final normalizedUrl = candidate.imageUrl.trim().toLowerCase();
       if (normalizedUrl.isEmpty || !seenUrls.add(normalizedUrl)) continue;
+      final yearNorm = _normalizeText(candidate.year ?? '');
+      final editionNorm = _normalizeText(candidate.edition ?? '');
+      // Keep distinct years/editions across sources; collapse identical
+      // (title, artist, year, edition) duplicates in favor of higher resolution.
       final semanticKey = [
-        candidate.source.name,
         _normalizeText(candidate.title),
         _normalizeText(candidate.artist),
-        _normalizeText(candidate.year ?? ''),
-        _normalizeText(candidate.edition ?? ''),
+        yearNorm,
+        editionNorm,
       ].join('|');
-      if (!seenKeys.add(semanticKey)) continue;
-      deduped.add(candidate);
+      final existing = bySemanticKey[semanticKey];
+      if (existing == null) {
+        bySemanticKey[semanticKey] = candidate;
+        semanticOrder.add(semanticKey);
+      } else if (resolutionArea(candidate) > resolutionArea(existing)) {
+        bySemanticKey[semanticKey] = candidate;
+      }
     }
+    final deduped = [for (final key in semanticOrder) bySemanticKey[key]!];
 
+    final queryNorm = _normalizeText(query);
     final queryTokens = _tokenize(query);
     final albumNorm = _normalizeText(albumHint ?? '');
     final artistNorm = _normalizeText(artistHint ?? '');
@@ -510,25 +532,50 @@ final class AlbumCoverSearchPolicy {
       final artistCandNorm = _normalizeText(candidate.artist);
       if (albumNorm.isNotEmpty) {
         if (titleNorm == albumNorm) {
-          score += 50;
+          score += 60;
+        } else if (titleNorm.startsWith(albumNorm) ||
+            albumNorm.startsWith(titleNorm)) {
+          score += 35;
         } else if (titleNorm.contains(albumNorm) ||
             albumNorm.contains(titleNorm)) {
-          score += 25;
+          score += 20;
         }
       }
       if (artistNorm.isNotEmpty) {
         if (artistCandNorm == artistNorm) {
-          score += 40;
+          score += 45;
         } else if (artistCandNorm.contains(artistNorm) ||
             artistNorm.contains(artistCandNorm)) {
-          score += 20;
+          score += 22;
         }
       }
-      for (final token in queryTokens) {
-        if (titleNorm.contains(token)) score += 10;
-        if (artistCandNorm.contains(token)) score += 8;
+      if (queryNorm.isNotEmpty && titleNorm == queryNorm) {
+        score += 30;
       }
-      if ((candidate.width ?? 0) >= 500) score += 2;
+      var matchedTokens = 0;
+      for (final token in queryTokens) {
+        var hit = false;
+        if (titleNorm.contains(token)) {
+          score += 12;
+          hit = true;
+        }
+        if (artistCandNorm.contains(token)) {
+          score += 9;
+          hit = true;
+        }
+        if (hit) matchedTokens++;
+      }
+      if (queryTokens.isNotEmpty && matchedTokens == queryTokens.length) {
+        score += 18;
+      }
+      final maxDim = (candidate.width ?? 0) > (candidate.height ?? 0)
+          ? (candidate.width ?? 0)
+          : (candidate.height ?? 0);
+      if (maxDim >= 800) {
+        score += 6;
+      } else if (maxDim >= 500) {
+        score += 3;
+      }
       return score;
     }
 
@@ -539,6 +586,10 @@ final class AlbumCoverSearchPolicy {
     scored.sort((a, b) {
       final byScore = b.score.compareTo(a.score);
       if (byScore != 0) return byScore;
+      final byRes = resolutionArea(
+        b.candidate,
+      ).compareTo(resolutionArea(a.candidate));
+      if (byRes != 0) return byRes;
       final bySource = a.candidate.source.index.compareTo(
         b.candidate.source.index,
       );
@@ -571,53 +622,119 @@ final class AlbumCoverSearchPolicy {
   }
 
   static bool _isValidPng(List<int> bytes) {
-    // 8-byte signature + 25-byte IHDR + 12-byte IEND minimum = 45 bytes
-    // (some minimal PNGs without IDAT are 45 bytes; check >= 33 for signature+IHDR).
-    if (bytes.length < 33) return false;
+    // 8-byte signature + 25-byte IHDR + >=12-byte IDAT + 12-byte IEND = 57 bytes.
+    if (bytes.length < 57) return false;
     const sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     for (var i = 0; i < sig.length; i++) {
       if (bytes[i] != sig[i]) return false;
     }
-    // First chunk must be IHDR (length 13).
-    final ihdrLen = _readUint32BE(bytes, 8);
-    if (ihdrLen != 13) return false;
-    if (bytes[12] != 0x49 ||
-        bytes[13] != 0x48 ||
-        bytes[14] != 0x44 ||
-        bytes[15] != 0x52) {
-      return false;
+    // Walk chunks to verify IHDR (first), at least one IDAT, and IEND (last).
+    var offset = 8;
+    var hasIhdr = false;
+    var hasIdat = false;
+    var hasIend = false;
+    while (offset + 12 <= bytes.length) {
+      final length = _readUint32BE(bytes, offset);
+      final typeOffset = offset + 4;
+      final dataOffset = offset + 8;
+      final nextOffset = dataOffset + length + 4;
+      if (length < 0 || nextOffset > bytes.length) return false;
+
+      final isIhdr =
+          bytes[typeOffset] == 0x49 &&
+          bytes[typeOffset + 1] == 0x48 &&
+          bytes[typeOffset + 2] == 0x44 &&
+          bytes[typeOffset + 3] == 0x52;
+      final isIdat =
+          bytes[typeOffset] == 0x49 &&
+          bytes[typeOffset + 1] == 0x44 &&
+          bytes[typeOffset + 2] == 0x41 &&
+          bytes[typeOffset + 3] == 0x54;
+      final isIend =
+          bytes[typeOffset] == 0x49 &&
+          bytes[typeOffset + 1] == 0x45 &&
+          bytes[typeOffset + 2] == 0x4E &&
+          bytes[typeOffset + 3] == 0x44;
+
+      if (offset == 8) {
+        if (!isIhdr || length != 13) return false;
+        final width = _readUint32BE(bytes, dataOffset);
+        final height = _readUint32BE(bytes, dataOffset + 4);
+        if (width <= 0 ||
+            height <= 0 ||
+            width > maxImageDimension ||
+            height > maxImageDimension) {
+          return false;
+        }
+        hasIhdr = true;
+      } else if (isIdat) {
+        hasIdat = true;
+      } else if (isIend) {
+        if (length != 0) return false;
+        hasIend = true;
+        break;
+      }
+      offset = nextOffset;
     }
-    final width = _readUint32BE(bytes, 16);
-    final height = _readUint32BE(bytes, 20);
-    if (width <= 0 ||
-        height <= 0 ||
-        width > maxImageDimension ||
-        height > maxImageDimension) {
-      return false;
-    }
-    // Verify IEND chunk exists near the end of the file.
-    return _containsSequence(bytes, const [
-      0x49,
-      0x45,
-      0x4E,
-      0x44,
-    ], start: bytes.length > 64 ? bytes.length - 64 : 24);
+    return hasIhdr && hasIdat && hasIend;
   }
 
   static bool _isValidJpeg(List<int> bytes) {
-    if (bytes.length < 20) return false;
+    if (bytes.length < 24) return false;
     if (bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF) {
       return false;
     }
-    // Marker byte after SOI must not be 0x00 or 0xFF.
     if (bytes[3] == 0x00 || bytes[3] == 0xFF) return false;
-    // Verify EOI (FF D9) exists near the end (allowing trailing padding).
+
+    // Parse JPEG marker segments to verify at least one valid SOF frame with
+    // legal dimensions and an EOI marker near the end.
+    var offset = 2;
+    var hasValidSof = false;
+    while (offset + 1 < bytes.length) {
+      if (bytes[offset] != 0xFF) break;
+      while (offset < bytes.length && bytes[offset] == 0xFF) {
+        offset++;
+      }
+      if (offset >= bytes.length) break;
+      final marker = bytes[offset++];
+      // Standalone markers without length field (TEM, RST0..RST7, SOI, EOI).
+      if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD9)) {
+        if (marker == 0xD9) break;
+        continue;
+      }
+      if (offset + 2 > bytes.length) return false;
+      final segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
+      if (segmentLength < 2 || offset + segmentLength > bytes.length) {
+        return false;
+      }
+      // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15.
+      final isSof =
+          (marker >= 0xC0 && marker <= 0xC3) ||
+          (marker >= 0xC5 && marker <= 0xC7) ||
+          (marker >= 0xC9 && marker <= 0xCB) ||
+          (marker >= 0xCD && marker <= 0xCF);
+      if (isSof && segmentLength >= 7) {
+        final height = (bytes[offset + 3] << 8) | bytes[offset + 4];
+        final width = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        if (width <= 0 ||
+            height <= 0 ||
+            width > maxImageDimension ||
+            height > maxImageDimension) {
+          return false;
+        }
+        hasValidSof = true;
+      }
+      // SOS (0xDA) starts entropy-coded scan data until EOI.
+      if (marker == 0xDA) break;
+      offset += segmentLength;
+    }
+    if (!hasValidSof) return false;
     final searchStart = bytes.length > 64 ? bytes.length - 64 : 4;
     return _containsSequence(bytes, const [0xFF, 0xD9], start: searchStart);
   }
 
   static bool _isValidWebp(List<int> bytes) {
-    if (bytes.length < 20) return false;
+    if (bytes.length < 30) return false;
     // "RIFF" .... "WEBP"
     if (bytes[0] != 0x52 ||
         bytes[1] != 0x49 ||
@@ -631,15 +748,48 @@ final class AlbumCoverSearchPolicy {
         bytes[11] != 0x50) {
       return false;
     }
-    // Chunk FourCC at 12..16 must be "VP8 ", "VP8L", or "VP8X".
-    final isVp8 =
-        bytes[12] == 0x56 &&
-        bytes[13] == 0x50 &&
-        bytes[14] == 0x38 &&
-        (bytes[15] == 0x20 || bytes[15] == 0x4C || bytes[15] == 0x58);
-    if (!isVp8) return false;
     final riffSize = _readUint32LE(bytes, 4);
-    return riffSize >= 12 && riffSize <= bytes.length + 16;
+    if (riffSize < 12 || riffSize > bytes.length + 16) return false;
+
+    final c0 = bytes[12];
+    final c1 = bytes[13];
+    final c2 = bytes[14];
+    final c3 = bytes[15];
+    if (c0 != 0x56 || c1 != 0x50 || c2 != 0x38) return false;
+
+    if (c3 == 0x20) {
+      // Lossy VP8 bitstream: sync code 0x9D 0x01 0x2A at offset 23..25.
+      if (bytes[23] != 0x9D || bytes[24] != 0x01 || bytes[25] != 0x2A) {
+        return false;
+      }
+      final width = (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+      final height = (bytes[28] | (bytes[29] << 8)) & 0x3FFF;
+      return width > 0 &&
+          height > 0 &&
+          width <= maxImageDimension &&
+          height <= maxImageDimension;
+    }
+    if (c3 == 0x4C) {
+      // Lossless VP8L: signature byte 0x2F at offset 20.
+      if (bytes[20] != 0x2F) return false;
+      final bits = _readUint32LE(bytes, 21);
+      final width = (bits & 0x3FFF) + 1;
+      final height = ((bits >> 14) & 0x3FFF) + 1;
+      return width > 0 &&
+          height > 0 &&
+          width <= maxImageDimension &&
+          height <= maxImageDimension;
+    }
+    if (c3 == 0x58) {
+      // Extended VP8X: 24-bit width-1 at 24..26, height-1 at 27..29.
+      final width = (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1;
+      final height = (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1;
+      return width > 0 &&
+          height > 0 &&
+          width <= maxImageDimension &&
+          height <= maxImageDimension;
+    }
+    return false;
   }
 
   static bool _isValidGif(List<int> bytes) {

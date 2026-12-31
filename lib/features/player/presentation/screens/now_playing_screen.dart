@@ -11,6 +11,7 @@ import '../../domain/services/audio_player_service.dart';
 import '../../domain/services/playback_lyrics_availability.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../../domain/services/playlist_cover_storage.dart';
 import '../../domain/services/sleep_timer_service.dart';
 import '../playback_screen_dependencies.dart';
 import '../widgets/now_playing_lyrics_project_action.dart';
@@ -78,6 +79,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           child: PlaybackQueuePanel(
             session: _session,
             collectionRepository: widget.dependencies.localCollectionRepository,
+            playlistCoverStorage: widget.dependencies.playlistCoverStorage,
             height: height,
             allowClearAll: true,
           ),
@@ -300,6 +302,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         immersiveKtv: widget.dependencies.immersiveKtv,
                         collectionRepository:
                             widget.dependencies.localCollectionRepository,
+                        playlistCoverStorage:
+                            widget.dependencies.playlistCoverStorage,
                         sessionState: session,
                         playback: playback,
                         session: _session,
@@ -351,6 +355,7 @@ class _NowPlayingBody extends StatelessWidget {
   final PlaybackLyricsResolver lyricsResolver;
   final ImmersiveKtvDependencies immersiveKtv;
   final LocalMediaCollectionRepository collectionRepository;
+  final PlaylistCoverStorage? playlistCoverStorage;
   final PlaybackSessionState sessionState;
   final PlaybackState playback;
   final PlaybackSessionService session;
@@ -364,6 +369,7 @@ class _NowPlayingBody extends StatelessWidget {
     required this.lyricsResolver,
     required this.immersiveKtv,
     required this.collectionRepository,
+    this.playlistCoverStorage,
     required this.sessionState,
     required this.playback,
     required this.session,
@@ -413,6 +419,7 @@ class _NowPlayingBody extends StatelessWidget {
                       child: PlaybackQueuePanel(
                         session: session,
                         collectionRepository: collectionRepository,
+                        playlistCoverStorage: playlistCoverStorage,
                         height: queueHeight,
                         allowClearAll: true,
                       ),

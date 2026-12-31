@@ -32,10 +32,13 @@ class _FakePlaybackSession implements PlaybackSessionService {
 }
 
 class _FakeCoverService implements AlbumCoverSearchService {
-  final String downloadPath;
+  final List<String> downloadPaths;
   final List<String> deletedTempCovers = [];
+  bool failDeleteTempCover = false;
+  int _downloadIndex = 0;
 
-  _FakeCoverService(this.downloadPath);
+  _FakeCoverService(String downloadPath) : downloadPaths = [downloadPath];
+  _FakeCoverService.sequence(this.downloadPaths);
 
   @override
   Future<AlbumCoverSearchResult> search(
@@ -66,11 +69,19 @@ class _FakeCoverService implements AlbumCoverSearchService {
   Future<String> downloadCover(
     AlbumCoverCandidate candidate, {
     String? targetDirectoryPath,
-  }) async => downloadPath;
+  }) async {
+    final index = _downloadIndex < downloadPaths.length
+        ? _downloadIndex++
+        : downloadPaths.length - 1;
+    return downloadPaths[index];
+  }
 
   @override
   Future<void> deleteTemporaryCover(String? filePath) async {
     if (filePath != null) deletedTempCovers.add(filePath);
+    if (failDeleteTempCover) {
+      throw const FileSystemException('temp delete failed');
+    }
   }
 
   @override
@@ -331,6 +342,106 @@ void main() {
       expect(reloaded.artworkPath, isNot(equals(tempCoverFile.path)));
       expect(await File(reloaded.artworkPath!).exists(), isTrue);
       expect(await File(reloaded.artworkPath!).readAsBytes(), validPngBytes());
+    },
+  );
+
+  testWidgets(
+    'cleans replaced temp cover immediately, clears temp cover on remove, and survives temp cleanup failure on retry',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _RecordingMetadataRepository(
+        stored: LocalMediaMetadata(
+          sourcePath: '/music/song.mp3',
+          title: '爱在西元前',
+          artist: '周杰伦',
+          album: '范特西',
+          updatedAt: DateTime(2026, 1, 1),
+          metadata: const {'linkedLyricProjectId': 'proj-keep-me'},
+        ),
+      )..failSave = true;
+      final coverService = _FakeCoverService.sequence([
+        '/tmp/elysium_cover_cache/first.png',
+        '/tmp/elysium_cover_cache/second.png',
+      ])..failDeleteTempCover = true;
+      final session = _FakePlaybackSession();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () {
+                  unawaited(
+                    showLocalMediaMetadataDialog(
+                      context,
+                      _testItem('/music/song.mp3'),
+                      repository: repo,
+                      session: session,
+                      albumCoverSearchService: coverService,
+                    ),
+                  );
+                },
+                child: const Text('编辑'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('编辑'));
+      await tester.pumpAndSettle();
+
+      // 1. Download first cover.
+      await tester.tap(
+        find.byKey(const ValueKey('metadata-dialog-search-cover-online')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('album-cover-candidate:itunes:1')),
+      );
+      await tester.pumpAndSettle();
+      expect(coverService.deletedTempCovers, isEmpty);
+
+      // 2. Replace with second cover -> first temp cover cleaned immediately.
+      await tester.tap(
+        find.byKey(const ValueKey('metadata-dialog-search-cover-online')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('album-cover-candidate:itunes:1')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        coverService.deletedTempCovers,
+        contains('/tmp/elysium_cover_cache/first.png'),
+      );
+
+      // 3. First save fails -> second temp cover is NOT deleted so retry works.
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('保存歌曲资料失败'), findsOneWidget);
+      expect(
+        coverService.deletedTempCovers.contains(
+          '/tmp/elysium_cover_cache/second.png',
+        ),
+        isFalse,
+      );
+
+      // 4. Retry save succeeds even though deleteTemporaryCover throws, and
+      //    preserves existing lyrics metadata.
+      repo.failSave = false;
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('编辑歌曲资料'), findsNothing);
+      expect(
+        coverService.deletedTempCovers,
+        contains('/tmp/elysium_cover_cache/second.png'),
+      );
+      expect(repo.stored?.metadata['linkedLyricProjectId'], 'proj-keep-me');
     },
   );
 }

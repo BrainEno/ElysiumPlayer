@@ -82,6 +82,7 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
   bool _removeArtwork = false;
   bool _loading = true;
   bool _saving = false;
+  bool _pickingArtwork = false;
   String? _error;
 
   @override
@@ -124,52 +125,95 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
   }
 
   Future<void> _pickArtwork() async {
-    final result = await FilePicker.platform.pickFiles(
-      dialogTitle: '选择歌曲封面',
-      type: FileType.custom,
-      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'],
-      allowMultiple: false,
-    );
-    final path = result?.files.single.path;
-    if (path == null || path.isEmpty || !mounted) return;
-    setState(() {
-      _newArtworkSource = path;
-      _previewArtworkPath = path;
-      _removeArtwork = false;
-      _error = null;
-    });
+    if (_saving || _pickingArtwork) return;
+    _pickingArtwork = true;
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        dialogTitle: '选择歌曲封面',
+        type: FileType.custom,
+        allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'],
+        allowMultiple: false,
+      );
+      final path = result?.files.single.path;
+      if (path == null || path.isEmpty || !mounted) return;
+      final replaced = _newArtworkSource;
+      setState(() {
+        _newArtworkSource = path;
+        _previewArtworkPath = path;
+        _removeArtwork = false;
+        _error = null;
+      });
+      if (replaced != null && replaced != path) {
+        unawaited(_cleanupTempCoverIfTracked(replaced));
+      }
+    } finally {
+      _pickingArtwork = false;
+    }
   }
 
   Future<void> _searchCoverOnline() async {
     final service = widget.albumCoverSearchService;
-    if (service == null) return;
-    final path = await showAlbumCoverSearchDialog(
-      context,
-      searchService: service,
-      albumTitle: _albumController.text,
-      artistName: _artistController.text,
-      songTitle: _titleController.text,
-    );
-    if (path == null || path.isEmpty) return;
-    if (!mounted) {
-      unawaited(service.deleteTemporaryCover(path));
-      return;
+    if (service == null || _saving || _pickingArtwork) return;
+    _pickingArtwork = true;
+    try {
+      final path = await showAlbumCoverSearchDialog(
+        context,
+        searchService: service,
+        albumTitle: _albumController.text,
+        artistName: _artistController.text,
+        songTitle: _titleController.text,
+      );
+      if (path == null || path.isEmpty) return;
+      if (!mounted) {
+        unawaited(_deleteTempCoverBestEffort(service, path));
+        return;
+      }
+      final replaced = _newArtworkSource;
+      _downloadedTempCovers.add(path);
+      setState(() {
+        _newArtworkSource = path;
+        _previewArtworkPath = path;
+        _removeArtwork = false;
+        _error = null;
+      });
+      if (replaced != null && replaced != path) {
+        unawaited(_cleanupTempCoverIfTracked(replaced));
+      }
+    } finally {
+      _pickingArtwork = false;
     }
-    _downloadedTempCovers.add(path);
-    setState(() {
-      _newArtworkSource = path;
-      _previewArtworkPath = path;
-      _removeArtwork = false;
-      _error = null;
-    });
   }
 
   void _clearArtwork() {
+    if (_saving) return;
+    final replaced = _newArtworkSource;
     setState(() {
       _newArtworkSource = null;
       _previewArtworkPath = null;
       _removeArtwork = true;
     });
+    if (replaced != null) {
+      unawaited(_cleanupTempCoverIfTracked(replaced));
+    }
+  }
+
+  Future<void> _deleteTempCoverBestEffort(
+    AlbumCoverSearchService service,
+    String path,
+  ) async {
+    try {
+      await service.deleteTemporaryCover(path);
+    } catch (_) {
+      // Best-effort cleanup: temp file cleanup errors must never break dialog
+      // state or metadata persistence.
+    }
+  }
+
+  Future<void> _cleanupTempCoverIfTracked(String path) async {
+    final service = widget.albumCoverSearchService;
+    if (service == null) return;
+    if (!_downloadedTempCovers.remove(path)) return;
+    await _deleteTempCoverBestEffort(service, path);
   }
 
   Future<void> _cleanupDownloadedTempCovers() async {
@@ -178,7 +222,7 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
     final paths = _downloadedTempCovers.toList(growable: false);
     _downloadedTempCovers.clear();
     for (final path in paths) {
-      await service.deleteTemporaryCover(path);
+      await _deleteTempCoverBestEffort(service, path);
     }
   }
 
@@ -199,7 +243,12 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
     String? newlyImportedArtwork;
 
     try {
-      String? targetArtworkPath = previousArtwork;
+      // Lyrics or metadata may have been updated while the dialog was open:
+      // read the newest record before writing so concurrent links are kept.
+      final latest = await _latestStored();
+      final currentStoredArtwork = latest?.artworkPath ?? previousArtwork;
+
+      String? targetArtworkPath = currentStoredArtwork;
       if (_removeArtwork) {
         targetArtworkPath = null;
       } else if (_newArtworkSource != null) {
@@ -210,9 +259,6 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
         targetArtworkPath = newlyImportedArtwork;
       }
 
-      // Lyrics may have been linked while the dialog was open (or the copy
-      // read when it opened was partial): the newest record's link wins.
-      final latest = await _latestStored();
       final metadata = LocalMediaMetadata(
         sourcePath: widget.item.audioAsset.originalPath,
         title: title,
@@ -231,14 +277,14 @@ class _LocalMediaMetadataDialogState extends State<LocalMediaMetadataDialog> {
       // Only delete the old managed artwork AFTER metadata persistence succeeds,
       // and treat cleanup errors as non-fatal so the saved state stays intact.
       final shouldDeleteOldArtwork =
-          previousArtwork != null &&
-          previousArtwork.isNotEmpty &&
+          currentStoredArtwork != null &&
+          currentStoredArtwork.isNotEmpty &&
           (_removeArtwork ||
               (newlyImportedArtwork != null &&
-                  newlyImportedArtwork != previousArtwork));
+                  newlyImportedArtwork != currentStoredArtwork));
       if (shouldDeleteOldArtwork) {
         try {
-          await _repository.removeManagedArtwork(previousArtwork);
+          await _repository.removeManagedArtwork(currentStoredArtwork);
         } catch (_) {
           // Best-effort cleanup: metadata is already saved safely.
         }

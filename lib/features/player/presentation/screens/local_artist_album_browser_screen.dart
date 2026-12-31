@@ -681,6 +681,7 @@ class _CatalogSongTile extends StatelessWidget {
       sourcePath: song.entry.sourcePath,
       title: song.title,
       repository: dependencies.collectionRepository,
+      coverStorage: dependencies.playlistCoverStorage,
     );
   }
 

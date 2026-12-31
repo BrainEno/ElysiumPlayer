@@ -9,6 +9,7 @@ import '../../../../core/widgets/app_tap_target.dart';
 import '../../../../core/widgets/undo_snack_bar.dart';
 import '../../domain/repositories/local_media_collection_repository.dart';
 import '../../domain/services/playback_session_service.dart';
+import '../../domain/services/playlist_cover_storage.dart';
 import 'playback_action_feedback.dart';
 import 'playback_artwork.dart';
 import 'playback_mode_controls.dart';
@@ -22,6 +23,7 @@ class PlaybackQueuePanel extends StatefulWidget {
   /// Only needed by "save queue as playlist"; required so the panel cannot fall
   /// back to the app-wide locator when a caller forgets it.
   final LocalMediaCollectionRepository collectionRepository;
+  final PlaylistCoverStorage? playlistCoverStorage;
   final double height;
   final bool allowClearAll;
   final bool showBorder;
@@ -31,6 +33,7 @@ class PlaybackQueuePanel extends StatefulWidget {
     required this.session,
     this.sessionState,
     required this.collectionRepository,
+    this.playlistCoverStorage,
     this.height = 360,
     this.allowClearAll = false,
     this.showBorder = true,
@@ -60,6 +63,7 @@ class _PlaybackQueuePanelState extends State<PlaybackQueuePanel> {
       host,
       state,
       repository: widget.collectionRepository,
+      coverStorage: widget.playlistCoverStorage,
     );
     if (!host.mounted || result == null) return;
 

@@ -287,4 +287,81 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'distinguishes all-source failure from empty result and supports retry',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var attempt = 0;
+      final fakeService = _ControllableAlbumCoverSearchService(
+        onSearch: (_) async {
+          attempt++;
+          if (attempt == 1) {
+            return const AlbumCoverSearchResult(
+              candidates: [],
+              failedSources: {
+                AlbumCoverSource.douban: 'timeout',
+                AlbumCoverSource.itunes: '429',
+                AlbumCoverSource.musicBrainz: 'network',
+              },
+            );
+          }
+          return const AlbumCoverSearchResult(
+            candidates: [
+              AlbumCoverCandidate(
+                id: 'itunes:recovered',
+                source: AlbumCoverSource.itunes,
+                title: 'Recovered Cover',
+                artist: 'Artist',
+                imageUrl: 'https://is1-ssl.mzstatic.com/image/1000x1000bb.jpg',
+                previewUrl: '',
+              ),
+            ],
+          );
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () {
+                  unawaited(
+                    showAlbumCoverSearchDialog(
+                      context,
+                      searchService: fakeService,
+                      albumTitle: 'Retry Album',
+                    ),
+                  );
+                },
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      // Must show failure UI (not empty-result copy) with a retry button.
+      expect(find.textContaining('所有封面源均请求失败'), findsOneWidget);
+      expect(find.text('没有找到匹配的封面，可尝试简化关键词'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('album-cover-search-retry')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('album-cover-search-retry')));
+      await tester.pumpAndSettle();
+
+      expect(attempt, 2);
+      expect(find.text('Recovered Cover'), findsOneWidget);
+    },
+  );
 }
