@@ -1,4 +1,7 @@
+import 'dart:ui' show FontFeature, PointerDeviceKind;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../../../core/layout/app_capabilities.dart';
 import '../../../../core/layout/app_responsive.dart';
@@ -213,7 +216,20 @@ class _ScrollableLyrics extends StatefulWidget {
 
 class _ScrollableLyricsState extends State<_ScrollableLyrics> {
   static const double _estimatedRowExtent = 68;
+
+  /// Spotify-style upper anchor so only 1–2 past lines stay visible above
+  /// while upcoming lyrics fill the rest of the viewport.
+  static const double _anchorFraction = 0.25;
+
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey();
+  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
+  double? _lastViewportHeight;
+  bool _isUserDragging = false;
+  bool _sawUserDrag = false;
+  int? _previewIndex;
+
+  GlobalKey _keyForRow(int index) => _rowKeys.putIfAbsent(index, GlobalKey.new);
 
   @override
   void initState() {
@@ -224,8 +240,15 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
   @override
   void didUpdateWidget(covariant _ScrollableLyrics oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.currentIndex != widget.currentIndex ||
-        oldWidget.lyrics.length != widget.lyrics.length) {
+    if (oldWidget.lyrics.length != widget.lyrics.length) {
+      _rowKeys.removeWhere((index, _) => index >= widget.lyrics.length);
+      if (_previewIndex != null && _previewIndex! >= widget.lyrics.length) {
+        _previewIndex = null;
+      }
+    }
+    if (!_isUserDragging &&
+        (oldWidget.currentIndex != widget.currentIndex ||
+            oldWidget.lyrics.length != widget.lyrics.length)) {
       _scheduleFollow();
     }
   }
@@ -236,26 +259,123 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
     super.dispose();
   }
 
-  void _scheduleFollow() {
+  void _scheduleFollow({bool allowFallback = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
+      if (!mounted || !_scrollController.hasClients || _isUserDragging) return;
       final index = widget.currentIndex;
       if (index == null || index < 0 || index >= widget.lyrics.length) return;
 
+      final activeContext = _rowKeys[index]?.currentContext;
+      if (activeContext != null) {
+        Scrollable.ensureVisible(
+          activeContext,
+          alignment: _anchorFraction,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+      }
+
+      if (!allowFallback) return;
       final position = _scrollController.position;
       final rawTarget =
-          index * _estimatedRowExtent - position.viewportDimension * 0.38;
+          index * _estimatedRowExtent -
+          position.viewportDimension * _anchorFraction;
       final target = rawTarget
           .clamp(position.minScrollExtent, position.maxScrollExtent)
           .toDouble();
-      if ((_scrollController.offset - target).abs() < 18) return;
+      if ((_scrollController.offset - target).abs() < 4) {
+        _scheduleFollow(allowFallback: false);
+        return;
+      }
 
-      _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      _scrollController
+          .animateTo(
+            target,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          )
+          .then((_) {
+            if (mounted && !_isUserDragging) {
+              _scheduleFollow(allowFallback: false);
+            }
+          });
     });
+  }
+
+  int? _findClosestLineToAnchor() {
+    final viewportBox =
+        _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewportBox == null || !viewportBox.hasSize) return null;
+    final anchorY = viewportBox
+        .localToGlobal(Offset(0, viewportBox.size.height * _anchorFraction))
+        .dy;
+
+    int? closestIndex;
+    double closestDistance = double.infinity;
+    for (final entry in _rowKeys.entries) {
+      if (entry.key < 0 || entry.key >= widget.lyrics.length) continue;
+      final renderObject = entry.value.currentContext?.findRenderObject();
+      if (renderObject is! RenderBox || !renderObject.hasSize) continue;
+      final rowCenterY = renderObject
+          .localToGlobal(Offset(0, renderObject.size.height / 2))
+          .dy;
+      final distance = (rowCenterY - anchorY).abs();
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestIndex = entry.key;
+      }
+    }
+    return closestIndex;
+  }
+
+  void _commitPreviewSeek(int? targetIndex) {
+    setState(() {
+      _isUserDragging = false;
+      _sawUserDrag = false;
+      _previewIndex = null;
+    });
+    if (targetIndex != null &&
+        targetIndex >= 0 &&
+        targetIndex < widget.lyrics.length) {
+      widget.onLyricTap(widget.lyrics[targetIndex]);
+    }
+    _scheduleFollow();
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      if (notification.dragDetails != null) {
+        final preview = _findClosestLineToAnchor() ?? widget.currentIndex;
+        setState(() {
+          _sawUserDrag = true;
+          _isUserDragging = true;
+          _previewIndex = preview;
+        });
+      }
+    } else if (notification is UserScrollNotification) {
+      if (notification.direction != ScrollDirection.idle && !_isUserDragging) {
+        final preview = _findClosestLineToAnchor() ?? widget.currentIndex;
+        setState(() {
+          _sawUserDrag = true;
+          _isUserDragging = true;
+          _previewIndex = preview;
+        });
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      if (_isUserDragging) {
+        final closest = _findClosestLineToAnchor();
+        if (closest != null && closest != _previewIndex) {
+          setState(() => _previewIndex = closest);
+        }
+      }
+    } else if (notification is ScrollEndNotification) {
+      if (_isUserDragging && _sawUserDrag) {
+        _commitPreviewSeek(_previewIndex ?? _findClosestLineToAnchor());
+      }
+    }
+    return false;
   }
 
   @override
@@ -263,61 +383,180 @@ class _ScrollableLyricsState extends State<_ScrollableLyrics> {
     final spec = AppResponsive.of(context);
     final gutter = spec.pageGutter.clamp(12, 32).toDouble();
     final immersive = widget.immersiveListening;
-    final list = ListView.builder(
-      controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(
-        gutter,
-        immersive
-            ? (spec.isShort ? AppSpacing.md : AppSpacing.xl)
-            : AppSpacing.sm,
-        gutter,
-        immersive
-            ? AppSpacing.xxl * 2
-            : (spec.isShort ? AppSpacing.md : AppSpacing.xxl),
-      ),
-      itemCount: widget.lyrics.length,
-      itemBuilder: (context, index) {
-        final line = widget.lyrics[index];
-        final current = widget.currentIndex == index;
-        final parts = splitBilingualLyricText(line.text);
-        final showTranslation = widget.showSecondary && parts.hasSecondary;
-        if (immersive) {
-          return _buildImmersiveRow(
-            context,
-            spec: spec,
-            line: line,
-            parts: parts,
-            current: current,
-            showTranslation: showTranslation,
-          );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : 0.0;
+        if (viewportHeight > 0 &&
+            (_lastViewportHeight == null ||
+                (_lastViewportHeight! - viewportHeight).abs() > 16)) {
+          _lastViewportHeight = viewportHeight;
+          _scheduleFollow();
         }
-        return _buildStandardRow(
-          context,
-          spec: spec,
-          line: line,
-          parts: parts,
-          current: current,
-          showTranslation: showTranslation,
+        final topPad = viewportHeight > 0
+            ? (viewportHeight * 0.16).clamp(AppSpacing.sm, 120.0).toDouble()
+            : (spec.isShort ? AppSpacing.sm : AppSpacing.lg);
+        final bottomPad = viewportHeight > 0
+            ? (viewportHeight * 0.68)
+                  .clamp(AppSpacing.xl, viewportHeight * 0.72)
+                  .toDouble()
+            : (spec.isShort ? AppSpacing.md : AppSpacing.xxl);
+
+        final rawList = ListView.builder(
+          controller: _scrollController,
+          padding: EdgeInsets.fromLTRB(gutter, topPad, gutter, bottomPad),
+          itemCount: widget.lyrics.length,
+          itemBuilder: (context, index) {
+            final line = widget.lyrics[index];
+            final current = widget.currentIndex == index;
+            final preview = _isUserDragging && _previewIndex == index;
+            final parts = splitBilingualLyricText(line.text);
+            final showTranslation = widget.showSecondary && parts.hasSecondary;
+            final row = immersive
+                ? _buildImmersiveRow(
+                    context,
+                    spec: spec,
+                    line: line,
+                    parts: parts,
+                    current: current || preview,
+                    showTranslation: showTranslation,
+                  )
+                : _buildStandardRow(
+                    context,
+                    spec: spec,
+                    line: line,
+                    parts: parts,
+                    current: current || preview,
+                    showTranslation: showTranslation,
+                  );
+            return KeyedSubtree(key: _keyForRow(index), child: row);
+          },
+        );
+
+        final interactiveList = ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(
+            dragDevices: const {
+              PointerDeviceKind.touch,
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.trackpad,
+              PointerDeviceKind.stylus,
+            },
+          ),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _handleScrollNotification,
+            child: rawList,
+          ),
+        );
+
+        final isTight = spec.isCompact || spec.isShort;
+        final content = immersive
+            ? ShaderMask(
+                shaderCallback: (bounds) => LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    AppColors.textPrimary,
+                    AppColors.textPrimary,
+                    Colors.transparent,
+                  ],
+                  stops: isTight
+                      ? const [0.0, 0.07, 0.86, 1.0]
+                      : const [0.0, 0.05, 0.88, 1.0],
+                ).createShader(bounds),
+                blendMode: BlendMode.dstIn,
+                child: interactiveList,
+              )
+            : interactiveList;
+
+        final previewLine =
+            _isUserDragging &&
+                _previewIndex != null &&
+                _previewIndex! >= 0 &&
+                _previewIndex! < widget.lyrics.length
+            ? widget.lyrics[_previewIndex!]
+            : null;
+        final anchorTop = (viewportHeight * _anchorFraction).clamp(
+          24.0,
+          viewportHeight > 48 ? viewportHeight - 24.0 : 24.0,
+        );
+
+        return Stack(
+          key: _viewportKey,
+          children: [
+            content,
+            if (previewLine != null)
+              Positioned(
+                left: gutter,
+                right: gutter,
+                top: anchorTop - 14,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: IgnorePointer(
+                        child: Container(
+                          height: 1,
+                          color: AppColors.accent.withAlpha(110),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Material(
+                      key: const ValueKey('player-lyrics-drag-seek-pill'),
+                      color: AppColors.bgElevated.withAlpha(235),
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusLarge,
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusLarge,
+                        ),
+                        onTap: () => _commitPreviewSeek(_previewIndex),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              AppSpacing.radiusLarge,
+                            ),
+                            border: Border.all(
+                              color: AppColors.accent.withAlpha(120),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.play_arrow_rounded,
+                                size: 14,
+                                color: AppColors.accent,
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                _formatTime(previewLine.startTime),
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: AppColors.accent,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         );
       },
-    );
-
-    if (!immersive) return list;
-
-    return ShaderMask(
-      shaderCallback: (bounds) => LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Colors.transparent,
-          AppColors.textPrimary,
-          AppColors.textPrimary,
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.08, 0.88, 1.0],
-      ).createShader(bounds),
-      blendMode: BlendMode.dstIn,
-      child: list,
     );
   }
 

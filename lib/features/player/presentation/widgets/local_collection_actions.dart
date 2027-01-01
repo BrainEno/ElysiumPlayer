@@ -647,9 +647,10 @@ Future<List<String>?> showPickSongsForPlaylistDialog(
       builder: (dialogContext, setDialogState) {
         final spec = AppResponsive.of(dialogContext);
         final media = MediaQuery.of(dialogContext);
-        final listMaxHeight = (media.size.height * 0.5)
-            .clamp(200.0, 420.0)
-            .toDouble();
+        final availableHeight =
+            (media.size.height - media.viewInsets.bottom - 240)
+                .clamp(160.0, 460.0)
+                .toDouble();
         final lower = query.trim().toLowerCase();
         final filtered = [
           for (final item in candidates)
@@ -658,13 +659,15 @@ Future<List<String>?> showPickSongsForPlaylistDialog(
                 item.subtitle.toLowerCase().contains(lower))
               item,
         ];
+        final dialogWidth = _collectionDialogWidth(spec, desktopMax: 520);
 
         return AlertDialog(
           insetPadding: EdgeInsets.all(spec.pageGutter),
           title: Text('向「${playlist.name}」添加歌曲'),
           content: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: _collectionDialogWidth(spec, desktopMax: 520),
+              maxWidth: dialogWidth,
+              maxHeight: availableHeight,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -685,11 +688,12 @@ Future<List<String>?> showPickSongsForPlaylistDialog(
                     child: Center(child: Text('没有匹配的本地歌曲')),
                   )
                 else
-                  SizedBox(
-                    width: _collectionDialogWidth(spec, desktopMax: 520),
-                    height: listMaxHeight,
-                    child: ListView.builder(
-                      itemCount: filtered.length,
+                  Flexible(
+                    child: SizedBox(
+                      width: dialogWidth,
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
                       itemBuilder: (context, index) {
                         final item = filtered[index];
                         final key = _normalizePlaylistPathKey(item.sourcePath);
@@ -726,6 +730,7 @@ Future<List<String>?> showPickSongsForPlaylistDialog(
                       },
                     ),
                   ),
+                ),
               ],
             ),
           ),

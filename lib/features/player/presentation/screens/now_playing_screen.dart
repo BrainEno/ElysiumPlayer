@@ -23,6 +23,7 @@ import '../../domain/services/song_info_update.dart';
 import '../local_library_dependencies.dart';
 import '../playback_screen_dependencies.dart';
 import '../widgets/album_cover_search_dialog.dart';
+import '../widgets/local_collection_actions.dart';
 import '../widgets/local_media_metadata_dialog.dart';
 import '../widgets/now_playing_details.dart';
 import '../widgets/now_playing_lyrics_panel.dart';
@@ -255,6 +256,79 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     }
   }
 
+  Future<void> _showMoreActionsSheet(
+    BuildContext context,
+    PlaybackItem item,
+  ) async {
+    final isLocal = !item.isRemoteStream;
+    final canEdit = isLocal && widget.dependencies.metadataRepository != null;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isLocal)
+              ListTile(
+                leading: const Icon(Icons.playlist_add_rounded),
+                title: const Text('添加到歌单'),
+                onTap: () => Navigator.pop(sheetContext, 'add-to-playlist'),
+              ),
+            if (canEdit && widget.dependencies.albumCoverSearchService != null)
+              ListTile(
+                leading: const Icon(Icons.travel_explore_rounded),
+                title: const Text('在线搜索封面'),
+                onTap: () => Navigator.pop(sheetContext, 'search-cover'),
+              ),
+            if (canEdit)
+              ListTile(
+                leading: const Icon(Icons.image_outlined),
+                title: const Text('从本地选择封面'),
+                onTap: () => Navigator.pop(sheetContext, 'pick-cover'),
+              ),
+            if (canEdit)
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('编辑歌曲资料与封面'),
+                onTap: () => Navigator.pop(sheetContext, 'edit-info'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.queue_music_rounded),
+              title: const Text('播放队列'),
+              onTap: () => Navigator.pop(sheetContext, 'queue'),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'add-to-playlist':
+        await showAddToLocalPlaylistDialog(
+          this.context,
+          repository: widget.dependencies.localCollectionRepository,
+          coverStorage: widget.dependencies.playlistCoverStorage,
+          sourcePath: item.audioAsset.originalPath,
+          title: item.title,
+        );
+        return;
+      case 'search-cover':
+        await _searchCoverOnline(item);
+        return;
+      case 'pick-cover':
+        await _pickLocalCover(item);
+        return;
+      case 'edit-info':
+        await _openMetadataDialog(item);
+        return;
+      case 'queue':
+        _showQueue();
+        return;
+    }
+  }
+
   Future<void> _seekRelative(Duration delta) async {
     final state = _audio.currentState;
     var target = state.position + delta;
@@ -472,10 +546,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     if (timerState.isActive) {
                       return TextButton.icon(
                         onPressed: () => _showSleepTimerSheet(sleepTimer),
-                        icon: Icon(
-                          Icons.bedtime_rounded,
-                          size: 18,
+                        icon: _SleepTimerIcon(
+                          size: 20,
                           color: AppColors.accent,
+                          active: true,
                         ),
                         label: Text(
                           timerState.shortLabel,
@@ -489,11 +563,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     return IconButton(
                       onPressed: () => _showSleepTimerSheet(sleepTimer),
                       tooltip: '睡眠定时',
-                      icon: const Icon(Icons.bedtime_outlined),
+                      icon: const _SleepTimerIcon(size: 22),
                     );
                   },
                 ),
-              if (item != null && !item.isRemoteStream && hasDesktopGlobalBar)
+              if (item != null && hasDesktopGlobalBar)
                 IconButton(
                   key: const ValueKey('now-playing:view-mode-toggle'),
                   onPressed: () => setState(() => _showLyrics = !_showLyrics),
@@ -502,7 +576,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     _showLyrics ? Icons.album_outlined : Icons.lyrics_outlined,
                   ),
                 ),
-              if (item != null && !item.isRemoteStream && !hasDesktopGlobalBar)
+              if (item != null && !hasDesktopGlobalBar)
                 IconButton(
                   key: const ValueKey('now-playing:lyrics-toggle'),
                   isSelected: _showLyrics,
@@ -562,6 +636,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         onOpenMetadataDialog: () => _openMetadataDialog(item),
                         onCoverContextMenu: (pos) =>
                             _showCoverContextMenu(context, pos, item),
+                        favoriteAction: item.isRemoteStream
+                            ? null
+                            : LocalFavoriteButton(
+                                repository: widget
+                                    .dependencies
+                                    .localCollectionRepository,
+                                sourcePath: item.audioAsset.originalPath,
+                              ),
+                        onOpenMoreActions: () =>
+                            _showMoreActionsSheet(context, item),
                       );
                     },
                   ),
@@ -620,6 +704,8 @@ class _NowPlayingBody extends StatelessWidget {
   final Future<void> Function(String nextTitle) onSaveInlineTitle;
   final VoidCallback onOpenMetadataDialog;
   final ValueChanged<Offset> onCoverContextMenu;
+  final Widget? favoriteAction;
+  final VoidCallback? onOpenMoreActions;
 
   const _NowPlayingBody({
     required this.item,
@@ -642,6 +728,8 @@ class _NowPlayingBody extends StatelessWidget {
     required this.onSaveInlineTitle,
     required this.onOpenMetadataDialog,
     required this.onCoverContextMenu,
+    this.favoriteAction,
+    this.onOpenMoreActions,
   });
 
   @override
@@ -667,6 +755,8 @@ class _NowPlayingBody extends StatelessWidget {
           onSaveInlineTitle: onSaveInlineTitle,
           onOpenMetadataDialog: onOpenMetadataDialog,
           onCoverContextMenu: onCoverContextMenu,
+          favoriteAction: favoriteAction,
+          onOpenMoreActions: onOpenMoreActions,
         );
 
         final lyricsPanel = NowPlayingLyricsPanel(
@@ -736,7 +826,7 @@ class _NowPlayingBody extends StatelessWidget {
                     SizedBox(
                       width: layout.sidePanelWidth,
                       height: sideHeight,
-                      child: showLyrics && !item.isRemoteStream
+                      child: showLyrics
                           ? lyricsPanel
                           : PlaybackQueuePanel(
                               session: session,
@@ -753,7 +843,7 @@ class _NowPlayingBody extends StatelessWidget {
           );
         }
 
-        if (showLyrics && !item.isRemoteStream) {
+        if (showLyrics) {
           if (!hasDesktopGlobalBar) {
             return Column(
               children: [
@@ -884,6 +974,8 @@ class _NowPlayingCard extends StatelessWidget {
   final Future<void> Function(String nextTitle) onSaveInlineTitle;
   final VoidCallback onOpenMetadataDialog;
   final ValueChanged<Offset> onCoverContextMenu;
+  final Widget? favoriteAction;
+  final VoidCallback? onOpenMoreActions;
 
   const _NowPlayingCard({
     required this.item,
@@ -903,6 +995,8 @@ class _NowPlayingCard extends StatelessWidget {
     required this.onSaveInlineTitle,
     required this.onOpenMetadataDialog,
     required this.onCoverContextMenu,
+    this.favoriteAction,
+    this.onOpenMoreActions,
   });
 
   @override
@@ -951,6 +1045,8 @@ class _NowPlayingCard extends StatelessWidget {
               onSeekForward: onSeekForward,
               onSaveInlineTitle: onSaveInlineTitle,
               onOpenMetadataDialog: onOpenMetadataDialog,
+              favoriteAction: favoriteAction,
+              onOpenMoreActions: onOpenMoreActions,
             );
             final artwork = NowPlayingArtwork(
               item: item,
@@ -993,6 +1089,83 @@ class _NowPlayingCard extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Sleep timer icon: crescent moon paired with three staggered "Z" marks
+/// so it clearly reads as a sleep timer rather than a dark-mode toggle.
+class _SleepTimerIcon extends StatelessWidget {
+  const _SleepTimerIcon({
+    this.size = 22,
+    this.color,
+    this.active = false,
+  });
+
+  final double size;
+  final Color? color;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveColor =
+        color ?? IconTheme.of(context).color ?? AppColors.textPrimary;
+    return SizedBox(
+      width: size + 4,
+      height: size + 2,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: Icon(
+              active ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+              size: size * 0.88,
+              color: effectiveColor,
+            ),
+          ),
+          Positioned(
+            right: 0,
+            top: -1,
+            child: Text(
+              'Z',
+              style: TextStyle(
+                fontSize: size * 0.36,
+                fontWeight: FontWeight.w800,
+                height: 1,
+                color: effectiveColor,
+              ),
+            ),
+          ),
+          Positioned(
+            right: 6,
+            top: 4,
+            child: Text(
+              'z',
+              style: TextStyle(
+                fontSize: size * 0.28,
+                fontWeight: FontWeight.w800,
+                height: 1,
+                color: effectiveColor,
+              ),
+            ),
+          ),
+          Positioned(
+            right: 10,
+            top: 8,
+            child: Text(
+              'z',
+              style: TextStyle(
+                fontSize: size * 0.22,
+                fontWeight: FontWeight.w800,
+                height: 1,
+                color: effectiveColor,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

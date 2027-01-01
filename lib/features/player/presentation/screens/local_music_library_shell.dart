@@ -329,6 +329,119 @@ class _SectionStripState extends State<_SectionStrip> {
     // The strip is the top of the page on phones, so it keeps clear of the
     // status bar and notch itself; its colour still runs under them.
     final insets = MediaQuery.paddingOf(context);
+    final chipRow = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var index = 0; index < sections.length; index++) ...[
+            if (index > 0) const SizedBox(width: AppSpacing.sm),
+            ChoiceChip(
+              key: _chipKeys[index],
+              selected: index == widget.selectedIndex,
+              showCheckmark: false,
+              onSelected: (_) => widget.onSelected(index),
+              avatar: AppTapPulse(
+                trigger: widget.presses[index] ?? 0,
+                peakScale: 1.3,
+                child: Icon(
+                  index == widget.selectedIndex
+                      ? sections[index].selectedIcon
+                      : sections[index].icon,
+                  size: 16,
+                ),
+              ),
+              label: Text(sections[index].label),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final actionButtons = <Widget>[
+      if (!layout.isCompactOrMedium) ...[
+        FilledButton.tonalIcon(
+          key: LocalMusicLibraryShell.discoverDownloadButtonKey,
+          onPressed: widget.onOpenPlaylistDownload,
+          style: FilledButton.styleFrom(
+            minimumSize: Size(0, actionHeight),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          ),
+          icon: const Icon(Icons.cloud_download_outlined, size: 18),
+          label: const Text('歌单下载'),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+      ],
+      // Shown only where the app offers the global search (D-065).
+      AppSearchButton(
+        filledTonal: true,
+        size: actionHeight,
+        trailingGap: AppSpacing.sm,
+      ),
+      IconButton.filledTonal(
+        key: LocalMusicLibraryShell.transferButtonKey,
+        tooltip: TransferEntry.label,
+        onPressed: widget.onOpenTransfer,
+        style: IconButton.styleFrom(
+          minimumSize: Size.square(actionHeight),
+          fixedSize: Size.square(actionHeight),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: const Icon(TransferEntry.icon, size: 18),
+      ),
+    ];
+
+    if (layout.isCompact) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: AppColors.bgElevated,
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: AppColors.borderSubtle),
+                ),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                chromeGutter + insets.left,
+                AppSpacing.xs + insets.top,
+                chromeGutter + insets.right,
+                AppSpacing.xs,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '音乐库',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  ...actionButtons,
+                ],
+              ),
+            ),
+          ),
+          ColoredBox(
+            color: AppColors.bgBase,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                chromeGutter + insets.left,
+                AppSpacing.sm,
+                chromeGutter + insets.right,
+                AppSpacing.xs,
+              ),
+              child: Material(color: Colors.transparent, child: chipRow),
+            ),
+          ),
+        ],
+      );
+    }
+
     return Material(
       color: AppColors.bgElevated,
       child: Container(
@@ -343,70 +456,9 @@ class _SectionStripState extends State<_SectionStrip> {
         ),
         child: Row(
           children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (var index = 0; index < sections.length; index++) ...[
-                      if (index > 0) const SizedBox(width: AppSpacing.sm),
-                      ChoiceChip(
-                        key: _chipKeys[index],
-                        selected: index == widget.selectedIndex,
-                        showCheckmark: false,
-                        onSelected: (_) => widget.onSelected(index),
-                        avatar: AppTapPulse(
-                          trigger: widget.presses[index] ?? 0,
-                          peakScale: 1.3,
-                          child: Icon(
-                            index == widget.selectedIndex
-                                ? sections[index].selectedIcon
-                                : sections[index].icon,
-                            size: 16,
-                          ),
-                        ),
-                        label: Text(sections[index].label),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+            Expanded(child: chipRow),
             const SizedBox(width: AppSpacing.md),
-            if (!layout.isCompactOrMedium) ...[
-              FilledButton.tonalIcon(
-                key: LocalMusicLibraryShell.discoverDownloadButtonKey,
-                onPressed: widget.onOpenPlaylistDownload,
-                style: FilledButton.styleFrom(
-                  minimumSize: Size(0, actionHeight),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                  ),
-                ),
-                icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                label: const Text('歌单下载'),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-            ],
-            // Shown only where the app offers the global search (D-065).
-            AppSearchButton(
-              filledTonal: true,
-              size: actionHeight,
-              trailingGap: AppSpacing.sm,
-            ),
-            IconButton.filledTonal(
-              key: LocalMusicLibraryShell.transferButtonKey,
-              tooltip: TransferEntry.label,
-              onPressed: widget.onOpenTransfer,
-              style: IconButton.styleFrom(
-                minimumSize: Size.square(actionHeight),
-                fixedSize: Size.square(actionHeight),
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              icon: const Icon(TransferEntry.icon, size: 18),
-            ),
+            ...actionButtons,
           ],
         ),
       ),

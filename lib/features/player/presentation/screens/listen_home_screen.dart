@@ -398,9 +398,8 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
               padding: EdgeInsets.zero,
               children: [
                 AppCoverGlow(
-                  // Only a real cover is blurred: the grey placeholder of a
-                  // song without one turned the wash into a grey band
-                  // (D-058).
+                  // Subtle Spotify-style ambient wash behind the home header
+                  // when the current song has a real cover.
                   cover: current == null || !ListenHomeScreen.hasCover(current)
                       ? null
                       : PlaybackArtwork(item: current, borderRadius: 0),
@@ -411,7 +410,7 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
                         gutter,
                         AppSpacing.md,
                         gutter,
-                        AppSpacing.lg,
+                        hasSongs ? AppSpacing.md : AppSpacing.lg,
                       ),
                       child: Column(
                         children: [
@@ -429,28 +428,22 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
                                 ? null
                                 : _importMedia,
                           ),
-                          const SizedBox(height: AppSpacing.lg),
-                          KeyedSubtree(
-                            key: ListenHomeScreen.heroKey,
-                            child: current == null
-                                ? ListenHomeIdleHero(
-                                    hasSongs: hasSongs,
-                                    songCount: _availableCount,
-                                    onShuffle: () =>
-                                        _playLibrary(shuffle: true),
-                                    onOpenLibrary: () => _open(Routes.library),
-                                    onImport:
-                                        widget.dependencies.mediaImport == null
-                                        ? null
-                                        : _importMedia,
-                                  )
-                                : ListenHomePlayingHero(
-                                    item: current,
-                                    isPlaying: nowPlaying.isPlaying,
-                                    dependencies: widget.dependencies,
-                                    onOpen: _openNowPlaying,
-                                  ),
-                          ),
+                          if (!hasSongs) ...[
+                            const SizedBox(height: AppSpacing.lg),
+                            KeyedSubtree(
+                              key: ListenHomeScreen.heroKey,
+                              child: ListenHomeIdleHero(
+                                hasSongs: false,
+                                songCount: _availableCount,
+                                onShuffle: () => _playLibrary(shuffle: true),
+                                onOpenLibrary: () => _open(Routes.library),
+                                onImport:
+                                    widget.dependencies.mediaImport == null
+                                    ? null
+                                    : _importMedia,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -464,46 +457,13 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
                       style: TextStyle(color: AppColors.errorText),
                     ),
                   ),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: gutter),
-                  child: ListenHomeQuickPlayRow(
-                    enabled: hasSongs,
-                    onPlayAll: () => _playLibrary(shuffle: false),
-                    onShuffle: () => _playLibrary(shuffle: true),
-                  ),
-                ),
-                if (_guide case final guide?)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      gutter,
-                      AppSpacing.md,
-                      gutter,
-                      0,
-                    ),
-                    child: ListenHomeGettingStartedCard(
-                      progress: guide.whilePlaying(current),
-                      onImport: widget.dependencies.mediaImport == null
-                          ? null
-                          : _importMedia,
-                      onOpenLibrary: () => _open(Routes.library),
-                      onTransfer: () =>
-                          TransferEntry.open(context, desktop: false),
-                      onAddLyrics: () => _open(Routes.review),
-                      onPlay: () {
-                        final song = guide.lyricSong;
-                        if (song != null) unawaited(_playWithLyrics(song));
-                      },
-                      onDismiss: _dismissGuide,
-                      onFinish: _finishGuide,
-                    ),
-                  ),
                 if (needsLyrics)
                   Padding(
                     padding: EdgeInsets.fromLTRB(
                       gutter,
-                      AppSpacing.md,
+                      AppSpacing.xs,
                       gutter,
-                      0,
+                      AppSpacing.sm,
                     ),
                     child: ListenHomeLyricsNudge(
                       key: ListenHomeScreen.lyricsNudgeKey,
@@ -519,7 +479,7 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
                   ListenHomeText.recentTitle,
                   padding: EdgeInsets.fromLTRB(
                     gutter,
-                    layout.sectionGap,
+                    AppSpacing.md,
                     gutter,
                     AppSpacing.sm,
                   ),
@@ -562,6 +522,31 @@ class _ListenHomeScreenState extends State<ListenHomeScreen> {
                   songCount: _availableCount,
                   onOpen: _open,
                 ),
+                if (_guide case final guide?)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      gutter,
+                      layout.sectionGap,
+                      gutter,
+                      0,
+                    ),
+                    child: ListenHomeGettingStartedCard(
+                      progress: guide.whilePlaying(current),
+                      onImport: widget.dependencies.mediaImport == null
+                          ? null
+                          : _importMedia,
+                      onOpenLibrary: () => _open(Routes.library),
+                      onTransfer: () =>
+                          TransferEntry.open(context, desktop: false),
+                      onAddLyrics: () => _open(Routes.review),
+                      onPlay: () {
+                        final song = guide.lyricSong;
+                        if (song != null) unawaited(_playWithLyrics(song));
+                      },
+                      onDismiss: _dismissGuide,
+                      onFinish: _finishGuide,
+                    ),
+                  ),
                 SizedBox(height: layout.sectionGap),
               ],
             ),

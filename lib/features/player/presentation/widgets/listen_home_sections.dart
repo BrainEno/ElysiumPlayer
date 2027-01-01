@@ -35,8 +35,8 @@ class ListenHomeQuickPlayRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final height = math.max(
-      52.0,
-      AppResponsive.of(context).minimumInteractiveExtent,
+      44.0,
+      AppResponsive.of(context).minimumInteractiveExtent - 4,
     );
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppSpacing.radiusCircular),
@@ -275,15 +275,6 @@ class ListenHomePlaylistShelf extends StatelessWidget {
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '创建自定义歌单',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: AppColors.textSecondary,
                       ),
                     ),
                   ],

@@ -122,7 +122,7 @@ class SettingsScreen extends StatelessWidget {
                                 dependencies.asrRuntimeSetupDependencies,
                           ),
                         ],
-                        if (dependencies.agentMcp != null) ...[
+                        if (recognition && dependencies.agentMcp != null) ...[
                           const SettingsGroupLabel(
                             key: ValueKey('settings-group:agent'),
                             label: '本地代理',
@@ -132,34 +132,14 @@ class SettingsScreen extends StatelessWidget {
                         ],
                       ],
                     ),
-                    // Diagnostics first: exporting a report is what support
-                    // asks for. The trial run used to sit between the
-                    // recognition settings and diagnostics as if it were a
-                    // setting (audit SE-05). On wide windows this group is
-                    // the right-hand column (audit SE-06).
+                    // On wide windows this group is the right-hand column
+                    // (audit SE-06). Keep troubleshooting collapsed at the
+                    // very bottom so everyday settings stay clean.
                     secondary: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const SettingsGroupLabel(
-                          key: ValueKey('settings-group:troubleshooting'),
-                          label: '故障排查',
-                        ),
-                        DiagnosticsSettingsCard(
-                          diagnostics: dependencies.diagnostics,
-                          openOnlineLyricDiagnostics:
-                              dependencies.openOnlineLyricDiagnostics,
-                          onlineLyricDiagnosticsSummary:
-                              dependencies.onlineLyricDiagnosticsSummary,
-                        ),
-                        if (recognition) ...[
-                          const SizedBox(height: AppSpacing.lg),
-                          AsrEndToEndSmokeTestCard(
-                            smokeTestService: dependencies.smokeTestService,
-                          ),
-                        ],
                         if (recognition &&
                             dependencies.openKeyboardShortcuts != null) ...[
-                          const SizedBox(height: AppSpacing.xl),
                           const SettingsGroupLabel(
                             key: ValueKey('settings-group:shortcuts'),
                             label: '键盘与效率',
@@ -184,11 +164,11 @@ class SettingsScreen extends StatelessWidget {
                               ),
                             ),
                           ),
+                          const SizedBox(height: AppSpacing.xl),
                         ],
                         // The checklist of the desktop dashboard (D-070) or
                         // of the phone's 听歌 page (D-071).
                         if (showGettingStarted != null) ...[
-                          const SizedBox(height: AppSpacing.xl),
                           const SettingsGroupLabel(
                             key: ValueKey('settings-group:help'),
                             label: GettingStartedSettingsText.group,
@@ -203,7 +183,69 @@ class SettingsScreen extends StatelessWidget {
                               onShow: showGettingStarted,
                             ),
                           ),
+                          const SizedBox(height: AppSpacing.xl),
                         ],
+                        const SettingsGroupLabel(
+                          key: ValueKey('settings-group:troubleshooting'),
+                          label: '故障排查',
+                        ),
+                        Material(
+                          color: AppColors.bgElevated,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusLarge,
+                          ),
+                          child: Theme(
+                            data: Theme.of(
+                              context,
+                            ).copyWith(dividerColor: Colors.transparent),
+                            child: ExpansionTile(
+                              key: const ValueKey(
+                                'settings-troubleshooting-expansion',
+                              ),
+                              initiallyExpanded: false,
+                              tilePadding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.md,
+                                vertical: AppSpacing.xs,
+                              ),
+                              childrenPadding: const EdgeInsets.fromLTRB(
+                                AppSpacing.sm,
+                                0,
+                                AppSpacing.sm,
+                                AppSpacing.sm,
+                              ),
+                              leading: Icon(
+                                Icons.build_circle_outlined,
+                                color: AppColors.textSecondary,
+                              ),
+                              title: Text(
+                                '展开诊断与排查工具',
+                                style: Theme.of(context).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              subtitle: Text(
+                                '仅在遇到播放或歌词异常时使用',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: AppColors.textTertiary),
+                              ),
+                              children: [
+                                DiagnosticsSettingsCard(
+                                  diagnostics: dependencies.diagnostics,
+                                  openOnlineLyricDiagnostics:
+                                      dependencies.openOnlineLyricDiagnostics,
+                                  onlineLyricDiagnosticsSummary: dependencies
+                                      .onlineLyricDiagnosticsSummary,
+                                ),
+                                if (recognition) ...[
+                                  const SizedBox(height: AppSpacing.lg),
+                                  AsrEndToEndSmokeTestCard(
+                                    smokeTestService:
+                                        dependencies.smokeTestService,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),

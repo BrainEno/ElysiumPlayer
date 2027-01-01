@@ -189,11 +189,11 @@ void main() {
       expect(find.text('校对'), findsNothing);
     });
 
-    testWidgets('the mini player steps aside on the listening home', (
+    testWidgets('the mini player stays pinned on the listening home', (
       tester,
     ) async {
       await _pumpAt(tester, _app(desktop: false), phone);
-      expect(find.byType(_FakeBar), findsNothing);
+      expect(find.byType(_FakeBar), findsOneWidget);
 
       await tester.tap(find.text('音乐库'));
       await tester.pumpAndSettle();
@@ -201,7 +201,7 @@ void main() {
 
       await tester.tap(find.text('听歌'));
       await tester.pumpAndSettle();
-      expect(find.byType(_FakeBar), findsNothing);
+      expect(find.byType(_FakeBar), findsOneWidget);
     });
 
     testWidgets('only the tab bar pads for the iPhone home indicator', (
