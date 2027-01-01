@@ -1,0 +1,30 @@
+{
+  "name": "Elysium Player",
+  "identifier": "io.github.braineno.lyricforge.source",
+  "subtitle": "Elysium Player 官方测试与发布源",
+  "sourceURL": "https://raw.githubusercontent.com/BrainEno/ElysiumPlayer/main/source.json",
+  "apps": [
+    {
+      "name": "Elysium Player",
+      "bundleIdentifier": "io.github.braineno.lyricforge",
+      "developerName": "BrainEno",
+      "subtitle": "本地音乐与歌词播放器",
+      "localizedDescription": "Local-first music playback, lyric editing, and Media Hub.",
+      "tintColor": "9C7CF8",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "202701011205",
+          "date": "2027-01-01T17:55:00+08:00",
+          "downloadURL": "https://github.com/BrainEno/ElysiumPlayer/releases/download/v1.0.0-rc.4/ElysiumPlayer-v1.0.0-rc.4-ios-unsigned.ipa",
+          "size": 18890638,
+          "localizedDescription": "v1.0.0-rc.4: iOS 沙盒路径自动迁移、歌单详情/添加歌曲溢出修复、正在播放三键对称、音频发现页标签间距优化、滚动歌词上移与拖拽跳转。"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ]
+}

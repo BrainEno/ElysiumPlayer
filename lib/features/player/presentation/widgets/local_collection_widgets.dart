@@ -406,22 +406,37 @@ class PlaylistDetailHeader extends StatelessWidget {
       ),
     );
 
+    final double buttonHeight = compact ? 36.0 : 40.0;
+    const buttonPadding = EdgeInsets.symmetric(
+      horizontal: AppSpacing.md,
+      vertical: 0,
+    );
     final playButton = FilledButton.icon(
       onPressed: canPlay ? onPlay : null,
-      icon: const Icon(Icons.play_arrow_rounded),
+      icon: const Icon(Icons.play_arrow_rounded, size: 18),
       label: const Text('播放全部'),
       style: FilledButton.styleFrom(
-        minimumSize: Size(0, spec.minimumInteractiveExtent),
+        minimumSize: Size(0, buttonHeight),
+        padding: buttonPadding,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: Theme.of(
+          context,
+        ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
       ),
     );
     final shuffleButton = onShuffle == null
         ? null
         : OutlinedButton.icon(
             onPressed: canPlay ? onShuffle : null,
-            icon: const Icon(Icons.shuffle_rounded, size: 18),
+            icon: const Icon(Icons.shuffle_rounded, size: 16),
             label: const Text('随机播放'),
             style: OutlinedButton.styleFrom(
-              minimumSize: Size(0, spec.minimumInteractiveExtent),
+              minimumSize: Size(0, buttonHeight),
+              padding: buttonPadding,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: Theme.of(
+                context,
+              ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
             ),
           );
     final addSongsButton = onAddSongs == null
@@ -429,25 +444,35 @@ class PlaylistDetailHeader extends StatelessWidget {
         : OutlinedButton.icon(
             key: const ValueKey('playlist-detail-add-songs'),
             onPressed: onAddSongs,
-            icon: const Icon(Icons.library_add_rounded, size: 18),
+            icon: const Icon(Icons.library_add_rounded, size: 16),
             label: const Text('添加歌曲'),
             style: OutlinedButton.styleFrom(
-              minimumSize: Size(0, spec.minimumInteractiveExtent),
+              minimumSize: Size(0, buttonHeight),
+              padding: buttonPadding,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: Theme.of(
+                context,
+              ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
             ),
           );
     final addCurrentButton = OutlinedButton.icon(
       onPressed: canAddCurrent ? onAddCurrent : null,
-      icon: const Icon(Icons.add_rounded),
+      icon: const Icon(Icons.add_rounded, size: 16),
       label: const Text('加入当前歌曲'),
       style: OutlinedButton.styleFrom(
-        minimumSize: Size(0, spec.minimumInteractiveExtent),
+        minimumSize: Size(0, buttonHeight),
+        padding: buttonPadding,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: Theme.of(
+          context,
+        ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
       ),
     );
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
         spec.pageGutter,
-        AppSpacing.sm,
+        AppSpacing.md,
         spec.pageGutter,
         AppSpacing.md,
       ),
@@ -458,15 +483,6 @@ class PlaylistDetailHeader extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    SizedBox(
-                      width: spec.minimumInteractiveExtent,
-                      height: spec.minimumInteractiveExtent,
-                      child: IconButton(
-                        tooltip: '返回歌单列表',
-                        onPressed: onBack,
-                        icon: const Icon(Icons.arrow_back_rounded),
-                      ),
-                    ),
                     cover,
                     const SizedBox(width: AppSpacing.md),
                     Expanded(
@@ -480,10 +496,10 @@ class PlaylistDetailHeader extends StatelessWidget {
                     menu,
                   ],
                 ),
-                const SizedBox(height: AppSpacing.sm),
+                const SizedBox(height: AppSpacing.md),
                 Wrap(
                   spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.sm,
                   children: [
                     playButton,
                     if (shuffleButton != null) shuffleButton,

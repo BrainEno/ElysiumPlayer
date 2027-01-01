@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'app/app.dart';
 import 'app/app_services.dart';
 import 'core/diagnostics/app_logger.dart';
+import 'core/persistence/ios_sandbox_path_relocator.dart';
 import 'features/player/data/services/mobile_system_media_session.dart';
 
 /// Process bootstrap: build the services, then run the app.
@@ -14,9 +15,29 @@ import 'features/player/data/services/mobile_system_media_session.dart';
 /// Everything else moved in Phase 4.2 — the widget tree lives in `lib/app/app.dart`
 /// and the routing table in `lib/app/app_router.dart`, so this file no longer
 /// imports a screen.
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _registerBundledDataLicenses();
+
+  // Reinstalls and updates on iOS rotate the sandbox container UUID. Relocate
+  // any persisted absolute paths inside our JSON stores before repositories
+  // start reading them so imported music, playlists, and covers stay valid.
+  try {
+    final migrated = await IosSandboxPathRelocator.migrateIfNeeded();
+    if (migrated > 0) {
+      appLog.info(
+        'persistence',
+        'Relocated stale iOS sandbox container paths in $migrated store(s)',
+      );
+    }
+  } catch (error, stackTrace) {
+    appLog.warning(
+      'persistence',
+      'iOS sandbox path relocation failed',
+      error: error,
+      stackTrace: stackTrace,
+    );
+  }
 
   final services = AppServices.instance;
   services.initialize();

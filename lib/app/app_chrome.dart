@@ -150,11 +150,9 @@ class _ChromeLayout extends StatelessWidget {
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     final showChrome = !immersive && !keyboardVisible;
     final destination = mobileDestinationForRoute(routeName);
-    // The listening home is the player itself — record, seek bar and
-    // transport — so the mini player would only repeat it (D-041).
-    final playerBar = destination == MobileDestination.listen
-        ? null
-        : _mobilePlayerBarFor(routeName);
+    // Keep the mini player bar pinned across every tab (Spotify-style),
+    // hiding it only on the full NowPlaying screen where it expands.
+    final playerBar = _mobilePlayerBarFor(routeName);
     final showPlayerBar = showChrome && playerBar != null;
     final showNavigation = showChrome && destination != null;
     // Only the lowest piece keeps the home-indicator inset. The pages and the
