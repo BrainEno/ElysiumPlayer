@@ -35,9 +35,14 @@ void main() {
 
   test('runtime and whisper downloads opt into resumable part files', () async {
     final source = await File(installers.first).readAsString();
+    final binaryInstaller = await File(
+      'lib/features/transcription/data/services/managed_asr_binary_installer.dart',
+    ).readAsString();
 
     expect(
-      RegExp(r'resumable:\s*true').allMatches(source).length,
+      RegExp(
+        r'resumable:\s*true',
+      ).allMatches('$source\n$binaryInstaller').length,
       greaterThanOrEqualTo(2),
     );
     expect(source, contains('ResumableFileDownload.partFileFor(target)'));
