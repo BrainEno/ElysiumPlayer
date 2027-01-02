@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final source = File(
-    'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+    'lib/features/transcription/data/services/managed_qwen_model_installer.dart',
   ).readAsStringSync();
   final metadataClientSource = File(
     'lib/features/transcription/data/services/asr_model_metadata_client.dart',
@@ -19,7 +19,7 @@ void main() {
   test(
     'fetches Hugging Face metadata before trusting an existing model file',
     () {
-      final installStart = source.indexOf('Future<String> _installModel');
+      final installStart = source.indexOf('Future<String> installModel');
       final metadataIndex = source.indexOf(
         'var metadata = await _metadataClient.fetchModelFileMetadata',
         installStart,
@@ -155,6 +155,9 @@ void main() {
   });
 
   test('awaits post-install repair before finally cleanup', () {
-    expect(source, contains('return await repair(installed);'));
+    final managerSource = File(
+      'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
+    ).readAsStringSync();
+    expect(managerSource, contains('return await repair(installed);'));
   });
 }

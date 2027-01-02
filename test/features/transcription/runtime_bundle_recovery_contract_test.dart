@@ -85,7 +85,7 @@ void main() {
       expect(read(name), contains('transientRetries: 3'), reason: name);
     }
     final managed = read('managed_asr_runtime_manager.dart');
-    final models = read('managed_model_asr_runtime_manager.dart');
+    final models = read('managed_qwen_model_installer.dart');
     final modelDownloader = read('asr_model_file_downloader.dart');
     expect(managed, contains('describeDownloadRetry(label, retry)'));
     expect(models, contains('describeDownloadRetry('));
