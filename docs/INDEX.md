@@ -35,6 +35,7 @@
 | [development-environment.md](development-environment.md) | active | 2026-12-09 | Flutter 与 Dart 开发环境 |
 | [diagnostics.md](diagnostics.md) | active | 2026-12-09 | 诊断、日志与实测数据的记录方式 |
 | [engineering_risks_roadmap.md](engineering_risks_roadmap.md) | active | 2026-12-09 | 工程风险与产品质量路线图 |
+| [player_transfer_regression_baseline.md](player_transfer_regression_baseline.md) | active | 2027-01-03 | 播放器与跨设备播放回归基线、行为门槛与真机验证清单（#223） |
 
 ## 产品需求
 
