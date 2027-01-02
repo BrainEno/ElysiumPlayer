@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +29,7 @@ import 'package:lyric_forge_ktv/features/player/domain/services/playback_session
 import 'package:lyric_forge_ktv/features/player/presentation/local_library_dependencies.dart';
 import 'package:lyric_forge_ktv/features/player/presentation/screens/listen_home_screen.dart';
 import 'package:lyric_forge_ktv/features/player/presentation/widgets/listen_home_getting_started_card.dart';
-import 'package:lyric_forge_ktv/features/player/presentation/widgets/transport_bar.dart';
+import 'package:lyric_forge_ktv/features/player/presentation/widgets/listen_home_sections.dart';
 import 'package:lyric_forge_ktv/features/project/domain/models/audio_asset.dart';
 
 final _added = DateTime(2026, 11, 1);
@@ -289,7 +288,6 @@ void main() {
 
     Future<void> pumpHome(
       WidgetTester tester, {
-      math.Random? random,
       Size size = const Size(390, 844),
     }) async {
       tester.view.physicalSize = size;
@@ -297,7 +295,7 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         MaterialApp(
-          home: ListenHomeScreen(dependencies: dependencies(), random: random),
+          home: ListenHomeScreen(dependencies: dependencies()),
           onGenerateRoute: (settings) {
             pushed.add(settings.name ?? '');
             return MaterialPageRoute<void>(
@@ -316,24 +314,23 @@ void main() {
       matching: find.text(text),
     );
 
-    testWidgets('with nothing on, offers a still record and a way to start', (
-      tester,
-    ) async {
-      await pumpHome(tester);
+    testWidgets(
+      'with songs in the library, opens directly to recent plays and playlists',
+      (tester) async {
+        await pumpHome(tester);
 
-      expect(heroText(ListenHomeScreen.idleTitle), findsOneWidget);
-      expect(heroText('从 3 首本地歌曲里挑一首，或者随便听听。'), findsOneWidget);
-      expect(find.text('离线播放 · 3 首本地歌曲'), findsOneWidget);
-      final disc = tester.widget<AppVinylDisc>(
-        find.descendant(
-          of: find.byKey(ListenHomeScreen.heroKey),
-          matching: find.byType(AppVinylDisc),
-        ),
-      );
-      expect(disc.spinning, isFalse);
-      expect(find.byKey(ListenHomeScreen.lyricsNudgeKey), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.byKey(ListenHomeScreen.heroKey), findsNothing);
+        expect(find.byType(AppVinylDisc), findsNothing);
+        expect(find.text('最近播放'), findsOneWidget);
+        expect(find.text('我的歌单'), findsOneWidget);
+        expect(
+          find.byKey(ListenHomePlaylistShelf.createTileKey),
+          findsOneWidget,
+        );
+        expect(find.byKey(ListenHomeScreen.lyricsNudgeKey), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('an empty library points to adding music', (tester) async {
       library = _Library(const []);
@@ -343,10 +340,7 @@ void main() {
       expect(heroText('先把歌曲放进音乐库：添加手机里的音乐文件夹，或从电脑传过来。'), findsOneWidget);
       expect(heroText('从电脑传歌'), findsOneWidget);
       expect(find.text('播放过的歌曲会出现在这里。'), findsOneWidget);
-      final playAll = tester.widget<ButtonStyleButton>(
-        find.byKey(ListenHomeScreen.playAllKey),
-      );
-      expect(playAll.onPressed, isNull);
+      expect(find.byKey(ListenHomeScreen.playAllKey), findsNothing);
     });
 
     testWidgets('on a phone, an empty library leads with 导入音频或视频 (D-056)', (
@@ -370,98 +364,29 @@ void main() {
 
       expect(importer.sources, [MediaImportSource.photoLibrary]);
       expect(find.text('已导入 1 首歌曲（其中 1 个视频已提取为音频）'), findsOneWidget);
-      expect(find.text('离线播放 · 1 首本地歌曲'), findsOneWidget);
+      expect(find.byKey(ListenHomeScreen.heroKey), findsNothing);
     });
 
-    testWidgets('播放全部 queues every song there, by title', (tester) async {
-      await pumpHome(tester);
+    testWidgets(
+      'while a song plays, keeps the home layout compact without a giant vinyl hero',
+      (tester) async {
+        session = _Session(
+          PlaybackSessionState(
+            queue: [
+              _localItem(qingtian),
+              _localItem(daoxiang, title: '稻香'),
+            ],
+            currentIndex: 0,
+          ),
+        );
+        audio = _Audio(_audio(playing: true));
+        await pumpHome(tester);
 
-      await tester.tap(find.byKey(ListenHomeScreen.playAllKey));
-      await tester.pump();
-
-      expect(session.queues, hasLength(1));
-      expect(session.queues.single.map((item) => item.title), [
-        '安静',
-        '晴天',
-        '稻香',
-      ]);
-    });
-
-    testWidgets('随机播放 shuffles the same songs', (tester) async {
-      await pumpHome(tester, random: math.Random(7));
-
-      await tester.tap(find.byKey(ListenHomeScreen.shuffleKey));
-      await tester.pump();
-
-      final expected = ListenHomeScreen.queueFrom(library.entries)
-        ..shuffle(math.Random(7));
-      final queued = session.queues.single;
-      expect(queued.map((item) => item.id), expected.map((item) => item.id));
-      expect(queued.map((item) => item.title).toSet(), {'安静', '晴天', '稻香'});
-    });
-
-    testWidgets('says so when no file can be played', (tester) async {
-      library = _Library([_entry('${music.path}/gone.mp3', title: '不在了')]);
-      await pumpHome(tester);
-
-      // The library lists it, but the file is not there.
-      await tester.tap(find.byKey(ListenHomeScreen.playAllKey));
-      await tester.pump();
-
-      expect(session.queues, isEmpty);
-      expect(find.text(ListenHomeScreen.noSongsMessage), findsOneWidget);
-    });
-
-    testWidgets('while a song plays, the record turns and the hero is it', (
-      tester,
-    ) async {
-      session = _Session(
-        PlaybackSessionState(
-          queue: [
-            _localItem(qingtian),
-            _localItem(daoxiang, title: '稻香'),
-          ],
-          currentIndex: 0,
-        ),
-      );
-      audio = _Audio(_audio(playing: true));
-      await pumpHome(tester);
-
-      expect(heroText('晴天'), findsOneWidget);
-      expect(heroText(ListenHomeScreen.idleTitle), findsNothing);
-      final disc = tester.widget<AppVinylDisc>(
-        find.descendant(
-          of: find.byKey(ListenHomeScreen.heroKey),
-          matching: find.byType(AppVinylDisc),
-        ),
-      );
-      expect(disc.spinning, isTrue);
-      expect(disc.glow, isTrue);
-      expect(find.byTooltip('上一首'), findsOneWidget);
-      expect(find.byTooltip('下一首'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('the transport drives the session', (tester) async {
-      session = _Session(
-        PlaybackSessionState(
-          queue: [
-            _localItem(qingtian),
-            _localItem(daoxiang, title: '稻香'),
-          ],
-          currentIndex: 0,
-        ),
-      );
-      audio = _Audio(_audio(playing: true));
-      await pumpHome(tester);
-
-      await tester.tap(find.byTooltip(TransportBar.pauseTooltip));
-      await tester.pump();
-      await tester.tap(find.byTooltip('下一首'));
-      await tester.pump();
-
-      expect(session.calls, ['togglePlayPause', 'skipNext']);
-    });
+        expect(find.byKey(ListenHomeScreen.heroKey), findsNothing);
+        expect(find.byType(AppVinylDisc), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('a song without lyrics gets an import nudge', (tester) async {
       session = _Session(
@@ -626,31 +551,6 @@ void main() {
       });
     }
 
-    testWidgets('the record reads as one button that opens the player', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      session = _Session(
-        PlaybackSessionState(queue: [_localItem(qingtian)], currentIndex: 0),
-      );
-      await pumpHome(tester);
-
-      final node = tester.getSemantics(
-        find.bySemanticsLabel(RegExp('^正在播放：晴天')),
-      );
-      expect(node.hint, ListenHomeScreen.openPlayerHint);
-
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ListenHomeScreen.heroKey),
-          matching: find.byType(AppVinylDisc),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(pushed, [Routes.nowPlaying]);
-      handle.dispose();
-    });
-
     group('开始使用 checklist (D-071)', () {
       LocalMediaMetadata linked(String path) => LocalMediaMetadata(
         sourcePath: path,
@@ -685,6 +585,10 @@ void main() {
         await pumpHome(tester);
         await tester.pump();
 
+        await showCard(
+          tester,
+          find.byKey(ListenHomeGettingStartedCard.cardKey),
+        );
         expect(
           find.byKey(ListenHomeGettingStartedCard.cardKey),
           findsOneWidget,

@@ -36,7 +36,7 @@ abstract final class LibraryFolderSettingsText {
   static const String reset = '恢复默认';
   static const String findNow = '立即配对歌词';
   static const String matchingRule =
-      '按文件名配对：「夜曲.lrc」配给「夜曲.mp3」或标题为“夜曲”的歌曲，'
+      '按文件名配对：同名歌词文件会自动配给对应的歌曲文件或标题匹配的歌曲，'
       '也认「歌手 - 歌名.lrc」。支持 LRC、ASS、VTT、SRT；'
       '已经有歌词的歌曲不会被改动。';
   static const String noFolder = '还没有曲库目录，请选择一个文件夹';

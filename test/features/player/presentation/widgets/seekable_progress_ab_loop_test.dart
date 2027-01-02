@@ -332,6 +332,12 @@ class _DummyMetadataRepo implements LocalMediaMetadataRepository {
 
 class _DummyCollectionRepo implements LocalMediaCollectionRepository {
   @override
+  Stream<int> get changes => const Stream<int>.empty();
+
+  @override
+  Future<bool> isFavorite(String sourcePath) async => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

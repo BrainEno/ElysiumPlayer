@@ -418,7 +418,7 @@ class _MobileOpenAudioDiscoverScreenState
                     layout.pageGutter,
                     AppSpacing.sm,
                     layout.pageGutter,
-                    AppSpacing.xs,
+                    AppSpacing.md,
                   ),
                   child: TextField(
                     controller: _searchController,
@@ -476,9 +476,9 @@ class _MobileOpenAudioDiscoverScreenState
                   _buildDesktopQuickActions(layout.pageGutter),
                 if (_showAdvancedFilters)
                   _buildAdvancedFilters(layout.pageGutter),
-                if (providers.length > 1)
+                if (providers.length > 1) ...[
                   SizedBox(
-                    height: 40,
+                    height: 36,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: EdgeInsets.symmetric(
@@ -486,6 +486,8 @@ class _MobileOpenAudioDiscoverScreenState
                       ),
                       children: [
                         ChoiceChip(
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
                           visualDensity: VisualDensity.compact,
                           label: const Text('全部来源'),
                           selected: _selectedProviderId == null,
@@ -495,8 +497,10 @@ class _MobileOpenAudioDiscoverScreenState
                           },
                         ),
                         for (final provider in providers) ...[
-                          const SizedBox(width: AppSpacing.xs),
+                          const SizedBox(width: AppSpacing.sm),
                           ChoiceChip(
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
                             visualDensity: VisualDensity.compact,
                             label: Text(provider.displayName),
                             selected:
@@ -512,8 +516,10 @@ class _MobileOpenAudioDiscoverScreenState
                       ],
                     ),
                   ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 SizedBox(
-                  height: 46,
+                  height: 36,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.symmetric(
@@ -521,10 +527,12 @@ class _MobileOpenAudioDiscoverScreenState
                     ),
                     itemCount: OpenAudioPreset.values.length,
                     separatorBuilder: (_, _) =>
-                        const SizedBox(width: AppSpacing.xs),
+                        const SizedBox(width: AppSpacing.sm),
                     itemBuilder: (context, index) {
                       final preset = OpenAudioPreset.values[index];
                       return ChoiceChip(
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
                         label: Text(preset.label),
                         selected: _preset == preset,
                         onSelected: (_) => _selectPreset(preset),
@@ -532,8 +540,9 @@ class _MobileOpenAudioDiscoverScreenState
                     },
                   ),
                 ),
+                const SizedBox(height: AppSpacing.sm),
                 SizedBox(
-                  height: 38,
+                  height: 32,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.symmetric(
@@ -541,17 +550,27 @@ class _MobileOpenAudioDiscoverScreenState
                     ),
                     itemCount: _quickKeywords.length,
                     separatorBuilder: (_, _) =>
-                        const SizedBox(width: AppSpacing.xs),
+                        const SizedBox(width: AppSpacing.sm),
                     itemBuilder: (context, index) {
                       final keyword = _quickKeywords[index];
                       return ActionChip(
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         visualDensity: VisualDensity.compact,
+                        backgroundColor: AppColors.bgElevated,
+                        side: BorderSide(color: AppColors.borderSubtle),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                        ),
+                        labelStyle: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: AppColors.textSecondary),
                         label: Text('# $keyword'),
                         onPressed: () => _applyQuickKeyword(keyword),
                       );
                     },
                   ),
                 ),
+                const SizedBox(height: AppSpacing.sm),
+                Divider(height: 1, thickness: 1, color: AppColors.borderSubtle),
                 if (_savedSearches.isNotEmpty || _searchHistory.isNotEmpty)
                   _buildHistoryAndSavedBar(layout.pageGutter),
                 if (_providerIssues.isNotEmpty)

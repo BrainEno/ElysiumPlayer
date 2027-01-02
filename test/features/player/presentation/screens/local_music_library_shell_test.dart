@@ -131,10 +131,11 @@ void main() {
     final size = tester.getSize(button);
     expect(size.width, greaterThanOrEqualTo(48));
     expect(size.height, greaterThanOrEqualTo(48));
-    // It shares the strip row with the chips instead of floating over content.
+    // It lives in the compact top header row above the section chips instead
+    // of floating over content.
     expect(
-      tester.getCenter(button).dy,
-      moreOrLessEquals(tester.getCenter(find.text('歌曲')).dy, epsilon: 1),
+      tester.getBottomLeft(button).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('歌曲')).dy),
     );
   });
 

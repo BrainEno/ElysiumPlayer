@@ -14,17 +14,11 @@ void main() {
       );
     });
 
-    test('project work and proofreading are both 歌词', () {
-      for (final route in [
-        Routes.dashboard,
-        Routes.import,
-        Routes.review,
-        '/project/abc',
-        '/project/abc/lyrics',
-      ]) {
+    test('transfer routes select 互传', () {
+      for (final route in [Routes.remoteLibrary, Routes.mediaSharing]) {
         expect(
           mobileDestinationForRoute(route),
-          MobileDestination.lyrics,
+          MobileDestination.transfer,
           reason: route,
         );
       }
@@ -60,9 +54,9 @@ void main() {
       );
     });
 
-    test('transfer, unknown and empty routes select nothing', () {
-      expect(mobileDestinationForRoute(Routes.mediaSharing), isNull);
-      expect(mobileDestinationForRoute(Routes.remoteLibrary), isNull);
+    test('desktop-only, unknown and empty routes select nothing', () {
+      expect(mobileDestinationForRoute(Routes.dashboard), isNull);
+      expect(mobileDestinationForRoute(Routes.review), isNull);
       expect(mobileDestinationForRoute(Routes.mediaHubScanner), isNull);
       expect(mobileDestinationForRoute('/no-such-place'), isNull);
       expect(mobileDestinationForRoute(''), isNull);
@@ -75,7 +69,7 @@ void main() {
     expect(MobileDestination.values.map((d) => d.label), [
       '听歌',
       '音乐库',
-      '歌词',
+      '互传',
       '设置',
     ]);
     expect(
@@ -110,7 +104,10 @@ void main() {
         DestinationTap.open,
       );
       expect(
-        planMobileDestinationTap(MobileDestination.lyrics, Routes.dashboard),
+        planMobileDestinationTap(
+          MobileDestination.transfer,
+          Routes.mediaSharing,
+        ),
         DestinationTap.open,
       );
     });
@@ -159,13 +156,13 @@ void main() {
 
       final plan = goToMobileDestination(
         navigatorKey.currentState!,
-        MobileDestination.lyrics,
+        MobileDestination.transfer,
         Routes.home,
       );
       await tester.pumpAndSettle();
 
       expect(plan, DestinationTap.open);
-      expect(find.text('页面 ${Routes.review}'), findsOneWidget);
+      expect(find.text('页面 ${Routes.remoteLibrary}'), findsOneWidget);
       // One back press returns to listening rather than leaving the app.
       navigatorKey.currentState!.pop();
       await tester.pumpAndSettle();

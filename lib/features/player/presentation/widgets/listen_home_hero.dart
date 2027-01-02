@@ -47,25 +47,14 @@ class ListenHomeHeader extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  ListenHomeText.title,
-                  style: textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+          child: Semantics(
+            header: true,
+            child: Text(
+              ListenHomeText.title,
+              style: textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
-              Text(
-                loading ? '离线播放' : '离线播放 · $songCount 首本地歌曲',
-                style: textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
         if (onImport != null)

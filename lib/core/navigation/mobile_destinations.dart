@@ -20,27 +20,27 @@ import 'routes.dart';
 ///  * 设置.
 ///
 /// The desktop keeps [AppDestination], where projects are the work.
-enum MobileDestination { listen, library, lyrics, settings }
+enum MobileDestination { listen, library, transfer, settings }
 
 extension MobileDestinationX on MobileDestination {
   String get label => switch (this) {
     MobileDestination.listen => '听歌',
     MobileDestination.library => '音乐库',
-    MobileDestination.lyrics => '歌词',
+    MobileDestination.transfer => '互传',
     MobileDestination.settings => '设置',
   };
 
   IconData get icon => switch (this) {
     MobileDestination.listen => Icons.album_outlined,
     MobileDestination.library => Icons.library_music_outlined,
-    MobileDestination.lyrics => Icons.lyrics_outlined,
+    MobileDestination.transfer => Icons.devices_outlined,
     MobileDestination.settings => Icons.settings_outlined,
   };
 
   IconData get selectedIcon => switch (this) {
     MobileDestination.listen => Icons.album_rounded,
     MobileDestination.library => Icons.library_music_rounded,
-    MobileDestination.lyrics => Icons.lyrics_rounded,
+    MobileDestination.transfer => Icons.devices_rounded,
     MobileDestination.settings => Icons.settings_rounded,
   };
 
@@ -48,33 +48,31 @@ extension MobileDestinationX on MobileDestination {
   String get route => switch (this) {
     MobileDestination.listen => Routes.home,
     MobileDestination.library => Routes.library,
-    MobileDestination.lyrics => Routes.review,
+    MobileDestination.transfer => Routes.remoteLibrary,
     MobileDestination.settings => Routes.settings,
   };
 
   /// One-sentence explanation for tooltips and accessibility labels.
   String get description => switch (this) {
-    MobileDestination.listen => '正在播放、最近播放与随机播放',
+    MobileDestination.listen => '最近播放、我的歌单与音乐库入口',
     MobileDestination.library => '本机的歌曲、艺人、专辑与歌单',
-    MobileDestination.lyrics => '给歌曲配歌词，与电脑互传歌曲和歌词',
+    MobileDestination.transfer => '连接电脑，互传歌曲、封面和歌词',
     MobileDestination.settings => '外观主题、曲库目录与诊断',
   };
 }
 
 /// Which phone destination a route belongs to, for highlighting the bar.
-///
-/// The root route is the listening home. Everything the desktop files under
-/// 工程 (the dashboard, import, a project) or 校对 (the inbox, the editor)
-/// is lyric work on the phone. Routes outside every destination, such as
-/// device transfer, return null, and the bar hides there.
 MobileDestination? mobileDestinationForRoute(String? routeName) {
   if (routeName == null || routeName.isEmpty) return null;
-  if (Uri.parse(routeName).path == Routes.home) {
+  final path = Uri.parse(routeName).path;
+  if (path == Routes.home) {
     return MobileDestination.listen;
   }
+  if (path == Routes.remoteLibrary || path == Routes.mediaSharing) {
+    return MobileDestination.transfer;
+  }
   return switch (destinationForRoute(routeName)) {
-    AppDestination.projects ||
-    AppDestination.review => MobileDestination.lyrics,
+    AppDestination.projects || AppDestination.review => null,
     AppDestination.library => MobileDestination.library,
     AppDestination.discover => null,
     AppDestination.settings => MobileDestination.settings,

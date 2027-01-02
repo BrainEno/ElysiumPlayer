@@ -36,6 +36,8 @@ class NowPlayingDetails extends StatelessWidget {
   final VoidCallback onSeekForward;
   final Future<void> Function(String nextTitle) onSaveInlineTitle;
   final VoidCallback onOpenMetadataDialog;
+  final Widget? favoriteAction;
+  final VoidCallback? onOpenMoreActions;
 
   const NowPlayingDetails({
     super.key,
@@ -57,6 +59,8 @@ class NowPlayingDetails extends StatelessWidget {
     required this.onSeekForward,
     required this.onSaveInlineTitle,
     required this.onOpenMetadataDialog,
+    this.favoriteAction,
+    this.onOpenMoreActions,
   });
 
   @override
@@ -201,23 +205,65 @@ class NowPlayingDetails extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!item.isRemoteStream)
-                    TextButton.icon(
-                      key: const ValueKey('now-playing:lyrics-cta'),
-                      onPressed: onToggleLyrics,
-                      icon: Icon(
-                        item.hasLyrics
-                            ? Icons.lyrics_rounded
-                            : Icons.lyrics_outlined,
-                      ),
-                      label: Text(
-                        showLyrics
-                            ? '收起歌词'
-                            : item.hasLyrics
-                            ? '查看歌词'
-                            : '搜索歌词',
-                      ),
+                  IconButton(
+                    key: const ValueKey('now-playing:lyrics-cta'),
+                    onPressed: onToggleLyrics,
+                    tooltip: showLyrics
+                        ? '收起歌词'
+                        : item.hasLyrics
+                        ? '查看歌词'
+                        : '搜索歌词',
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(40),
+                      fixedSize: const Size.square(40),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
+                    icon: Icon(
+                      showLyrics || item.hasLyrics
+                          ? Icons.lyrics_rounded
+                          : Icons.lyrics_outlined,
+                      size: 20,
+                      color: showLyrics || item.hasLyrics
+                          ? AppColors.accent
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  favoriteAction ??
+                      IconButton(
+                        tooltip: '收藏',
+                        onPressed: null,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(40),
+                          fixedSize: const Size.square(40),
+                          padding: EdgeInsets.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(
+                          Icons.favorite_border_rounded,
+                          size: 20,
+                        ),
+                      ),
+                  const SizedBox(width: 2),
+                  IconButton(
+                    key: const ValueKey('now-playing:more-actions'),
+                    tooltip: '更多选项',
+                    onPressed: onOpenMoreActions,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(40),
+                      fixedSize: const Size.square(40),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 22,
+                      color: onOpenMoreActions != null
+                          ? AppColors.textSecondary
+                          : AppColors.textTertiary,
+                    ),
+                  ),
                   NowPlayingLyricsProjectAction(
                     item: item,
                     lyricsResolver: lyricsResolver,
