@@ -7,7 +7,7 @@ void main() {
     'managed runtime install verifies release metadata before extraction',
     () async {
       final source = await File(
-        'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
+        'lib/features/transcription/data/services/managed_asr_binary_installer.dart',
       ).readAsString();
 
       // The call may be wrapped across lines, so match the profile argument
@@ -41,6 +41,9 @@ void main() {
       final source = await File(
         'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
       ).readAsString();
+      final binaryInstallerSource = await File(
+        'lib/features/transcription/data/services/managed_asr_binary_installer.dart',
+      ).readAsString();
       final pathsSource = await File(
         'lib/features/transcription/data/services/managed_asr_runtime_paths.dart',
       ).readAsString();
@@ -55,13 +58,22 @@ void main() {
       expect(source, contains('requiresManagedModelHealth'));
       expect(source, contains('qwenModelReady'));
       expect(source, contains('alignerReady'));
-      expect(source, contains("decoded['runtimePatchRevision']"));
+      expect(
+        binaryInstallerSource,
+        contains("decoded['runtimePatchRevision']"),
+      );
       expect(
         source,
         contains("'runtimePatchRevision': _managedRuntimeBuildRevision"),
       );
-      expect(source, contains('await staging.rename(bundle.path)'));
-      expect(source, contains('await backup.rename(bundle.path)'));
+      expect(
+        binaryInstallerSource,
+        contains('await staging.rename(bundle.path)'),
+      );
+      expect(
+        binaryInstallerSource,
+        contains('await backup.rename(bundle.path)'),
+      );
       expect(workflow, contains('RUNTIME_TAG: asr-runtime-v3'));
       expect(
         workflow,
@@ -82,7 +94,7 @@ void main() {
     'managed FFmpeg assets are pinned and verified before staging or activation',
     () async {
       final source = await File(
-        'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
+        'lib/features/transcription/data/services/managed_asr_binary_installer.dart',
       ).readAsString();
 
       expect(source, contains('FfmpegRuntimeRelease.forTarget'));
@@ -94,9 +106,9 @@ void main() {
       expect(source, contains("['ffmpeg-staging']"));
       expect(source, contains("['ffmpeg-backup']"));
 
-      final installerStart = source.indexOf('Future<String> _installFfmpeg(');
+      final installerStart = source.indexOf('Future<String> installFfmpeg(');
       final installerEnd = source.indexOf(
-        'Future<String> _runtimeArchitecture()',
+        'static Future<String> detectRuntimeArchitecture(',
         installerStart,
       );
       expect(installerStart, greaterThanOrEqualTo(0));

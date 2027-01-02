@@ -10,11 +10,11 @@ void main() {
   String read(String name) => File('$services/$name').readAsStringSync();
 
   test('a verified runtime bundle on disk is installed without a download', () {
-    final source = read('managed_asr_runtime_manager.dart');
+    final source = read('managed_asr_binary_installer.dart');
     final start = source.indexOf(
-      'Future<(String, String)> _installManagedRuntimeBundle(',
+      'Future<(String, String)> installManagedRuntimeBundle(',
     );
-    final end = source.indexOf('Future<String> _installFfmpeg(', start);
+    final end = source.indexOf('Future<String> installFfmpeg(', start);
     expect(start, greaterThanOrEqualTo(0));
     expect(end, greaterThan(start));
     final installer = source.substring(start, end);
@@ -41,7 +41,7 @@ void main() {
   });
 
   test('a missing manifest is diagnosed from the archive listing', () {
-    final source = read('managed_asr_runtime_manager.dart');
+    final source = read('managed_asr_binary_installer.dart');
     final verifier = read('managed_asr_archive_verifier.dart');
 
     expect(
