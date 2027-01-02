@@ -6,7 +6,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import '../../../../core/mcp/mcp_server.dart';
 import '../../../project/domain/models/project_manifest.dart';
@@ -33,6 +32,7 @@ class AgentMcpService {
     required this.repository,
     required this.search,
     required this.matcher,
+    this.subtitleFileWriter,
     this.preferredPort = defaultPreferredPort,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -80,6 +80,7 @@ class AgentMcpService {
   final ProjectRepository repository;
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
+  final SubtitleFileWriter? subtitleFileWriter;
   final int preferredPort;
   final DateTime Function() _clock;
 
@@ -153,7 +154,7 @@ class AgentMcpService {
     );
     final subtitleTools = SubtitleTranslationMcpTools(
       repository: repository,
-      fileWriter: _atomicWriteSubtitleFile,
+      fileWriter: subtitleFileWriter ?? _unsupportedSubtitleFileWriter,
       activeProjectProvider: () => _activeProject,
       onActivity: _record,
       onProjectUpdated: _notifyProjectUpdated,
@@ -209,17 +210,10 @@ class AgentMcpService {
     await _projectUpdatedController.close();
   }
 
-  static Future<void> _atomicWriteSubtitleFile(
+  static Future<void> _unsupportedSubtitleFileWriter(
     String outputPath,
     String content,
-  ) async {
-    final target = File(outputPath);
-    await target.parent.create(recursive: true);
-    final temp = File('$outputPath.tmp');
-    await temp.writeAsString(content, flush: true);
-    if (await target.exists()) {
-      await target.delete();
-    }
-    await temp.rename(outputPath);
+  ) {
+    return Future<void>.error(UnsupportedError('未配置字幕文件写入器：$outputPath'));
   }
 }

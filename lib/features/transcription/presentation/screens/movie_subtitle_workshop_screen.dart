@@ -15,10 +15,10 @@ import '../../../lyrics/domain/services/movie_subtitle_translation_service.dart'
 import '../../../project/domain/models/lyric_document.dart';
 import '../../../project/domain/models/movie_subtitle_models.dart';
 import '../../../project/domain/models/project_manifest.dart';
-import '../../data/services/desktop_video_audio_extractor.dart';
 import '../../domain/models/spoken_language.dart';
 import '../../domain/models/transcription_models.dart';
 import '../../domain/services/movie_subtitle_post_processor.dart';
+import '../../domain/services/video_subtitle_media_gateways.dart';
 import '../movie_subtitle_workshop_dependencies.dart';
 
 /// Desktop-only Movie Subtitle Workshop (#626):
@@ -275,8 +275,8 @@ class _MovieSubtitleWorkshopScreenState
         _progress = 0.05;
       });
 
-      final extractedFile = await widget.dependencies.videoAudioExtractor
-          .extract(
+      final extractedWavPath = await widget.dependencies.videoAudioExtractor
+          .extractToPath(
             videoPath: videoPath,
             outputWavPath: wavPath,
             ffmpegExecutable: movieConfig.ffmpegExecutable,
@@ -316,8 +316,8 @@ class _MovieSubtitleWorkshopScreenState
       final asrResult = await widget.dependencies.transcriptionService
           .transcribe(
             TranscriptionRequest(
-              inputAudioPath: extractedFile.path,
-              normalizedInputAudioPath: extractedFile.path,
+              inputAudioPath: extractedWavPath,
+              normalizedInputAudioPath: extractedWavPath,
               outputDirectory: workDir,
               config: movieConfig,
             ),

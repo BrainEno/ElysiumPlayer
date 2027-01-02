@@ -13,7 +13,9 @@ import '../features/project/domain/models/project_manifest.dart';
 import '../features/project/domain/services/project_deletion_service.dart';
 import '../features/project/presentation/project_detail_dependencies.dart';
 import '../features/project/presentation/project_list_dependencies.dart';
+import '../features/transcription/data/services/desktop_video_audio_extractor.dart';
 import '../features/transcription/data/services/independent_project_rerun_workflow.dart';
+import '../features/transcription/data/services/video_audio_probe_service.dart';
 import '../features/transcription/presentation/movie_subtitle_workshop_dependencies.dart';
 import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
@@ -162,5 +164,7 @@ MovieSubtitleWorkshopDependencies assembleMovieSubtitleWorkshopDependencies(
     transcriptionSettingsStore: services.transcriptionSettingsStore,
     transcriptionProfileResolver: services.transcriptionProfileResolver,
     agentMcpService: buildAgentMcpService(services),
+    videoProbeService: const VideoAudioProbeService(),
+    videoAudioExtractor: const DesktopVideoAudioExtractor(),
   );
 }

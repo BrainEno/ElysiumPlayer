@@ -3,16 +3,18 @@ import 'dart:io';
 
 import '../../../project/domain/models/movie_subtitle_models.dart';
 import '../../domain/models/spoken_language.dart';
+import '../../domain/services/video_subtitle_media_gateways.dart';
 
 /// Probes a desktop video container (`.mkv`, `.mp4`, `.mov`, `.avi`, `.ts`, ...)
 /// via `ffprobe` (with `ffmpeg -i` fallback) to list all audio tracks and
 /// duration before extraction.
-class VideoAudioProbeService {
+class VideoAudioProbeService implements VideoAudioProbeGateway {
   const VideoAudioProbeService({this.processRunner});
 
   final Future<ProcessResult> Function(String executable, List<String> args)?
   processRunner;
 
+  @override
   Future<VideoProbeResult> probe(
     String videoPath, {
     String ffmpegExecutable = 'ffmpeg',

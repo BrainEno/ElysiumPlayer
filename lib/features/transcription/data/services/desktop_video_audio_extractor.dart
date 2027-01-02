@@ -3,53 +3,42 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../../project/domain/models/movie_subtitle_models.dart';
+import '../../domain/services/video_subtitle_media_gateways.dart';
 import 'video_audio_probe_service.dart';
 
-/// Progress update emitted while extracting audio from a desktop video file.
-class VideoAudioExtractionProgress {
-  const VideoAudioExtractionProgress({
-    required this.progress,
-    required this.processedDuration,
-    this.totalDuration,
-    required this.message,
-  });
-
-  /// Fraction in `0.0..1.0`.
-  final double progress;
-  final Duration processedDuration;
-  final Duration? totalDuration;
-  final String message;
-}
-
-/// Cancellation handle for an in-flight [DesktopVideoAudioExtractor.extract] call.
-class VideoAudioExtractionCancelToken {
-  bool _isCancelled = false;
-  void Function()? _onCancel;
-
-  bool get isCancelled => _isCancelled;
-
-  void attach(void Function() onCancel) {
-    _onCancel = onCancel;
-    if (_isCancelled) {
-      _onCancel?.call();
-    }
-  }
-
-  void cancel() {
-    if (_isCancelled) return;
-    _isCancelled = true;
-    _onCancel?.call();
-  }
-}
+export '../../domain/services/video_subtitle_media_gateways.dart'
+    show VideoAudioExtractionCancelToken, VideoAudioExtractionProgress;
 
 /// Extracts a single audio track from a movie/video container into a lightweight
 /// 16kHz mono PCM WAV directly inside the target directory without copying the
 /// original multi-gigabyte video file (#626).
-class DesktopVideoAudioExtractor {
+class DesktopVideoAudioExtractor implements VideoAudioExtractorGateway {
   const DesktopVideoAudioExtractor({this.processStarter});
 
   final Future<Process> Function(String executable, List<String> args)?
   processStarter;
+
+  @override
+  Future<String> extractToPath({
+    required String videoPath,
+    required String outputWavPath,
+    VideoAudioTrack? track,
+    Duration? totalDuration,
+    String ffmpegExecutable = 'ffmpeg',
+    void Function(VideoAudioExtractionProgress progress)? onProgress,
+    VideoAudioExtractionCancelToken? cancelToken,
+  }) async {
+    final file = await extract(
+      videoPath: videoPath,
+      outputWavPath: outputWavPath,
+      track: track,
+      totalDuration: totalDuration,
+      ffmpegExecutable: ffmpegExecutable,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    return file.path;
+  }
 
   /// Builds the exact ffmpeg arguments for streaming extraction.
   static List<String> buildExtractArguments({
