@@ -228,8 +228,10 @@ class ListenHomePlaylistShelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final shelfHeight = cardWidth + 6 + (40 * textScale).ceilToDouble();
     return SizedBox(
-      height: 158,
+      height: shelfHeight,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: gutter),
@@ -249,6 +251,7 @@ class ListenHomePlaylistShelf extends StatelessWidget {
                     Container(
                       width: cardWidth,
                       height: cardWidth,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
                       decoration: BoxDecoration(
                         color: AppColors.bgElevated,
                         borderRadius: BorderRadius.circular(
@@ -267,11 +270,15 @@ class ListenHomePlaylistShelf extends StatelessWidget {
                             color: AppColors.accent,
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            '新建歌单',
-                            style: textTheme.labelMedium?.copyWith(
-                              color: AppColors.accent,
-                              fontWeight: FontWeight.w700,
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '新建歌单',
+                              maxLines: 1,
+                              style: textTheme.labelMedium?.copyWith(
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
@@ -388,8 +395,10 @@ class ListenHomeLibraryShortcuts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final height = math.max(112.0, 68.0 + (44.0 * textScale).ceilToDouble());
     return SizedBox(
-      height: 112,
+      height: height,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: gutter),
@@ -410,37 +419,44 @@ class ListenHomeLibraryShortcuts extends StatelessWidget {
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   onTap: () => onOpen(shortcut.route),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AppColors.vinylSurfaceHigh,
-                        ),
-                        child: Icon(
-                          shortcut.icon,
-                          color: AppColors.vinylAccent,
-                          size: AppSpacing.iconSizeMedium,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        shortcut.label,
-                        style: textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (caption != null)
-                        Text(
-                          caption,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: AppColors.textTertiary,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.vinylSurfaceHigh,
+                          ),
+                          child: Icon(
+                            shortcut.icon,
+                            color: AppColors.vinylAccent,
+                            size: AppSpacing.iconSizeMedium,
                           ),
                         ),
-                    ],
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          shortcut.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (caption != null)
+                          Text(
+                            caption,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelSmall?.copyWith(
+                              color: AppColors.textTertiary,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),

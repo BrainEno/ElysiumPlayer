@@ -72,8 +72,7 @@ MobileDestination? mobileDestinationForRoute(String? routeName) {
     return MobileDestination.transfer;
   }
   return switch (destinationForRoute(routeName)) {
-    AppDestination.projects ||
-    AppDestination.review => null,
+    AppDestination.projects || AppDestination.review => null,
     AppDestination.library => MobileDestination.library,
     AppDestination.discover => null,
     AppDestination.settings => MobileDestination.settings,

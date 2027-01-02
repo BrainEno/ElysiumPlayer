@@ -266,6 +266,12 @@ class _DummyCanonicalizer implements AudioPathCanonicalizer {
 
 class _DummyCollectionRepo implements LocalMediaCollectionRepository {
   @override
+  Stream<int> get changes => const Stream<int>.empty();
+
+  @override
+  Future<bool> isFavorite(String canonicalPath) async => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

@@ -1097,11 +1097,7 @@ class _NowPlayingCard extends StatelessWidget {
 /// Sleep timer icon: crescent moon paired with three staggered "Z" marks
 /// so it clearly reads as a sleep timer rather than a dark-mode toggle.
 class _SleepTimerIcon extends StatelessWidget {
-  const _SleepTimerIcon({
-    this.size = 22,
-    this.color,
-    this.active = false,
-  });
+  const _SleepTimerIcon({this.size = 22, this.color, this.active = false});
 
   final double size;
   final Color? color;

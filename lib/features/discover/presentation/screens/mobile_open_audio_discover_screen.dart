@@ -531,8 +531,7 @@ class _MobileOpenAudioDiscoverScreenState
                     itemBuilder: (context, index) {
                       final preset = OpenAudioPreset.values[index];
                       return ChoiceChip(
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         visualDensity: VisualDensity.compact,
                         label: Text(preset.label),
                         selected: _preset == preset,
@@ -555,8 +554,7 @@ class _MobileOpenAudioDiscoverScreenState
                     itemBuilder: (context, index) {
                       final keyword = _quickKeywords[index];
                       return ActionChip(
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         visualDensity: VisualDensity.compact,
                         backgroundColor: AppColors.bgElevated,
                         side: BorderSide(color: AppColors.borderSubtle),

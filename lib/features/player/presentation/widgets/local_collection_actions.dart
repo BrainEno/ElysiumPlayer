@@ -694,43 +694,45 @@ Future<List<String>?> showPickSongsForPlaylistDialog(
                       child: ListView.builder(
                         shrinkWrap: true,
                         itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final item = filtered[index];
-                        final key = _normalizePlaylistPathKey(item.sourcePath);
-                        final alreadyIn = existingKeys.contains(key);
-                        final checked =
-                            alreadyIn ||
-                            selectedPaths.contains(item.sourcePath);
-                        return CheckboxListTile(
-                          value: checked,
-                          onChanged: alreadyIn
-                              ? null
-                              : (value) => setDialogState(() {
-                                  if (value == true) {
-                                    selectedPaths.add(item.sourcePath);
-                                  } else {
-                                    selectedPaths.remove(item.sourcePath);
-                                  }
-                                }),
-                          title: Text(
-                            item.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            alreadyIn
-                                ? '${item.subtitle} · 已在歌单中'
-                                : item.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          dense: true,
-                        );
-                      },
+                        itemBuilder: (context, index) {
+                          final item = filtered[index];
+                          final key = _normalizePlaylistPathKey(
+                            item.sourcePath,
+                          );
+                          final alreadyIn = existingKeys.contains(key);
+                          final checked =
+                              alreadyIn ||
+                              selectedPaths.contains(item.sourcePath);
+                          return CheckboxListTile(
+                            value: checked,
+                            onChanged: alreadyIn
+                                ? null
+                                : (value) => setDialogState(() {
+                                    if (value == true) {
+                                      selectedPaths.add(item.sourcePath);
+                                    } else {
+                                      selectedPaths.remove(item.sourcePath);
+                                    }
+                                  }),
+                            title: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              alreadyIn
+                                  ? '${item.subtitle} · 已在歌单中'
+                                  : item.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            dense: true,
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),

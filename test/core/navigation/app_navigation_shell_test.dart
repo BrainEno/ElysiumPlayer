@@ -318,12 +318,12 @@ void main() {
         const Size(390, 844),
       );
 
-      await tester.tap(find.text('歌词'));
+      await tester.tap(find.text('互传'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
 
-      expect(chosen, [MobileDestination.lyrics, MobileDestination.settings]);
+      expect(chosen, [MobileDestination.transfer, MobileDestination.settings]);
     });
 
     testWidgets('pressing the open place pulses it like the desktop bar', (

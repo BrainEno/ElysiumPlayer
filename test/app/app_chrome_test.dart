@@ -162,11 +162,11 @@ void main() {
           tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(bar().selectedIndex, _mobileIndex(MobileDestination.listen));
 
-      await tester.tap(find.text('歌词'));
+      await tester.tap(find.text('互传'));
       await tester.pumpAndSettle();
 
-      expect(find.text('页面 ${Routes.review}'), findsOneWidget);
-      expect(bar().selectedIndex, _mobileIndex(MobileDestination.lyrics));
+      expect(find.text('页面 ${Routes.remoteLibrary}'), findsOneWidget);
+      expect(bar().selectedIndex, _mobileIndex(MobileDestination.transfer));
 
       await tester.tap(find.text('听歌'));
       await tester.pumpAndSettle();
@@ -175,7 +175,7 @@ void main() {
       expect(bar().selectedIndex, _mobileIndex(MobileDestination.listen));
     });
 
-    testWidgets('the phone bar is listen, library, lyrics and settings', (
+    testWidgets('the phone bar is listen, library, transfer and settings', (
       tester,
     ) async {
       await _pumpAt(tester, _app(desktop: false), phone);
@@ -183,8 +183,8 @@ void main() {
       final labels = tester
           .widgetList<NavigationDestination>(find.byType(NavigationDestination))
           .map((destination) => destination.label);
-      expect(labels, ['听歌', '音乐库', '歌词', '设置']);
-      // The desktop's 工程 and 校对 are folded into 歌词.
+      expect(labels, ['听歌', '音乐库', '互传', '设置']);
+      // The desktop's 工程 and 校对 are not shown on the phone bar.
       expect(find.text('工程'), findsNothing);
       expect(find.text('校对'), findsNothing);
     });
@@ -291,11 +291,11 @@ void main() {
     ) async {
       await _pumpAt(tester, _app(desktop: false), phone);
 
-      await tester.longPress(find.text('歌词'));
+      await tester.longPress(find.text('互传'));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.text(MobileDestination.lyrics.description), findsOneWidget);
+      expect(find.text(MobileDestination.transfer.description), findsOneWidget);
       await tester.pumpAndSettle(const Duration(seconds: 2));
     });
   });
