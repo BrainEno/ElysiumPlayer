@@ -14,6 +14,8 @@ import '../features/project/domain/services/project_deletion_service.dart';
 import '../features/project/presentation/project_detail_dependencies.dart';
 import '../features/project/presentation/project_list_dependencies.dart';
 import '../features/transcription/data/services/independent_project_rerun_workflow.dart';
+import '../features/transcription/presentation/movie_subtitle_workshop_dependencies.dart';
+import 'agent_mcp_assembly.dart';
 import 'app_services.dart';
 import 'lyric_editor_assembly.dart';
 import 'transcription_assembly.dart';
@@ -148,5 +150,17 @@ TranscriptionImportDependencies assembleTranscriptionImportDependencies(
     audioLibraryImportService: services.audioLibraryImportService,
     transcriptionQueue: services.transcriptionQueue,
     asrRuntimeSetupDependencies: assembleAsrRuntimeSetupDependencies(services),
+  );
+}
+
+MovieSubtitleWorkshopDependencies assembleMovieSubtitleWorkshopDependencies(
+  AppServices services,
+) {
+  return MovieSubtitleWorkshopDependencies(
+    projectRepository: services.projectRepository,
+    transcriptionService: services.transcriptionService,
+    transcriptionSettingsStore: services.transcriptionSettingsStore,
+    transcriptionProfileResolver: services.transcriptionProfileResolver,
+    agentMcpService: buildAgentMcpService(services),
   );
 }

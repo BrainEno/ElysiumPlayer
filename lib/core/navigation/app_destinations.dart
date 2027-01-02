@@ -89,7 +89,8 @@ AppDestination? destinationForRoute(String? routeName) {
   if (path == Routes.dashboard ||
       path == Routes.import ||
       path == Routes.projects ||
-      path == Routes.projectTrash) {
+      path == Routes.projectTrash ||
+      path == Routes.movieSubtitleWorkshop) {
     return AppDestination.projects;
   }
 

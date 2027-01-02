@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import '../../../../core/mcp/mcp_server.dart';
 import '../../../project/domain/models/project_manifest.dart';
@@ -14,6 +15,7 @@ import '../online/online_lyric_candidate.dart';
 import '../online/online_lyric_matcher.dart';
 import 'agent_adjudication_tools.dart';
 import 'proofread_proposal.dart';
+import 'subtitle_translation_mcp_tools.dart';
 
 export 'agent_adjudication_tools.dart' show ActiveMcpProjectContext;
 
@@ -149,9 +151,17 @@ class AgentMcpService {
       onProjectUpdated: _notifyProjectUpdated,
       clock: _clock,
     );
+    final subtitleTools = SubtitleTranslationMcpTools(
+      repository: repository,
+      fileWriter: _atomicWriteSubtitleFile,
+      activeProjectProvider: () => _activeProject,
+      onActivity: _record,
+      onProjectUpdated: _notifyProjectUpdated,
+      clock: _clock,
+    );
     final handle = await McpServer.start(
-      tools: tools.tools(),
-      prompts: tools.prompts(),
+      tools: <McpTool>[...tools.tools(), ...subtitleTools.tools()],
+      prompts: <McpPrompt>[...tools.prompts(), ...subtitleTools.prompts()],
       serverName: 'LyricForgeKTV',
       port: preferredPort,
       fallbackToEphemeral: true,
@@ -197,5 +207,19 @@ class AgentMcpService {
   Future<void> dispose() async {
     await stop();
     await _projectUpdatedController.close();
+  }
+
+  static Future<void> _atomicWriteSubtitleFile(
+    String outputPath,
+    String content,
+  ) async {
+    final target = File(outputPath);
+    await target.parent.create(recursive: true);
+    final temp = File('$outputPath.tmp');
+    await temp.writeAsString(content, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await temp.rename(outputPath);
   }
 }

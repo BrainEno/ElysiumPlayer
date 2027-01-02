@@ -289,7 +289,76 @@ class SpokenLanguagePolicy {
     'de',
     'es',
     'ru',
+    'cs',
+    'pl',
+    'hu',
+    'it',
+    'sv',
+    'da',
+    'ro',
+    'nl',
+    'pt',
+    'fa',
   ];
+
+  /// Maps ISO 639-2/B/T 3-letter stream language tags (common in MKV/MP4) or
+  /// BCP-47 region tags (e.g. `cs-CZ`, `fr-FR`) to 2-letter Whisper codes.
+  static String? normalizeIsoLanguage(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim().toLowerCase();
+    if (trimmed.isEmpty || trimmed == 'und' || trimmed == 'unknown') {
+      return null;
+    }
+    final primary = trimmed.split(RegExp(r'[-_]')).first;
+    final mapped = _iso6392ToIso6391[primary] ?? primary;
+    return languageCode(mapped);
+  }
+
+  static const Map<String, String> _iso6392ToIso6391 = {
+    'ces': 'cs',
+    'cze': 'cs',
+    'fra': 'fr',
+    'fre': 'fr',
+    'pol': 'pl',
+    'hun': 'hu',
+    'ita': 'it',
+    'deu': 'de',
+    'ger': 'de',
+    'jpn': 'ja',
+    'kor': 'ko',
+    'zho': 'zh',
+    'chi': 'zh',
+    'cmn': 'zh',
+    'yue': 'yue',
+    'eng': 'en',
+    'rus': 'ru',
+    'spa': 'es',
+    'swe': 'sv',
+    'dan': 'da',
+    'ron': 'ro',
+    'rum': 'ro',
+    'nld': 'nl',
+    'dut': 'nl',
+    'por': 'pt',
+    'fas': 'fa',
+    'per': 'fa',
+    'slk': 'sk',
+    'slo': 'sk',
+    'ukr': 'uk',
+    'ell': 'el',
+    'gre': 'el',
+    'fin': 'fi',
+    'heb': 'he',
+    'tur': 'tr',
+    'ara': 'ar',
+    'hin': 'hi',
+    'tha': 'th',
+    'vie': 'vi',
+    'ind': 'id',
+    'msa': 'ms',
+    'may': 'ms',
+    'nor': 'no',
+  };
 
   /// [config] with this song's language: the one the user set on its
   /// project page (over any setting), else the last recognition's when the
@@ -332,6 +401,17 @@ class SpokenLanguagePolicy {
     'pt' => '葡萄牙语',
     'it' => '意大利语',
     'ru' => '俄语',
+    'cs' => '捷克语',
+    'pl' => '波兰语',
+    'hu' => '匈牙利语',
+    'da' => '丹麦语',
+    'ro' => '罗马尼亚语',
+    'fa' => '波斯语',
+    'sk' => '斯洛伐克语',
+    'uk' => '乌克兰语',
+    'el' => '希腊语',
+    'fi' => '芬兰语',
+    'he' => '希伯来语',
     'th' => '泰语',
     'vi' => '越南语',
     'id' => '印尼语',
