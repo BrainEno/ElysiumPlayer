@@ -147,7 +147,7 @@ class _MovieSubtitleWorkshopScreenState
     _yearController.text = meta.glossary.year ?? '';
     final lang =
         meta.sourceLanguage ?? project.lyricDocument?.language ?? 'auto';
-    if (SpokenLanguagePolicy.selectableLanguages.contains(lang)) {
+    if (SpokenLanguagePolicy.cinemaSelectableLanguages.contains(lang)) {
       _selectedLanguage = lang;
       _customLangController.clear();
     } else {
@@ -198,7 +198,9 @@ class _MovieSubtitleWorkshopScreenState
         _isProbing = false;
         final trackLang = preferred?.language;
         if (trackLang != null &&
-            SpokenLanguagePolicy.selectableLanguages.contains(trackLang)) {
+            SpokenLanguagePolicy.cinemaSelectableLanguages.contains(
+              trackLang,
+            )) {
           _selectedLanguage = trackLang;
           _customLangController.clear();
         }
@@ -762,7 +764,8 @@ class _MovieSubtitleWorkshopScreenState
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    for (final code in SpokenLanguagePolicy.selectableLanguages)
+                    for (final code
+                        in SpokenLanguagePolicy.cinemaSelectableLanguages)
                       DropdownMenuItem(
                         value: code,
                         child: Text(SpokenLanguagePolicy.label(code)),

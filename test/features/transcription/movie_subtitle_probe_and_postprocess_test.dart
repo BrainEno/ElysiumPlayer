@@ -25,7 +25,7 @@ void main() {
 
     test('includes minor cinema languages in selectable list and labels', () {
       expect(
-        SpokenLanguagePolicy.selectableLanguages,
+        SpokenLanguagePolicy.cinemaSelectableLanguages,
         containsAll(<String>['cs', 'fr', 'pl', 'hu', 'it', 'sv', 'fa']),
       );
       expect(SpokenLanguagePolicy.label('cs'), '捷克语');

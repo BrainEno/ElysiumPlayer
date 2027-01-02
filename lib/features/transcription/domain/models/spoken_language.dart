@@ -289,6 +289,12 @@ class SpokenLanguagePolicy {
     'de',
     'es',
     'ru',
+  ];
+
+  /// Extended language list for the Movie Subtitle Workshop (including
+  /// European art-house / New Wave and world cinema languages).
+  static const List<String> cinemaSelectableLanguages = [
+    ...selectableLanguages,
     'cs',
     'pl',
     'hu',
