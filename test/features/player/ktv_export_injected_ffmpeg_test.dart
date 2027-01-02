@@ -283,5 +283,58 @@ void main() {
       expect(states.last.lastCompletedSession?.mixedOutputPath, isNotNull);
       expect(states.last.error, isNull);
     });
+
+    test(
+      'retries with bundled helper when external executable hits Operation not permitted',
+      () async {
+        await service.dispose();
+        const bundledPath =
+            '/Applications/ElysiumPlayer.app/Contents/Helpers/ffmpeg';
+        final invoked = <String>[];
+        service = LocalKtvRecordingService(
+          audioService: UnusedAudioPlayer(),
+          microphoneService: UnusedMicrophone(),
+          loadFfmpegExecutable: () async => '/custom/external/ffmpeg',
+          bundledFfmpegResolver: () => bundledPath,
+          processRunner: (executable, args) async {
+            invoked.add(executable);
+            if (executable == '/custom/external/ffmpeg') {
+              throw ProcessException(
+                executable,
+                args,
+                'Operation not permitted',
+                1,
+              );
+            }
+            await File(args.last).writeAsBytes([1, 2, 3, 4]);
+            return ProcessResult(1, 0, '', '');
+          },
+        );
+
+        final exported = await service.exportMix(fixture.session);
+        expect(invoked, ['/custom/external/ffmpeg', bundledPath]);
+        expect(exported.mixedOutputPath, isNotNull);
+        expect(service.currentState.error, isNull);
+      },
+    );
+
+    test(
+      'uses bundled helper when configured executable is bare or empty',
+      () async {
+        await service.dispose();
+        const bundledPath =
+            '/Applications/ElysiumPlayer.app/Contents/Helpers/ffmpeg';
+        service = LocalKtvRecordingService(
+          audioService: UnusedAudioPlayer(),
+          microphoneService: UnusedMicrophone(),
+          loadFfmpegExecutable: () async => '',
+          bundledFfmpegResolver: () => bundledPath,
+          processRunner: runner.run,
+        );
+
+        await service.exportMix(fixture.session);
+        expect(runner.executables, [bundledPath]);
+      },
+    );
   });
 }
