@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../../../core/media/bundled_ffmpeg_resolver.dart';
 import '../../domain/models/transcription_models.dart';
 import '../../domain/services/asr_runtime_manager.dart';
 import '../../domain/services/transcription_profile_resolver.dart';
@@ -94,6 +95,14 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
   @override
   bool get isInstalling => _installing;
 
+  List<String> _ffmpegManagedCandidates(Directory root) {
+    final bundled = BundledFfmpegResolver.resolveBundledExecutable('ffmpeg');
+    return <String>[
+      ?bundled,
+      _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
+    ];
+  }
+
   @override
   Future<AsrRuntimeStatus> inspect(TranscriptionConfig config) async {
     final profile = await profileResolver.resolve(config);
@@ -102,9 +111,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
     final ffmpeg = await _paths.resolveExecutable(
       repaired.ffmpegExecutable,
-      managedCandidates: [
-        _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
-      ],
+      managedCandidates: _ffmpegManagedCandidates(root),
       commandName: _paths.ffmpegName,
     );
     final whisper = await _paths.resolveExecutable(
@@ -246,9 +253,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
   ) async {
     final ffmpeg = await _paths.resolveExecutable(
       config.ffmpegExecutable,
-      managedCandidates: [
-        _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
-      ],
+      managedCandidates: _ffmpegManagedCandidates(root),
       commandName: _paths.ffmpegName,
     );
     final whisper = await _paths.resolveExecutable(
@@ -357,9 +362,7 @@ class ManagedAsrRuntimeManager implements AsrRuntimeManager {
 
       var ffmpegPath = await _paths.resolveExecutable(
         repaired.ffmpegExecutable,
-        managedCandidates: [
-          _paths.join(root.path, ['ffmpeg', 'bin', _paths.ffmpegName]),
-        ],
+        managedCandidates: _ffmpegManagedCandidates(root),
         commandName: _paths.ffmpegName,
       );
       ffmpegPath ??= await _binaryInstaller.installFfmpeg(

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../../../core/diagnostics/best_effort.dart';
+import '../../../../core/media/bundled_ffmpeg_resolver.dart';
 import '../../../project/domain/models/audio_asset.dart';
 import '../../../project/domain/models/project_manifest.dart';
 import '../../domain/models/ktv_recording_session.dart';
@@ -24,6 +25,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
   final AudioPlayerService _audioService;
   final KtvMicrophoneService _microphoneService;
   final Future<String?> Function() _loadFfmpegExecutable;
+  final String? Function() _bundledFfmpegResolver;
   final Future<Directory> Function(ProjectManifest) _projectDirectoryResolver;
   final Future<ProcessResult> Function(String, List<String>) _processRunner;
   final ExportPeakVerifier _peakVerifier;
@@ -45,6 +47,7 @@ class LocalKtvRecordingService implements KtvRecordingService {
     required AudioPlayerService audioService,
     required KtvMicrophoneService microphoneService,
     required Future<String?> Function() loadFfmpegExecutable,
+    String? Function()? bundledFfmpegResolver,
     Future<Directory> Function(ProjectManifest)? projectDirectoryResolver,
     Future<ProcessResult> Function(String, List<String>)? processRunner,
     ExportPeakVerifier peakVerifier = const ExportPeakVerifier(),
@@ -55,6 +58,9 @@ class LocalKtvRecordingService implements KtvRecordingService {
        _peakVerifier = peakVerifier,
        _exportPreferences = exportPreferences,
        _loadFfmpegExecutable = loadFfmpegExecutable,
+       _bundledFfmpegResolver =
+           bundledFfmpegResolver ??
+           (() => BundledFfmpegResolver.resolveBundledExecutable('ffmpeg')),
        _projectDirectoryResolver =
            projectDirectoryResolver ??
            ((project) => KtvProjectStorage.resolveProjectDirectory(project)),
@@ -364,15 +370,30 @@ class LocalKtvRecordingService implements KtvRecordingService {
       try {
         result = await _processRunner(ffmpeg, args);
       } on ProcessException catch (error) {
-        if (Platform.isMacOS &&
-            error.message.toLowerCase().contains('operation not permitted')) {
+        final bundledFallback = _bundledFfmpegResolver()?.trim();
+        final canRetryWithBundled =
+            BundledFfmpegResolver.isSandboxPermissionError(error) &&
+            bundledFallback != null &&
+            bundledFallback.isNotEmpty &&
+            bundledFallback != ffmpeg;
+        if (canRetryWithBundled) {
+          try {
+            result = await _processRunner(bundledFallback, args);
+          } on ProcessException catch (retryError) {
+            throw KtvRecordingException(
+              '无法启动内置 FFmpeg 辅助程序（macOS 沙盒权限校验失败）。人声录音已安全保存。\n$retryError',
+            );
+          }
+        } else if (Platform.isMacOS &&
+            BundledFfmpegResolver.isSandboxPermissionError(error)) {
           throw KtvRecordingException(
-            '无法启动 FFmpeg（macOS 应用沙盒限制了外部 FFmpeg 子进程执行）。人声录音已安全保存，待后续版本内置签名 FFmpeg 或解除沙盒限制后即可直接导出混音。\n$error',
+            '无法启动 FFmpeg（macOS 应用沙盒限制了外部 FFmpeg 子进程执行，且当前安装包未检测到内置签名 FFmpeg）。人声录音已安全保存。\n$error',
+          );
+        } else {
+          throw KtvRecordingException(
+            '无法启动 FFmpeg。人声录音已安全保存，可在配置本地 FFmpeg 后重新导出。\n$error',
           );
         }
-        throw KtvRecordingException(
-          '无法启动 FFmpeg。人声录音已安全保存，可在配置本地 FFmpeg 后重新导出。\n$error',
-        );
       }
       if (result.exitCode != 0 || !await File(outputPath).exists()) {
         final stderr = result.stderr.toString().trim();
@@ -580,16 +601,11 @@ class LocalKtvRecordingService implements KtvRecordingService {
 
   Future<String> _resolveFfmpegExecutable() async {
     final configured = (await _loadFfmpegExecutable())?.trim();
-    if (configured != null && configured.isNotEmpty) return configured;
-    if (Platform.isMacOS) {
-      for (final candidate in const [
-        '/opt/homebrew/bin/ffmpeg',
-        '/usr/local/bin/ffmpeg',
-      ]) {
-        if (await File(candidate).exists()) return candidate;
-      }
-    }
-    return 'ffmpeg';
+    final bundled = _bundledFfmpegResolver()?.trim();
+    return BundledFfmpegResolver.resolveFfmpeg(
+      configured: configured,
+      bundledOverride: (bundled == null || bundled.isEmpty) ? null : bundled,
+    );
   }
 
   @override

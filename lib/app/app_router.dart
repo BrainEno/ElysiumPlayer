@@ -21,6 +21,7 @@ import '../features/project/presentation/screens/project_detail_screen.dart';
 import '../features/project/presentation/screens/project_list_screen.dart';
 import '../features/project/presentation/screens/project_trash_screen.dart';
 import '../features/settings/presentation/screens/settings_screen.dart';
+import '../features/transcription/presentation/screens/movie_subtitle_workshop_screen.dart';
 import '../features/transfer/presentation/screens/desktop_media_transfer_hub_screen.dart';
 import '../features/transfer/presentation/screens/media_hub_qr_scanner_screen.dart';
 import '../features/transfer/presentation/screens/mobile_media_transfer_hub_screen.dart';
@@ -98,6 +99,7 @@ class AppRouter {
       case Routes.review when listeningHome:
       case Routes.projects when listeningHome:
       case Routes.projectTrash when listeningHome:
+      case Routes.movieSubtitleWorkshop when listeningHome:
         return _mobileLyrics(settings);
 
       case Routes.home:
@@ -115,6 +117,14 @@ class AppRouter {
         return _fadeRoute(
           TranscriptionReadyImportScreen(
             dependencies: assembleTranscriptionImportDependencies(services),
+          ),
+          settings,
+        );
+
+      case Routes.movieSubtitleWorkshop:
+        return _fadeRoute(
+          MovieSubtitleWorkshopScreen(
+            dependencies: assembleMovieSubtitleWorkshopDependencies(services),
           ),
           settings,
         );
