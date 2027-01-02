@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../../core/diagnostics/app_build_info.dart';
+import '../../../../core/layout/app_capabilities.dart';
 import '../../../../core/layout/app_responsive.dart';
 import '../../../../core/navigation/playback_destination.dart';
 import '../../../../core/navigation/routes.dart';
@@ -331,6 +332,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       context,
                                       Routes.import,
                                     ),
+                                    onOpenMovieSubtitles:
+                                        AppCapabilities.lyricWorkbench
+                                        ? () => _openRoute(
+                                            Routes.movieSubtitleWorkshop,
+                                          )
+                                        : null,
                                     onOpenTransfer: () =>
                                         TransferEntry.open(context),
                                     onOpenModelSettings: _openModelSettings,
@@ -516,6 +523,7 @@ class _Header extends StatelessWidget {
   final bool showOpenMusic;
   final VoidCallback onOpenMusic;
   final VoidCallback onImport;
+  final VoidCallback? onOpenMovieSubtitles;
 
   /// 跨设备传输 in the 更多 menu. The header used to have its own 远程音乐库
   /// button for it on desktop (audit L-02).
@@ -527,6 +535,7 @@ class _Header extends StatelessWidget {
     required this.showOpenMusic,
     required this.onOpenMusic,
     required this.onImport,
+    this.onOpenMovieSubtitles,
     required this.onOpenTransfer,
     required this.onOpenModelSettings,
     required this.onOpenSettings,
@@ -593,6 +602,19 @@ class _Header extends StatelessWidget {
               icon: const Icon(Icons.add_rounded, size: 18),
               label: Text(layout.isCompact ? '识别歌词' : '导入并识别'),
             ),
+            if (onOpenMovieSubtitles != null)
+              OutlinedButton.icon(
+                key: const ValueKey('dashboard:header-movie-subtitles'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: Size(
+                    layout.minimumInteractiveExtent,
+                    layout.minimumInteractiveExtent,
+                  ),
+                ),
+                onPressed: onOpenMovieSubtitles,
+                icon: const Icon(Icons.subtitles_outlined, size: 18),
+                label: Text(layout.isCompact ? '电影字幕' : '电影字幕工坊'),
+              ),
             // Shown only where the app offers the global search (D-065).
             AppSearchButton(size: layout.minimumInteractiveExtent),
             SizedBox(

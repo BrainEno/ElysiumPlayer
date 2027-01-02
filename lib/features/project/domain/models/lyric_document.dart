@@ -93,6 +93,10 @@ class LyricLine {
   /// empty when only the row's start and end are known.
   final List<LyricWordTiming> words;
 
+  /// Optional translated text for this line (e.g. movie subtitle translation).
+  /// Kept separate from [text] so source dialogue and timestamps remain intact.
+  final String? translation;
+
   const LyricLine({
     required this.text,
     required this.startTime,
@@ -102,6 +106,7 @@ class LyricLine {
     this.confidenceSource = LyricConfidenceSource.model,
     this.id,
     this.words = const [],
+    this.translation,
   });
 
   LyricLine copyWith({
@@ -113,6 +118,8 @@ class LyricLine {
     LyricConfidenceSource? confidenceSource,
     String? id,
     List<LyricWordTiming>? words,
+    String? translation,
+    bool clearTranslation = false,
   }) {
     return LyricLine(
       text: text ?? this.text,
@@ -123,6 +130,7 @@ class LyricLine {
       confidenceSource: confidenceSource ?? this.confidenceSource,
       id: id ?? this.id,
       words: words ?? this.words,
+      translation: clearTranslation ? null : (translation ?? this.translation),
     );
   }
 
@@ -136,10 +144,13 @@ class LyricLine {
       'confidenceSource': confidenceSource.name,
       if (id != null) 'id': id,
       if (words.isNotEmpty) 'words': [for (final word in words) word.toJson()],
+      if (translation != null && translation!.isNotEmpty)
+        'translation': translation,
     };
   }
 
   factory LyricLine.fromJson(Map<String, dynamic> json) {
+    final rawTranslation = json['translation'] as String?;
     return LyricLine(
       text: json['text'] as String,
       startTime: Duration(milliseconds: json['startTime'] as int),
@@ -149,6 +160,9 @@ class LyricLine {
       confidenceSource: _confidenceSourceFromJson(json['confidenceSource']),
       id: json['id'] as String?,
       words: _wordsFromJson(json['words']),
+      translation: rawTranslation != null && rawTranslation.isNotEmpty
+          ? rawTranslation
+          : null,
     );
   }
 }

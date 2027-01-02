@@ -14,6 +14,7 @@ import '../online/online_lyric_candidate.dart';
 import '../online/online_lyric_matcher.dart';
 import 'agent_adjudication_tools.dart';
 import 'proofread_proposal.dart';
+import 'subtitle_translation_mcp_tools.dart';
 
 export 'agent_adjudication_tools.dart' show ActiveMcpProjectContext;
 
@@ -31,6 +32,7 @@ class AgentMcpService {
     required this.repository,
     required this.search,
     required this.matcher,
+    this.subtitleFileWriter,
     this.preferredPort = defaultPreferredPort,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -78,6 +80,7 @@ class AgentMcpService {
   final ProjectRepository repository;
   final OnlineLyricSearchService search;
   final OnlineLyricMatcher matcher;
+  final SubtitleFileWriter? subtitleFileWriter;
   final int preferredPort;
   final DateTime Function() _clock;
 
@@ -149,9 +152,17 @@ class AgentMcpService {
       onProjectUpdated: _notifyProjectUpdated,
       clock: _clock,
     );
+    final subtitleTools = SubtitleTranslationMcpTools(
+      repository: repository,
+      fileWriter: subtitleFileWriter ?? _unsupportedSubtitleFileWriter,
+      activeProjectProvider: () => _activeProject,
+      onActivity: _record,
+      onProjectUpdated: _notifyProjectUpdated,
+      clock: _clock,
+    );
     final handle = await McpServer.start(
-      tools: tools.tools(),
-      prompts: tools.prompts(),
+      tools: <McpTool>[...tools.tools(), ...subtitleTools.tools()],
+      prompts: <McpPrompt>[...tools.prompts(), ...subtitleTools.prompts()],
       serverName: 'LyricForgeKTV',
       port: preferredPort,
       fallbackToEphemeral: true,
@@ -197,5 +208,12 @@ class AgentMcpService {
   Future<void> dispose() async {
     await stop();
     await _projectUpdatedController.close();
+  }
+
+  static Future<void> _unsupportedSubtitleFileWriter(
+    String outputPath,
+    String content,
+  ) {
+    return Future<void>.error(UnsupportedError('未配置字幕文件写入器：$outputPath'));
   }
 }

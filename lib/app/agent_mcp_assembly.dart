@@ -5,6 +5,7 @@
 library;
 
 import '../features/lyrics/data/services/local_lyric_file_import_service.dart';
+import '../features/lyrics/data/services/local_subtitle_file_writer.dart';
 import '../features/lyrics/domain/online/online_lyric_matcher.dart';
 import '../features/lyrics/domain/proofreading/agent_mcp_service.dart';
 import '../features/lyrics/domain/services/reference_lyric_text_parser.dart';
@@ -26,5 +27,6 @@ AgentMcpService buildAgentMcpService(AppServices services) {
     matcher: OnlineLyricMatcher(
       parser: ReferenceLyricTextParser(LocalLyricFileImportService()),
     ),
+    subtitleFileWriter: writeSubtitleFileAtomically,
   );
 }

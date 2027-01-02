@@ -38,6 +38,9 @@ abstract class Routes {
   static const String mediaHubScanner = '/media-hub-scanner';
   static const String discover = '/discover';
 
+  /// Desktop-only movie subtitle recognition & MCP translation workshop (#626).
+  static const String movieSubtitleWorkshop = '/movie-subtitles';
+
   static String projectDetailPath(String id) => '/project/$id';
   static String lyricEditorPath(String id) => '/project/$id/lyrics';
   static String playerPath(String id) => '/project/$id/player';
