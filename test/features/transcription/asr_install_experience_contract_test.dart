@@ -41,9 +41,10 @@ void main() {
     final runtime = File(
       'lib/features/transcription/data/services/managed_asr_runtime_manager.dart',
     ).readAsStringSync();
-    final qwen = File(
+    final qwen = [
       'lib/features/transcription/data/services/managed_model_asr_runtime_manager.dart',
-    ).readAsStringSync();
+      'lib/features/transcription/data/services/managed_qwen_model_installer.dart',
+    ].map((path) => File(path).readAsStringSync()).join('\n');
 
     final downloader = File(
       'lib/features/transcription/data/services/resumable_file_download.dart',
