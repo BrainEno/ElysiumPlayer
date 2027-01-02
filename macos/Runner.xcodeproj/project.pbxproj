@@ -241,6 +241,7 @@
 				33CC110E2044A8840003C045 /* Bundle Framework */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
 				46B5E902683A1D78EDA6BEFE /* [CP] Embed Pods Frameworks */,
+				A1B2C3D4E5F60718293A4B5C /* Bundle FFmpeg Helper */,
 			);
 			buildRules = (
 			);
@@ -376,6 +377,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		A1B2C3D4E5F60718293A4B5C /* Bundle FFmpeg Helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle FFmpeg Helper";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/tool/bundle_ffmpeg_helper.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
 		6EEF8BBA40FBC0F280180C6C /* [CP] Check Pods Manifest.lock */ = {

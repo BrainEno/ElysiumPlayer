@@ -58,3 +58,6 @@ __pycache__/
 # docs/asr_quality_baseline.md). Reports are intentionally not ignored so a
 # baseline can be committed for regression comparison.
 /corpus/
+
+# macOS bundled FFmpeg helper download cache (populated by macos/tool/bundle_ffmpeg_helper.sh)
+/macos/build_cache/
