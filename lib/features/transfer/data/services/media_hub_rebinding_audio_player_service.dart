@@ -180,7 +180,11 @@ class MediaHubRebindingAudioPlayerService
       return;
     }
 
-    final fingerprint = target.connection.tlsFingerprint;
+    final activeConnection = client.currentConnection ?? target.connection;
+    final upstreamUri = _sameConnection(activeConnection, target.connection)
+        ? target.remoteUri
+        : _rebase(target.remoteUri, activeConnection);
+    final fingerprint = activeConnection.tlsFingerprint;
     if (fingerprint == null) {
       request.response.statusCode = HttpStatus.badGateway;
       await request.response.close();
@@ -196,11 +200,11 @@ class MediaHubRebindingAudioPlayerService
     try {
       final upstreamRequest = await upstreamClient.openUrl(
         request.method,
-        target.remoteUri,
+        upstreamUri,
       );
       upstreamRequest.headers.set(
         HttpHeaders.authorizationHeader,
-        'Bearer ${target.connection.token}',
+        'Bearer ${activeConnection.token}',
       );
 
       final range = request.headers.value(HttpHeaders.rangeHeader);
